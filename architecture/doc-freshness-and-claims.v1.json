@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "29a5b878bca74c45d27f918c984b83163704164fd158abff1b2a26c4ed9d2093",
+      "source_sha256": "062d81237a899f776a8ddb4f97ec74c8760b5d46b65dfa25a50637f32adb7c32",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "289c85a38b0c22d727203a6450c22aaeb4f619cd0043c306b084f3c71330f98a",
+          "target_sha256": "8d9e4c4ee10fcd19eabf3c9cad822a7ef770aae4eac2603ce8b127f227606948",
           "verified_not_older_than_source": true
         }
       },
@@ -286,7 +286,7 @@
       "title": "LLM Discovery & Context (llms.txt)",
       "source_path": "llms.txt",
       "source_language": "en",
-      "source_sha256": "61160ac322fff58739f9940b0b0e9b58ef2ca3cfa533e5218b6d15fe05a01455",
+      "source_sha256": "376622eb3d35a53171959378c756875592ec6ef00e9319b14cb0224a7ab106db",
       "translations": {},
       "verified_claims": {
         "cli_commands": [
