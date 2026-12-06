@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+
+import pytest
 
 try:
     import tomllib
@@ -219,12 +223,29 @@ def test_readme_governance_invariants_matrix():
 
 
 def test_public_readmes_keep_internal_product_terms_out():
-    """Internal product boundaries live in the private recipe repository."""
+    """Read private S11 terms from the source contract; public CI skips without that source."""
+    readmes = {}
     for filename in ["README.md", "README_de.md", "llms.txt"]:
-        content = (ROOT / filename).read_text(encoding="utf-8")
-        for term in ("SPEEDBOAT", "FULL OCEAN", "PRIVATE OCEAN", "private-ocean", "full-ocean"):
-            assert term not in content, f"{filename} mentions internal term {term}"
+        readmes[filename] = (ROOT / filename).read_text(encoding="utf-8")
+        content = readmes[filename]
         assert "Bach" in content or "BACH" in content
+
+    contract_path = os.environ.get("OPEN_OCEAN_EXPORT_CONTRACT_PATH")
+    if not contract_path:
+        pytest.skip("OPEN_OCEAN_EXPORT_CONTRACT_PATH is unset; private S11 source is unavailable in public CI")
+
+    contract = json.loads(Path(contract_path).read_text(encoding="utf-8"))
+    s11_rules = [rule for rule in contract.get("strip_rules", []) if rule.get("id") == "S11"]
+    assert len(s11_rules) == 1, "the source export contract must contain exactly one S11 rule"
+    terms = s11_rules[0].get("terms")
+    assert isinstance(terms, list) and terms and all(isinstance(term, str) and term for term in terms), (
+        "S11 must provide a non-empty list of internal product terms"
+    )
+
+    for filename, content in readmes.items():
+        folded = content.casefold()
+        for term in terms:
+            assert term.casefold() not in folded, f"{filename} contains a product term listed by S11"
 
 
 def test_readme_sibling_ecosystem_table():

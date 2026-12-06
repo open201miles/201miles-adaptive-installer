@@ -60,7 +60,7 @@
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "289c85a38b0c22d727203a6450c22aaeb4f619cd0043c306b084f3c71330f98a",
+          "target_sha256": "fe1711345b79f380dfdc3dd2032a1ecef6c95b565d4a73e7a74950fc709b8265",
           "verified_not_older_than_source": true
         }
       },
