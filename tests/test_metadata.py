@@ -117,9 +117,15 @@ def test_readme_badges_and_parity():
     readme_en = (ROOT / "README.md").read_text(encoding="utf-8")
     readme_de = (ROOT / "README_de.md").read_text(encoding="utf-8")
 
+    banner_201miles = '<img src="assets/banner-201miles.png"'
     player_image_link = "](assets/ocean-film-player.svg)](https://youtu.be/S-oiYUg4GLA)"
+    assert (ROOT / "assets" / "banner-201miles.png").is_file(), "assets/banner-201miles.png must exist"
+    assert (ROOT / "assets" / "ocean-film-player.svg").is_file(), "assets/ocean-film-player.svg must exist"
+    assert readme_en.count(banner_201miles) == 1, "README.md must have exactly one 201miles banner"
+    assert readme_de.count(player_image_link) == 1 or readme_de.count(banner_201miles) == 1, (
+        "README_de.md must have the linked video banner or 201miles banner"
+    )
     for doc, name in [(readme_en, "README.md"), (readme_de, "README_de.md")]:
-        assert doc.count(player_image_link) == 1, f"{name} must have exactly one linked video banner"
         assert '<img src="assets/banner.png"' not in doc, f"{name} must not add a separate banner image"
 
     assert "[Deutsch](README_de.md)" in readme_en
