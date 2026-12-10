@@ -32,6 +32,7 @@ import uuid
 import warnings
 from datetime import datetime, timezone
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,7 +42,7 @@ from tools.module_binding import bound_module_dir
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
 from tools.source_pins import DEFAULT_SOURCE_PINS
-from tools.gui_release import GuiReleaseError, verify_installed_gui
+from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     CatalogHandoffError,
     capture_selected_catalog,
@@ -64,6 +65,7 @@ OCEAN_OPERATOR_TITLE = "OCEAN Full Dev"
 OCEAN_OPERATOR_CONFIG = "unified-gui.config.json"
 JSON_READ_ATTEMPTS = 20
 JSON_READ_RETRY_SECONDS = 0.05
+MILE201_REPOSITORY = "https://github.com/open201miles/mile201"
 
 
 class LifecycleError(RuntimeError):
@@ -174,24 +176,26 @@ def select_runtime_provider(components: list[dict[str, Any]]) -> RuntimeProvider
         )
     component = candidates[0]
     detail = component["detail"]
-    if detail.get("catalog_id") == "bach":
+    provider_id = detail.get("catalog_id")
+    if provider_id in ("bach", "mile201"):
         binding = detail.get("binding")
         proof = binding.get("verification") if isinstance(binding, dict) else None
         if (
-            component.get("ref") != "module:bach"
+            component.get("ref") != f"module:{provider_id}"
             or not isinstance(binding, dict)
-            or binding.get("catalog_id") != "bach"
-            or binding.get("placement_id") != "bach"
+            or binding.get("catalog_id") != provider_id
+            or binding.get("placement_id") != provider_id
             or binding.get("provider_manifest") != "ellmos-module.v2.json"
             or "runtime.host" not in (binding.get("required_provides") or [])
             or binding.get("provider_verified") is not True
             or not isinstance(proof, dict)
-            or proof.get("provider_id") != "bach"
+            or proof.get("provider_id") != provider_id
             or proof.get("head") != binding.get("commit")
             or "runtime.host" not in (proof.get("verified_provides") or [])
             or proof.get("manifest") != str(Path(detail.get("local_path", "")) / "ellmos-module.v2.json")
         ):
-            raise LifecycleError("BACH runtime.host benötigt einen verifizierten v2-Provider-Pin.")
+            label = "BACH" if provider_id == "bach" else "mile201"
+            raise LifecycleError(f"{label} runtime.host benötigt einen verifizierten v2-Provider-Pin.")
     raw_path = detail.get("local_path")
     if not isinstance(raw_path, str) or not raw_path:
         raise LifecycleError(f"Runtime-Anbieter {component['ref']} hat keinen lokalen Quellpfad.")
@@ -262,8 +266,12 @@ def lifecycle_plan(
     }
 
 
+def _is_mile201_repository(repository: Any) -> bool:
+    return isinstance(repository, str) and repository.rstrip("/").removesuffix(".git") == MILE201_REPOSITORY
+
+
 def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) -> dict[str, Any]:
-    """Describe one exact BACH binding without presenting its pin as ready.
+    """Describe one exact runtime binding without presenting its pin as ready.
 
     A source pin is only a declaration until Fetch/Place proves the repository,
     commit, clean workspace destination, and provider manifest. The preview is
@@ -286,13 +294,16 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
     detail = component["detail"]
     binding = detail.get("binding")
     entrypoints = detail.get("entrypoints")
+    provider_id = detail.get("catalog_id")
+    label = "BACH" if provider_id == "bach" else "mile201" if provider_id == "mile201" else "Runtime"
+    expected_service = "gui.server" if provider_id == "bach" else "mile201 serve"
     if (
-        component.get("ref") != "module:bach"
+        provider_id not in ("bach", "mile201")
+        or component.get("ref") != f"module:{provider_id}"
         or component.get("status") != "unresolved"
-        or detail.get("catalog_id") != "bach"
         or not isinstance(binding, dict)
-        or binding.get("catalog_id") != "bach"
-        or binding.get("placement_id") != "bach"
+        or binding.get("catalog_id") != provider_id
+        or binding.get("placement_id") != provider_id
         or binding.get("provider_manifest") != "ellmos-module.v2.json"
         or "runtime.host" not in (binding.get("required_provides") or [])
         or detail.get("catalog_repository_matches_binding") is not True
@@ -303,22 +314,26 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
         or any(char not in "0123456789abcdef" for char in binding["commit"])
         or detail.get("source_type") != "git-repository"
         or not isinstance(entrypoints, dict)
-        or entrypoints.get("service") != "gui.server"
+        or entrypoints.get("service") != expected_service
+        or (
+            provider_id == "mile201"
+            and (detail.get("package") != "mile201" or not _is_mile201_repository(binding.get("repository")))
+        )
     ):
-        raise LifecycleError("Der geplante BACH-Provider besitzt keine vollständige exakte Workspace-Bindung.")
+        raise LifecycleError(f"Der geplante {label}-Provider besitzt keine vollständige exakte Workspace-Bindung.")
 
     fetches = transaction_report.get("fetch")
     if not isinstance(fetches, list):
-        raise LifecycleError("Der geplante BACH-Provider hat keinen Fetch/Place-Nachweis.")
+        raise LifecycleError(f"Der geplante {label}-Provider hat keinen Fetch/Place-Nachweis.")
     matches = [
         item for item in fetches
         if isinstance(item, dict) and item.get("ref") == component["ref"]
     ]
     if len(matches) != 1:
-        raise LifecycleError("Der geplante BACH-Provider hat keinen eindeutigen Fetch/Place-Eintrag.")
+        raise LifecycleError(f"Der geplante {label}-Provider hat keinen eindeutigen Fetch/Place-Eintrag.")
     fetch = matches[0]
     fetch_detail = fetch.get("detail") if isinstance(fetch.get("detail"), dict) else {}
-    expected_dest = (workspace_root / "modules" / "bach").resolve(strict=False)
+    expected_dest = (workspace_root / "modules" / provider_id).resolve(strict=False)
     try:
         observed_dest = Path(fetch_detail.get("dest", "")).resolve(strict=False)
     except (OSError, TypeError, ValueError):
@@ -326,16 +341,16 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
     if (
         fetch.get("action") != "planned"
         or fetch_detail.get("pin_source") != "component-binding"
-        or fetch_detail.get("catalog_id") != "bach"
-        or fetch_detail.get("placement_id") != "bach"
+        or fetch_detail.get("catalog_id") != provider_id
+        or fetch_detail.get("placement_id") != provider_id
         or fetch_detail.get("sha") != binding["commit"]
         or fetch_detail.get("repository") != binding["repository"]
         or observed_dest != expected_dest
     ):
-        raise LifecycleError("Der BACH-Fetchplan stimmt nicht exakt mit dem Provider-Pin und Workspace-Ziel überein.")
+        raise LifecycleError(f"Der {label}-Fetchplan stimmt nicht exakt mit dem Provider-Pin und Workspace-Ziel überein.")
     return {
-        "id": "bach",
-        "ref": "module:bach",
+        "id": provider_id,
+        "ref": component["ref"],
         "capability": "runtime.host",
         "status": "planned",
         "planned_path": str(expected_dest),
@@ -1346,16 +1361,16 @@ def _publish_empty_bach_worker_registry(
 
 
 def _workspace_owned_path(workspace_root: Path, path: Path, label: str) -> Path:
-    """Reject BACH state paths that escape or redirect away from its workspace."""
+    """Reject paths that escape or redirect away from their workspace."""
     workspace_root = Path(workspace_root).resolve(strict=True)
     path = Path(path)
     resolved = path.resolve(strict=False)
     try:
         resolved.relative_to(workspace_root)
     except ValueError as exc:
-        raise LifecycleError(f"Der BACH-Pfad für {label} liegt außerhalb des isolierten Workspace.") from exc
+        raise LifecycleError(f"Der Pfad für {label} liegt außerhalb des isolierten Workspace.") from exc
     if os.path.normcase(str(resolved)) != os.path.normcase(str(path)):
-        raise LifecycleError(f"Der BACH-Pfad für {label} enthält einen Link oder eine Umleitung.")
+        raise LifecycleError(f"Der Pfad für {label} enthält einen Link oder eine Umleitung.")
     return resolved
 
 
@@ -1437,6 +1452,168 @@ def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtim
         )
 
 
+def _mile201_gui_arguments(components: list[dict[str, Any]], workspace: Path) -> list[str]:
+    release_components = []
+    gui_declared = False
+    for component in components:
+        if component.get("kind") != "module":
+            continue
+        ref = component.get("ref")
+        provides = (component.get("detail") or {}).get("provides") or []
+        if ref == "module:ellmos-system-gui" or "shared-gui.host" in provides:
+            release_components.append(component)
+            gui_declared = True
+        elif ref == "module:201miles-universal-gui" or "gui.static.distribution" in provides:
+            gui_declared = True
+    if not gui_declared:
+        return []
+    if len(release_components) != 1 or release_components[0].get("status") != "resolved":
+        raise LifecycleError("mile201 benötigt für die deklarierte GUI genau ein aufgelöstes gemeinsames Release.")
+
+    component = release_components[0]
+    detail = component.get("detail") or {}
+    source_commit = detail.get("source_commit")
+    archive_sha256 = detail.get("archive_sha256")
+    if (
+        not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit)
+        or not isinstance(archive_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", archive_sha256)
+        or "shared-gui.host" not in (detail.get("provides") or [])
+    ):
+        raise LifecycleError("Für das gemeinsame GUI-Release fehlen gebundener Quellcommit oder Archiv-SHA-256.")
+
+    try:
+        gui_root = bound_module_dir(component, "ellmos-system-gui", workspace / "modules")
+        release = verify_installed_gui(gui_root, source_commit, archive_sha256)
+        manifest_bytes = release.payload[GUI_DIST_MANIFEST]
+    except (GuiReleaseError, KeyError, OSError, TypeError, ValueError) as exc:
+        raise LifecycleError("Die gemeinsame GUI-Installation für mile201 ist nicht verifizierbar.") from exc
+    if not release.installed_verified or not (gui_root / "dist").is_dir():
+        raise LifecycleError("Die verifizierte gemeinsame GUI-Distribution für mile201 fehlt.")
+    return ["--gui-dist", str(gui_root / "dist"), "--gui-manifest-sha256", sha256(manifest_bytes).hexdigest()]
+
+
+def _validate_mile201_dependencies(
+    python: list[str], source_root: Path, workspace: Path, runtime_env: dict[str, str],
+) -> None:
+    probe = (
+        "import sys; sys.path.insert(0, sys.argv[1]); "
+        "import fastapi, pydantic, uvicorn; from mile201.cli import main"
+    )
+    try:
+        checked = subprocess.run(
+            [*python, "-c", probe, str(source_root)],
+            cwd=workspace,
+            env=_child_environment({"inherit_env": False, "env": runtime_env}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
+    if checked.returncode != 0:
+        diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
+        raise LifecycleError(f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}).")
+
+
+def _mile201_runtime_spec(
+    provider: RuntimeProvider, components: list[dict[str, Any]], workspace: Path, host: str, port: int,
+) -> dict[str, Any]:
+    if (
+        provider.ref != "module:mile201"
+        or provider.package != "mile201"
+        or provider.entrypoints.get("service") != "mile201 serve"
+    ):
+        raise LifecycleError("Der öffentliche mile201-Provider muss Paket mile201 und Service mile201 serve deklarieren.")
+    if host != "127.0.0.1":
+        raise LifecycleError("Der mile201-Adapter bindet ausschließlich an 127.0.0.1.")
+
+    matches = [item for item in components if item.get("ref") == "module:mile201"]
+    if len(matches) != 1 or matches[0].get("status") != "resolved":
+        raise LifecycleError("Der mile201-Provider ist nicht eindeutig in der Komposition aufgelöst.")
+    binding = (matches[0].get("detail") or {}).get("binding")
+    if (
+        not isinstance(binding, dict)
+        or binding.get("catalog_id") != "mile201"
+        or binding.get("placement_id") != "mile201"
+        or binding.get("provider_manifest") != "ellmos-module.v2.json"
+        or "runtime.host" not in (binding.get("required_provides") or [])
+        or not _is_mile201_repository(binding.get("repository"))
+    ):
+        raise LifecycleError("mile201 benötigt eine exakte v2-Bindung an sein öffentliches Quellrepository.")
+    try:
+        workspace_root = workspace.resolve(strict=True)
+        module_root = bound_module_dir(matches[0], "mile201", workspace_root / "modules")
+        if module_root != provider.local_path:
+            raise ValueError("provider path does not match the workspace binding")
+        proof = verify_bound_provider(module_root, binding)
+    except (FetchError, OSError, ValueError) as exc:
+        raise LifecycleError("Der gebundene mile201-Quellcommit ist im Workspace nicht verifizierbar.") from exc
+    if proof != binding.get("verification") or binding.get("provider_verified") is not True:
+        raise LifecycleError("Der mile201-Provider stimmt nicht mit seinem gespeicherten Verifikationsbeleg überein.")
+
+    source_root = _workspace_owned_path(workspace_root, module_root / "src", "mile201-Quellcode")
+    entrypoint = _workspace_owned_path(workspace_root, source_root / "mile201" / "__main__.py", "mile201-Einstieg")
+    if not entrypoint.is_file():
+        raise LifecycleError("Im gebundenen mile201-Quellbaum fehlt der Python-Modul-Einstieg.")
+    gui_args = _mile201_gui_arguments(components, workspace_root)
+
+    state = workspace_root / "state"
+    database = state / "mile201.db"
+    home = state / "home"
+    temporary = state / "tmp"
+    runtime_env = {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "AppData" / "Roaming"),
+        "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "TEMP": str(temporary),
+        "TMP": str(temporary),
+        "TMPDIR": str(temporary),
+    }
+    database_files = [database, *(Path(f"{database}{suffix}") for suffix in ("-wal", "-shm", "-journal"))]
+    for path in [state, *database_files, *(Path(value) for value in runtime_env.values())]:
+        _workspace_owned_path(workspace_root, path, "mile201-Zustand")
+    try:
+        for directory in (home, temporary):
+            directory.mkdir(parents=True, exist_ok=True)
+            _workspace_owned_path(workspace_root, directory, "mile201-Zustand")
+    except OSError as exc:
+        raise LifecycleError("Die mile201-Zustandsverzeichnisse im Workspace konnten nicht angelegt werden.") from exc
+
+    # Keep POSIX venv launchers intact. Isolated mode excludes the working
+    # directory, host user-site packages and PYTHONPATH from the module search.
+    executable = Path(sys.executable).absolute()
+    if not executable.is_file():
+        raise LifecycleError("Der deklarierte mile201-Python-Interpreter ist keine erreichbare Datei.")
+    python = [str(executable), "-I", "-B", "-X", "utf8"]
+    _validate_mile201_dependencies(python, source_root, workspace_root, runtime_env)
+    service = (
+        'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); '
+        'runpy.run_module("mile201", run_name="__main__", alter_sys=True)'
+    )
+    command = [
+        *python, "-c", service, str(source_root), "serve", "--db", str(database),
+        "--host", host, "--port", str(port), "--control-port", "0", *gui_args,
+    ]
+    base_url = f"http://{host}:{port}"
+    return {
+        "runtime_id": provider.id,
+        "inherit_env": False,
+        "command": command,
+        "cwd": str(workspace_root),
+        "env": runtime_env,
+        "bind": {"host": host, "port": port},
+        "runtime_url": base_url,
+        "health_url": f"{base_url}/health",
+    }
+
+
 def _runtime_spec_for_provider(
     provider: RuntimeProvider,
     components: list[dict[str, Any]],
@@ -1453,6 +1630,8 @@ def _runtime_spec_for_provider(
         return _bach_runtime_spec(
             provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
         )
+    if provider.id == "mile201":
+        return _mile201_runtime_spec(provider, components, workspace, host, port)
     raise LifecycleError(f"Für runtime.host {provider.id!r} ist noch kein OCEAN-Laufzeitadapter registriert.")
 
 
