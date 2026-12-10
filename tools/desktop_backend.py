@@ -471,11 +471,10 @@ def _parent_has_exited() -> bool:
     raise ctypes.WinError(error)
 
 
-def _ready_origin(runtime: dict[str, Any]) -> str:
-    origin = runtime["url"]
+def _ready_origin(origin: str, *, status: str, health: str) -> str:
     parsed = urlsplit(origin)
     if (
-        runtime.get("status") != "running" or runtime.get("health") != "ok"
+        status != "running" or health != "ok"
         or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
         or not parsed.port or parsed.path or parsed.query or parsed.fragment
     ):
@@ -559,7 +558,7 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                     launch, workspace, host="127.0.0.1", port=port, startup_timeout=HEALTH_TIMEOUT,
                 )
                 instance_id = runtime["instance_id"]
-                origin = _ready_origin(runtime)
+                origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
             _reply_and_wait(reply_stream, origin, parent_closed)
         finally:
             if instance_id is not None:
@@ -689,7 +688,7 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
                     )
                 runtime = result["runtime"]
                 instance_id = runtime["instance_id"]
-                origin = _ready_origin(runtime)
+                origin = _ready_origin(runtime["url"], status=runtime["status"], health=runtime["health"])
             _reply_and_wait(reply_stream, origin, parent_closed)
         finally:
             if instance_id is not None:
