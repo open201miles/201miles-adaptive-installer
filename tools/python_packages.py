@@ -1169,7 +1169,9 @@ def _pip(environment: dict, profile: dict, wheels: list[dict], *, dry_run: bool,
         "assert spec and pathlib.Path(spec.origin)==pathlib.Path(snapshot)/'pip'/'__init__.py'; "
         "sys.argv[0]='pip'; runpy.run_module('pip',run_name='__main__')"
     )
-    command = [profile["interpreter"], "-I", "-S", "-B", "-c", bootstrap,
+    # Isolated Python ignores PYTHONIOENCODING. The pip report must use the
+    # same UTF-8 encoding that _run expects when decoding its output pipe.
+    command = [profile["interpreter"], "-I", "-S", "-B", "-X", "utf8", "-c", bootstrap,
                environment["venv"], environment["paths"]["purelib"], str(source["snapshot"]), "--disable-pip-version-check",
                "--no-input", "--no-cache-dir"]
     if check:
