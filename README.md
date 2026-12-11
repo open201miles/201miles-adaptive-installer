@@ -44,8 +44,8 @@ documents pinned Astro releases, native read-only adapters and open runtime gate
 > [!NOTE]
 > Machine-readable context for AI agents: [`llms.txt`](llms.txt). Security policy: [`SECURITY.md`](SECURITY.md). Third-party licences: [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
-> **Early stage.** The installer works end to end on the maintainers' machines. It is not yet a
-> tagged release — see *[Status](#status)*.
+> **Source checkout.** See the [quickstart](#quickstart--usage) for command inspection and the
+> current public Ring 1 blocker.
 
 ---
 
@@ -58,7 +58,7 @@ written, placed into an isolated workspace, activated there, and recorded so tha
 installation can be rolled back exactly.
 
 - **Offline by design** — no telemetry, no network calls beyond the pinned fetches you ask for.
-- **Dry-run first** — nothing is written unless you pass `--apply`.
+- **Dry-run first** — use `plan` to validate a composition. Placement requires `up --apply`.
 - **Fail-closed** — a hash mismatch stops the run before the first write.
 - **Reversible** — every change is logged and unwound in reverse order.
 
@@ -144,7 +144,8 @@ flowchart TD
 
 ## Installation & Rollback Lifecycle
 
-Every execution lifecycle follows a deterministic, three-phase path ensuring that accidental host mutations are physically impossible:
+This diagram shows the developer workflow for a composition with verified sources and pins.
+The [public Ring 1 quickstart](#quickstart--usage) currently stops at verification.
 
 ```mermaid
 sequenceDiagram
@@ -157,16 +158,16 @@ sequenceDiagram
     participant Log as ocean-dev.activation-log.json
     participant Target as Target Workspace
 
-    Note over Operator,Dev: Phase 1: Dry-Run Resolution & Verification (Default)
-    Operator->>Dev: python ocean_dev.py --ring 1 (Dry-Run)
-    Dev->>Res: resolve_bundles(skeleton, ring=1)
+    Note over Operator,Dev: Phase 1: Dry-Run Resolution & Verification
+    Operator->>Dev: Preview a supplied composition
+    Dev->>Res: Resolve the selected recipes
     Res-->>Dev: flat component plan + SHA pins
     Dev->>Dev: Verify bundle & manifest SHAs
     Dev-->>Operator: Display dry-run plan (Zero disk mutations)
 
     Note over Operator,Dev: Phase 2: Transactional Apply
-    Operator->>Dev: python ocean_dev.py --ring 1 --apply
-    Dev->>Res: resolve_bundles(skeleton, ring=1)
+    Operator->>Dev: Apply a verified composition with --apply
+    Dev->>Res: Verify the selected recipes
     Dev->>Fetch: fetch_place(components, target)
     Fetch->>Target: Write SHA-pinned modules
     Dev->>Host: activate_skill(sandboxed skills)
@@ -180,7 +181,7 @@ sequenceDiagram
     Dev->>Host: rollback_activate_skill(reverse order)
     Host->>Target: Unlink skills
     Dev->>Fetch: Remove fetched modules
-    Dev-->>Operator: 100% Bit-exact rollback confirmed
+    Dev-->>Operator: Return the rollback result
 ```
 
 ---
@@ -191,11 +192,11 @@ sequenceDiagram
 |---|---|---|---|
 | `INV-LOCAL-01` | **100% Local-First & Zero-Egress** | All manifest resolution, verification, module placement, and activation run offline without telemetry. | Static analysis test (`test_zero_egress_and_offline_invariants`), pure standard library runtime |
 | `INV-TRANS-02` | **Transactional Rollback** | Every mutation in `--apply` is recorded in `ocean-dev.activation-log.json` and unwound in strict reverse order upon `--rollback`. | `ocean_dev.py --rollback`, verified cross-platform on macOS & Windows (`test_ocean_dev.py`) |
-| `INV-DRY-03` | **Mandatory Dry-Run First** | Default CLI execution is strictly read-only; mutations require explicit `--apply`. | CLI parser defaults, `--apply` flag requirement |
+| `INV-DRY-03` | **Read-only planning** | `plan` validates the supplied composition. Placement requires `up --apply`. `start`, `down` and Rollback are separate actions. | CLI subcommands and the `--apply` flag |
 | `INV-PIN-04` | **Cryptographic SHA-256 Pinning** | Bundle manifests and components must match catalogued hashes; fail-closed on any discrepancy. | `resolve_bundles.py` SHA matching, immediate exit code 2 on mismatch |
 | `INV-SAND-05` | **Sandboxed Skill Isolation** | Activations target `<workspace>/skills`, never a live agent's host config (`~/.claude/skills`). | `host_adapters.py` default sandbox check |
 | `INV-PRIV-06` | **Non-Elevation (User-Mode)** | Tools run unprivileged in user space without administrator, root, or UAC prompts. | Standard user permissions, zero OS elevation APIs |
-| `INV-PLAT-09` | **Cross-Platform Operating Parity** | Universal execution across Linux, Windows, and macOS with normalized path handling. | CI multi-OS matrix (`windows-latest`, `ubuntu-latest`, `macos-latest`) |
+| `INV-PLAT-09` | **Cross-platform source tests** | CI checks the source on Linux, Windows and macOS. | CI multi-OS matrix (`windows-latest`, `ubuntu-latest`, `macos-latest`) |
 | `INV-SLA-10` | **48h Response & 5-Day Triage SLA** | Security vulnerabilities acknowledged within 48 hours; triage completed within 5 business days. | `SECURITY.md` contract SLA |
 
 The IDs are stable identifiers; numbers 07 and 08 were internal release and parity gates and are
@@ -205,7 +206,16 @@ no longer part of the public guarantees.
 
 ## 📦 Download, Guided Installation & Scaling (`Rinnsal ↔ BACH ↔ Meer`)
 
-When you look for **Ocean** (or **BACH**) and decide to install it, you are guided directly from the repository README to the **ELLMOS / Ocean Installer (`ellmos-installer`)** and the current installable release for your operating system:
+The **201miles adaptive installer** is available as source. Its
+[GitHub Releases page](https://github.com/open201miles/201miles-adaptive-installer/releases)
+has no published installer. The [quickstart](#quickstart--usage) shows how to inspect the available
+commands. The separate [GUI releases](https://github.com/open201miles/201miles-universal-gui/releases)
+provide frontend assets for a compatible host.
+
+<details>
+<summary>Design plan for a guided installer and scaling</summary>
+
+The following package formats, distribution channels and onboarding stages are design goals.
 
 | Operating System | Primary OS-Native Installer | Optional App Store Channel (Additional Convenience Service) |
 |---|---|---|
@@ -213,13 +223,13 @@ When you look for **Ocean** (or **BACH**) and decide to install it, you are guid
 | **macOS** | **`.dmg` / `.pkg` Universal Installer** (Apple Silicon & Intel) | Mac App Store / Homebrew Cask |
 | **Linux** | **`.AppImage` / `.deb` / `.rpm` Installer** | Flathub / Snap |
 
-1. **Download & Start (Hermes-Inspired 4-Stage Priority Onboarding):** Download the installer for your OS and launch it. You are guided through setup in strict order of importance (`ellmos-installer onboarding`):
+1. **Guided setup (Hermes-inspired four-stage onboarding):**
    - **Stage 1 — Models, Subscriptions & API Keys:** Connect local models (**Ollama**) and store subscriptions/API keys (**Claude**, **OpenAI/Codex**, **Gemini**, **OpenRouter**, **Ollama Cloud**, **Kimi**) in your local secret store.
    - **Stage 2 — Core System MCPs, Permissions & Authority:** Configure essential system MCPs (**`ellmos-filecommander`**, **`ellmos-controlcenter-mcp`**, `codecommander`, `homebase`) alongside workspace write-scopes (`sandbox | ocean | free`), review policy, and the 5-tier escalation ladder.
    - **Stage 3 — Connectors:** Link messaging channels such as **Telegram**, **WhatsApp**, **Discord**, and **Email**.
    - **Stage 4 — Extent (`Rinnsal ↔ BACH ↔ Meer`), Plugins, Additional MCPs & Skills:** Choose your module extent and optional plugins, MCPs, and skills.
-2. **Add or Uninstall Components Anytime:** Your Ocean is never static. At any point after installation, you can **install additional modules/bundles or cleanly uninstall existing components** via the installer or directly inside the **System GUI (`ellmos-system-gui`)**.
-3. **Entry-Point Branding (`open-ocean` vs. `bach`):**
+2. **Component management:** The design calls for adding or removing modules, bundles and skills from the installer or the system GUI.
+3. **Historical entry-point branding (`open-ocean` and `bach`):**
    - **Entering via `open-ocean`:** You receive pure **Ocean branding** in the System GUI (`resolve_entry_point_brand("open-ocean")`) — BACH branding is completely omitted.
    - **Entering via `bach`:** You receive **BACH branding**, where **Ocean still stands in the foreground of the GUI**, and BACH is presented as a curated version/form of Ocean (*"BACH — a curated edition of Ocean"*, `resolve_entry_point_brand("bach")`).
 
@@ -233,6 +243,8 @@ When you look for **Ocean** (or **BACH**) and decide to install it, you are guid
   - **`ocean-installer` (Installer Access Tier):** Bound to `ellmos-installer`. The installer fulfills the promise of access to the **available catalog** to the extent the user is authorized — all public modules for standard users, plus non-public/licensed modules for authorized users via cryptographic `capability-grant.v1` grants.
   - **`ocean-dev` (Developer & Diagnostic Tier):** Publicly available developer, audit, test, and build modules (`system-explorer`, `system-auditor`, `system-gap-master`, `ellmos-tests`, `module-gate`), which normal users do not necessarily install by default.
   - **`ocean-admin` (Operator & Cluster Tier):** The maintainer's full multi-host production environment (Mac Studio 24/7 leader, workstations, private/unreleased research and domain modules, `.SYNC`).
+
+</details>
 
 ---
 
@@ -389,52 +401,39 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 
 ## Quickstart & Usage
 
-open-ocean requires Python 3.10+ and `cryptography>=41` (used by `ocean inspect` for Ed25519
-receipt verification).
+Use Python 3.10+ to inspect the source checkout. Receipt verification in `ocean inspect` also
+requires `cryptography>=41`.
+
+**Ring 1 is currently blocked.** With the current public installer and bundles checkouts, five
+Ring 1 bundle hashes differ from the pins in
+[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json).
+Verification stops before fetching or activating components. A public installation example
+requires public recipes and matching pins. These five manifests currently declare private
+visibility and draft status. The public `plan` and `up` commands take explicit paths to the bundle
+checkout, system manifest, module catalog, skills registry and workspace.
+The recommended `marker` bundle is still in preparation.
 
 ```bash
-# Get the installer and the public recipes
 git clone https://github.com/open201miles/201miles-adaptive-installer.git
-git clone https://github.com/open201miles/201miles-bundles.git
-cd open-ocean
-pip install -e .
-
-# 1. Dry-run preview for ring-1 bundles (no filesystem writes)
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1
-
-# 2. Transactional activation into a sandboxed workspace
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1 --apply
-
-# 3. Roll back using the generated activation receipt
-python tools/ocean_dev.py --rollback <workspace>/ocean-dev.activation-log.json
-
-# 4. S8 skills- and workflow-projection (read-only Markdown export)
-python tools/project_workflows.py --skills-registry <path-to-components.json> \
-    --modules-catalog <path-to-modules.catalog.json> \
-    --db-path <path-to-toolchains.json> \
-    --output-dir <workspace>/projections \
-    --include-toolchains
+cd 201miles-adaptive-installer
+python ocean.py --help
+python ocean.py plan --help
+python ocean.py up --help
+python ocean.py status --help
+python ocean.py down --help
+python tools/ocean_dev.py --help
 ```
 
-The skeleton references 13 bundles in two rings — the functional core (`--ring 1`) and the breadth
-around it (`--ring 2`, or `all`).
+The public CLI uses `plan` to check a supplied composition and `up --apply` to place and start
+a verified composition in an explicit workspace. `start`, `status` and `down` manage that
+workspace's runtime. `down` stops the runtime and keeps its files and data.
+The separate `tools/ocean_dev.py --rollback LOG` operation uses an activation receipt to reverse
+recorded changes. The public CLI has no general uninstall or guided onboarding command.
 
-For a running system, `ocean.py` wraps the same steps in a 16-command product lifecycle (full reference: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
+Native mile201 updates have been tested in isolated development workspaces. That update path
+is pending public integration. See the [CLI reference](docs/api/cli-reference.md) for the
+commands in the public source.
 
-```text
-python ocean.py plan <composition arguments>
-python ocean.py up <composition arguments> --apply
-python ocean.py start --workspace <local-sandbox>
-python ocean.py status --workspace <local-sandbox>
-python ocean.py stack-status --json
-python ocean.py inspect --workspace <local-sandbox> ...   # read-only, see architecture/OCEAN-INSPECT.md
-python ocean.py gui --archive <system-gui-release.zip> --workspace <local-sandbox> --json
-python ocean.py authority check --action-class internal_delivery --strict-followup ...
-python ocean.py task list                                 # taskplan kernel lifecycle (list|take|renew|submit|return|block|reclaim)
-python ocean.py agents list --workspace <local-sandbox>   # plus sessions, tasks, chat / console
-python ocean.py user add --workspace <local-sandbox> --username <name> --email <address>
-python ocean.py down --workspace <local-sandbox>
-```
 
 Run `python ocean.py --help` and the subcommand help for all arguments. Passwords are prompted
 without echo and never passed as process arguments (`--password-stdin` for automation).
@@ -509,11 +508,11 @@ separate native `HostClient` processes to one explicitly started `HostService`.
 Scoped client tokens and writer-session fencing preserve the existing admission
 and lifecycle rules. Installation does not start or configure a host service.
 
-- **Works:** Resolve, Verify, SHA-pinned Fetch/Place, sandboxed Activate, rollback and the
-  `ocean.py` runtime lifecycle, tested on Windows, Linux and macOS.
-- **Open:** a fresh installation on a machine outside the maintainers' development setup, and
-  functional coverage of everything BACH does today.
-- **Not yet:** a tagged release. See [`CHANGELOG.md`](CHANGELOG.md) for what changed when.
+- The CI matrix covers the CLI and transaction code on Windows, Linux and macOS.
+- A verified installation from public recipes, OS-native installer packages and store distribution
+  remain open. See the [quickstart](#quickstart--usage) for the current recipe blocker.
+- The repository has Git tags. Its [Releases page](https://github.com/open201miles/201miles-adaptive-installer/releases)
+  has no published installer. See [`CHANGELOG.md`](CHANGELOG.md) for source changes.
 
 ---
 

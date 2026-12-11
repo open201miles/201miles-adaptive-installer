@@ -44,8 +44,8 @@ beschreibt gepinnte Astro-Releases, native Leseadapter und offene Laufzeitabnahm
 > [!NOTE]
 > Maschinenlesbarer Kontext für KI-Agenten: [`llms.txt`](llms.txt). Sicherheitsrichtlinie: [`SECURITY.md`](SECURITY.md). Drittanbieter-Lizenzen: [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). Änderungen: [`CHANGELOG.md`](CHANGELOG.md).
 
-> **Frühes Stadium.** Der Installer läuft auf den Rechnern der Entwickler durchgehend. Ein
-> getaggtes Release gibt es noch nicht — siehe *[Status](#status)*.
+> **Quellcode-Checkout.** Im [Schnellstart](#schnellstart-und-cli-nutzung) findest du lesende
+> Befehle und die derzeitige Sperre für den öffentlichen Ring 1.
 
 ---
 
@@ -58,7 +58,7 @@ SHA-256-Pin geprüft, in einen isolierten Arbeitsordner gelegt, dort aktiviert u
 protokolliert, dass sich die ganze Installation exakt zurückrollen lässt.
 
 - **Offline gebaut** — keine Telemetrie, keine Netzzugriffe außer den gepinnten Abrufen, die du anforderst.
-- **Erst Probelauf** — geschrieben wird nur mit `--apply`.
+- **Erst Probelauf** — `plan` prüft die Komposition. Die Platzierung erfordert `up --apply`.
 - **Fail-Closed** — eine Hash-Abweichung stoppt den Lauf vor dem ersten Schreibzugriff.
 - **Umkehrbar** — jede Änderung wird protokolliert und in umgekehrter Reihenfolge zurückgenommen.
 
@@ -145,7 +145,8 @@ flowchart TD
 
 ## Installations- und Rollback-Lebenszyklus
 
-Jeder Ausführungslebenszyklus folgt einem deterministischen Drei-Phasen-Pfad, der versehentliche Änderungen am Host-System physisch ausschließt:
+Das Diagramm zeigt den Entwicklerablauf für eine Komposition mit geprüften Quellen und Pins.
+Der [öffentliche Ring-1-Schnellstart](#schnellstart-und-cli-nutzung) endet derzeit bei der Prüfung.
 
 ```mermaid
 sequenceDiagram
@@ -158,16 +159,16 @@ sequenceDiagram
     participant Log as ocean-dev.activation-log.json
     participant Target as Ziel-Workspace
 
-    Note over Operator,Dev: Phase 1: Dry-Run Auflösung & Prüfung (Standard)
-    Operator->>Dev: python ocean_dev.py --ring 1 (Dry-Run)
-    Dev->>Res: resolve_bundles(skeleton, ring=1)
+    Note over Operator,Dev: Phase 1: Lesende Auflösung und Prüfung
+    Operator->>Dev: Angegebene Komposition prüfen
+    Dev->>Res: Gewählte Rezepte auflösen
     Res-->>Dev: Flacher Komponentenplan + SHA-Pins
     Dev->>Dev: Verifiziere Bundle- & Manifest-SHAs
     Dev-->>Operator: Zeige Dry-Run-Plan (Null Dateisystem-Änderungen)
 
     Note over Operator,Dev: Phase 2: Transaktionales Anwenden
-    Operator->>Dev: python ocean_dev.py --ring 1 --apply
-    Dev->>Res: resolve_bundles(skeleton, ring=1)
+    Operator->>Dev: Geprüfte Komposition mit --apply anwenden
+    Dev->>Res: Gewählte Rezepte erneut prüfen
     Dev->>Fetch: fetch_place(Komponenten, Ziel)
     Fetch->>Target: Schreibe SHA-gepinnte Module
     Dev->>Host: activate_skill(isolierte Skills)
@@ -181,7 +182,7 @@ sequenceDiagram
     Dev->>Host: rollback_activate_skill(umgekehrte Reihenfolge)
     Host->>Target: Entferne Skill-Links
     Dev->>Fetch: Lösche platzierte Module
-    Dev-->>Operator: 100% Bit-exakter Rollback bestätigt
+    Dev-->>Operator: Ergebnis des Rollbacks melden
 ```
 
 ---
@@ -192,11 +193,11 @@ sequenceDiagram
 |---|---|---|---|
 | `INV-LOCAL-01` | **100% Local-First & Zero-Egress** | Alle Manifest-Auflösungen, Hash-Prüfungen, Modulplatzierungen und Aktivierungen laufen offline ohne Telemetrie. | Statische Codeanalyse (`test_zero_egress_and_offline_invariants`), reine Python-Standardbibliothek |
 | `INV-TRANS-02` | **Transaktionaler Rollback** | Jede Schreiboperation unter `--apply` wird in `ocean-dev.activation-log.json` protokolliert und mit `--rollback` strikt in Umkehrfolge zurückgenommen. | `ocean_dev.py --rollback`, plattformübergreifend verifiziert auf macOS und Windows (`test_ocean_dev.py`) |
-| `INV-DRY-03` | **Verbindliches Dry-Run-First** | Standardausführung der CLI ist rein lesend; Änderungen erfordern die explizite Angabe von `--apply`. | CLI-Argument-Parser, Standard-Schutzgatter |
+| `INV-DRY-03` | **Lesende Planung** | `plan` prüft die angegebene Komposition. Die Platzierung erfordert `up --apply`. `start`, `down` und Rollback sind eigene Aktionen. | CLI-Unterbefehle und `--apply` |
 | `INV-PIN-04` | **Kryptografisches SHA-256-Pinning** | Bundle-Manifeste und Komponenten müssen exakt mit den Katalog-Hashes übereinstimmen; Fail-Closed bei jeder Abweichung. | `resolve_bundles.py` SHA-Prüfung, sofortiger Exit-Code 2 |
 | `INV-SAND-05` | **Sandkasten-Isolation bei Aktivierung** | Aktivierungen zielen auf `<workspace>/skills`, niemals auf produktive Agenten-Verzeichnisse (`~/.claude/skills`). | `host_adapters.py` Standardziel-Sicherheitsprüfung |
 | `INV-PRIV-06` | **Keine Rechteausweitung (User-Mode)** | Alle Werkzeuge laufen ohne administrative Rechte im Standard-Benutzerkontext. | Normale Benutzerrechte, keine OS-Elevation-APIs |
-| `INV-PLAT-09` | **Plattformübergreifende Parität** | Einheitliches Verhalten und normalisierte Pfadbehandlung unter Linux, Windows und macOS. | CI-Matrix auf GitHub Actions (`windows-latest`, `ubuntu-latest`, `macos-latest`) |
+| `INV-PLAT-09` | **Plattformübergreifende Quellcodetests** | Die CI prüft den Quellcode auf Linux, Windows und macOS. | CI-Matrix auf GitHub Actions (`windows-latest`, `ubuntu-latest`, `macos-latest`) |
 | `INV-SLA-10` | **48h Reaktions- & 5-Tage-Triage-SLA** | Schwachstellenmeldungen werden innerhalb von 48 Stunden bestätigt; Triage erfolgt verbindlich innerhalb von 5 Werktagen. | `SECURITY.md` Sicherheitsrichtlinie |
 
 Die IDs sind feste Kennungen; die Nummern 07 und 08 waren interne Freigabe- und Paritäts-Gates
@@ -206,7 +207,17 @@ und gehören nicht mehr zu den öffentlichen Garantien.
 
 ## 📦 Download, Geführte Installation & Skalierung (`Rinnsal ↔ BACH ↔ Meer`)
 
-Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entscheidet, wird direkt aus der README zum **ELLMOS / Ocean Installer (`ellmos-installer`)** und zur aktuellen installierbaren Version für sein Betriebssystem geleitet:
+Der **201miles Adaptive Installer** ist als Quellcode verfügbar. Auf seiner
+[GitHub-Releases-Seite](https://github.com/open201miles/201miles-adaptive-installer/releases)
+ist noch kein Installer veröffentlicht. Der [Schnellstart](#schnellstart-und-cli-nutzung) zeigt,
+wie du die verfügbaren Befehle prüfst. Die separaten
+[GUI-Releases](https://github.com/open201miles/201miles-universal-gui/releases) liefern die
+Oberfläche für einen kompatiblen Host.
+
+<details>
+<summary>Konzept für geführte Installation und Skalierung</summary>
+
+Die folgenden Paketformate, Vertriebswege und Einrichtungsschritte beschreiben das Zielbild.
 
 | Betriebssystem | Primärer nativer OS-Installer | Optionaler App-Store-Kanal (Zusatzservice) |
 |---|---|---|
@@ -214,13 +225,13 @@ Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entschei
 | **macOS** | **`.dmg` / `.pkg` Universal-Installer** (Apple Silicon & Intel) | Mac App Store / Homebrew Cask |
 | **Linux** | **`.AppImage` / `.deb` / `.rpm` Installer** | Flathub / Snap |
 
-1. **Herunterladen & Starten (Hermes-inspirierte 4-stufige Menüführung von wichtig zu unwichtiger):** Du lädst den Installer für dein Betriebssystem herunter und startest ihn (`ellmos-installer onboarding`):
+1. **Geführte Einrichtung (vier Stufen nach dem Vorbild von Hermes):**
    - **Stufe 1 — Modelle, Subscriptions & API-Zugänge:** Lokale Modelle (**Ollama**) erkennen sowie Subscriptions und API-Keys (**Claude**, **Codex/OpenAI**, **Gemini**, **OpenRouter**, **Ollama Cloud**, **Kimi**) sicher im lokalen Keyring hinterlegen.
    - **Stufe 2 — Wichtige System-MCPs, Berechtigungs- & Autoritätseinstellungen:** Zentrale System-MCPs (**`ellmos-filecommander`**, **`ellmos-controlcenter-mcp`**, `codecommander`, `homebase`) sowie Arbeitsbaum-Zugriffsbereich (`sandbox | ocean | free`), Review-Modus und 5-stufige Eskalationsleiter einstellen.
    - **Stufe 3 — Connectoren:** **Telegram**, **WhatsApp**, **Discord** und **E-Mail-Bridge** direkt verbinden.
    - **Stufe 4 — Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`), Plugins, weitere MCPs & Skills:** Individuelle Modul-Ausdehnung sowie optionale Plugins, MCPs und Skills auswählen.
-2. **Bestandteile jederzeit nachinstallieren oder deinstallieren:** Dein Ocean bleibt jederzeit anpassbar. Über den Installer oder direkt aus der **System-GUI (`ellmos-system-gui`)** lassen sich Bestandteile (Module, Bundles, Skills) später jederzeit **nachinstallieren oder rückstandslos deinstallieren**.
-3. **Einstiegsabhängiges Branding (`open-ocean` vs. `bach`):**
+2. **Komponentenverwaltung:** Das Konzept sieht vor, Module, Bundles und Skills über den Installer oder die System-GUI hinzuzufügen oder zu entfernen.
+3. **Historisches Branding nach Einstiegspunkt (`open-ocean` und `bach`):**
    - **Einstieg über `open-ocean`:** Du erhältst das reine **Ocean-Branding** in der System-GUI (`resolve_entry_point_brand("open-ocean")`) — das BACH-Branding entfällt vollständig.
    - **Einstieg über `bach`:** Du erhältst das **BACH-Branding**, bei dem **Ocean ebenfalls im Vordergrund der GUI steht**, BACH jedoch als kuratierte Version/Ausprägungsform von Ocean dargestellt wird (*„BACH — eine kuratierte Edition von Ocean"*, `resolve_entry_point_brand("bach")`).
 
@@ -234,6 +245,8 @@ Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entschei
   - **`ocean-installer` (Installer-Zugangsstufe):** An den `ellmos-installer` gebundenes Berechtigungskonzept — der Installer erfüllt das Versprechen auf Zugang zum vollen Ocean, sofern berechtigt (für normale Nutzer alle öffentlichen Module; für berechtigte Personen zusätzlich nicht veröffentlichte Module über signierte `capability-grant.v1`-Grants).
   - **`ocean-dev` (Entwickler- & Diagnose-Ausbau):** Durchaus öffentliche Entwickler-, Prüf- und Bau-Module (`system-explorer`, `system-auditor`, `system-gap-master`, `ellmos-tests`, `module-gate`), die ein normaler Nutzer im Standard-Ausbau nicht zwingend mitinstalliert.
   - **`ocean-admin` (Betreiber- & Cluster-Ausbau):** Lukas' Gesamtsystem mit dem Mac Studio als 24/7-Leader, Workstations, unveröffentlichten privaten Forschungs-/Fachmodulen und `.SYNC`.
+
+</details>
 
 ---
 
@@ -390,45 +403,39 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 
 ## Schnellstart und CLI-Nutzung
 
-open-ocean braucht Python 3.10+ und `cryptography>=41` (für die Ed25519-Belegprüfung von
-`ocean inspect`).
+Mit Python 3.10 oder neuer kannst du die Befehle aus dem Quellcode prüfen. Die Belegprüfung
+von `ocean inspect` braucht zusätzlich `cryptography>=41`.
+
+**Ring 1 ist derzeit blockiert.** Mit den aktuellen öffentlichen Checkouts des Installers und
+der Bundles weichen fünf Ring-1-Prüfsummen von den Pins in
+[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) ab.
+Die Prüfung bricht vor dem Abruf und der Aktivierung ab. Ein öffentlich nutzbares
+Installationsbeispiel braucht öffentliche Rezepte und passende Pins. Die fünf Manifeste
+deklarieren derzeit private Sichtbarkeit und Entwurfsstatus. `plan` und `up` brauchen ausdrückliche Pfadangaben
+für den Bundle-Checkout, das Systemmanifest, den Modulkatalog, die Skills-Registry und den
+Arbeitsordner. Das empfohlene Bundle `marker` ist in Vorbereitung.
 
 ```bash
-# Installer und öffentliche Rezepte holen
 git clone https://github.com/open201miles/201miles-adaptive-installer.git
-git clone https://github.com/open201miles/201miles-bundles.git
-cd open-ocean
-pip install -e .
-
-# 1. Probelauf für die Ring-1-Bundles (keine Schreibzugriffe)
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1
-
-# 2. Transaktionale Aktivierung in einen isolierten Arbeitsordner
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1 --apply
-
-# 3. Rollback anhand des erzeugten Aktivierungsbelegs
-python tools/ocean_dev.py --rollback <workspace>/ocean-dev.activation-log.json
+cd 201miles-adaptive-installer
+python ocean.py --help
+python ocean.py plan --help
+python ocean.py up --help
+python ocean.py status --help
+python ocean.py down --help
+python tools/ocean_dev.py --help
 ```
 
-Das Skelett verweist auf 13 Bundles in zwei Ringen — den funktionalen Kern (`--ring 1`) und die
-Breite drumherum (`--ring 2` oder `all`).
+Mit `plan` prüft die öffentliche CLI eine angegebene Komposition. `up --apply` richtet eine
+verifizierte Komposition im ausdrücklich angegebenen Arbeitsverzeichnis ein und startet sie.
+`start`, `status` und `down` steuern oder prüfen diese Laufzeit. `down` beendet die Laufzeit
+und erhält Dateien und Daten. Der separate Befehl `tools/ocean_dev.py --rollback LOG` macht
+protokollierte Änderungen anhand des Aktivierungsbelegs rückgängig. Einen allgemeinen
+Deinstallationsbefehl oder eine geführte Einrichtung bietet die öffentliche CLI derzeit nicht.
 
-Für ein laufendes System fasst `ocean.py` dieselben Schritte in einen 16-Befehls-Produkt-Lebenszyklus (vollständige Referenz: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
-
-```text
-python ocean.py plan <kompositions-argumente>
-python ocean.py up <kompositions-argumente> --apply
-python ocean.py start --workspace <lokale-sandbox>
-python ocean.py status --workspace <lokale-sandbox>
-python ocean.py stack-status --json
-python ocean.py inspect --workspace <lokale-sandbox> ...   # nur lesend, siehe architecture/OCEAN-INSPEKTION.md
-python ocean.py gui --archive <system-gui-release.zip> --workspace <lokale-sandbox> --json
-python ocean.py authority check --action-class internal_delivery --strict-followup ...
-python ocean.py task list                                 # Taskkern taskplan (list|take|renew|submit|return|block|reclaim)
-python ocean.py agents list --workspace <lokale-sandbox>   # sowie sessions, tasks, chat / console
-python ocean.py user add --workspace <lokale-sandbox> --username <name> --email <adresse>
-python ocean.py down --workspace <lokale-sandbox>
-```
+Native mile201-Updates wurden in isolierten Entwicklungsumgebungen erprobt. Die öffentliche
+Integration des Updatepfads steht noch aus. Die [CLI-Referenz](docs/api/cli-reference.md)
+führt die Befehle des öffentlichen Quellcodes auf.
 
 Alle Argumente zeigt `python ocean.py --help` samt Unterbefehls-Hilfe. Passwörter werden ohne
 Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für Automatisierung).
@@ -502,11 +509,11 @@ verbindet getrennte native HostClient-Prozesse mit einem ausdrücklich gestartet
 HostService. Clientrechte und Writerbindung erhalten Ressourcen- und
 Lifecyclegates. Die Installation startet oder konfiguriert keinen Hostdienst.
 
-- **Läuft:** Resolve, Verify, SHA-gepinntes Fetch/Place, isoliertes Activate, Rollback und der
-  `ocean.py`-Laufzeit-Lebenszyklus, getestet unter Windows, Linux und macOS.
-- **Offen:** eine Neuinstallation auf einem Rechner außerhalb der Entwicklungsumgebung und die
-  funktionale Abdeckung dessen, was BACH heute kann.
-- **Noch nicht:** ein getaggtes Release. Was sich wann geändert hat, steht in [`CHANGELOG.md`](CHANGELOG.md).
+- Die CI-Matrix prüft CLI und Transaktionscode auf Windows, Linux und macOS.
+- Eine verifizierte Installation aus öffentlichen Rezepten, native Installationspakete
+  und Store-Vertrieb stehen aus. Der [Schnellstart](#schnellstart-und-cli-nutzung) beschreibt die derzeitige Sperre.
+- Das Repository enthält Git-Tags. Auf der [Releases-Seite](https://github.com/open201miles/201miles-adaptive-installer/releases)
+  ist kein Installer veröffentlicht. Änderungen am Quellcode stehen in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
