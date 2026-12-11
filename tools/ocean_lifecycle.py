@@ -41,7 +41,6 @@ from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
-from tools.source_pins import DEFAULT_SOURCE_PINS
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     CatalogHandoffError,
@@ -96,6 +95,11 @@ class RuntimeProvider:
         }
 
 
+def _require_source_pins(source_pins: Path | None) -> None:
+    if source_pins is None:
+        raise LifecycleError("Für die Komposition ist --source-pins ausdrücklich erforderlich.", exit_code=3)
+
+
 def run_transaction(
     *,
     bundles_root: Path,
@@ -104,13 +108,14 @@ def run_transaction(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     apply: bool = False,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Run the existing transaction CLI and return its JSON report."""
+    _require_source_pins(source_pins)
     command = [
         sys.executable,
         str(TRANSACTION_CLI),
@@ -122,7 +127,9 @@ def run_transaction(
         "--source-pins", str(source_pins),
         "--json",
     ]
-    if component_bindings is not None:
+    if component_bindings is None:
+        command.append("--no-component-bindings")
+    else:
         command.extend(["--component-bindings", str(component_bindings)])
     if any((gui_archive, gui_source_commit, gui_archive_sha256)):
         if not all((gui_archive, gui_source_commit, gui_archive_sha256)):
@@ -373,7 +380,7 @@ def plan_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
@@ -2127,7 +2134,7 @@ def up_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     host: str,
     port: int,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
@@ -2138,6 +2145,7 @@ def up_from_paths(
     lock_cache: Path | None = None,
     desktop_package_identity: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    _require_source_pins(source_pins)
     lock_cache = _validated_host_lock_cache(lock_cache)
     if lock_cache is not None and gui_archive is None:
         raise LifecycleError("Lock-Cache-Bindung benötigt ein gemeinsames GUI-Release.", exit_code=3)

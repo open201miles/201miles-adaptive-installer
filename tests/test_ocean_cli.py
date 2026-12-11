@@ -514,6 +514,40 @@ def test_plan_proves_one_runtime_host_without_creating_the_workspace(tmp_path):
     assert not fixture["workspace"].exists()
 
 
+def test_product_lifecycle_uses_only_an_explicit_provider_overlay(tmp_path):
+    fixture = _write_plan_fixture(tmp_path)
+    bundle_path = fixture["bundles_root"] / "manifests/bundles/core/bundle.v1.json"
+    bundle = json.loads(bundle_path.read_bytes())
+    bundle["components"].append({"type": "module", "ref": {"ref": "module:accounts-core", "version": "fixture"},
+                                 "requirement": "optional"})
+    bundle["content_hash"] = canonical_hash(bundle)
+    _write_json_atomic(bundle_path, bundle)
+    system = json.loads(fixture["system"].read_bytes())
+    system["bundle_refs"][0]["content_hash"] = bundle["content_hash"]
+    _write_json_atomic(fixture["system"], system)
+    _seal_recipe_fixture(fixture)
+    common = ["--bundles-root", str(fixture["bundles_root"]), "--system-manifest", str(fixture["system"]),
+              "--modules-catalog", str(fixture["catalog"]), "--skills-registry", str(fixture["skills"]),
+              "--workspace", str(fixture["workspace"]), "--json"]
+
+    for action, flags in (("plan", []), ("up", ["--apply"])):
+        missing = _run_ocean(action, *common, *flags)
+        assert missing.returncode == 2 and "required: --source-pins" in missing.stderr
+        assert not fixture["workspace"].exists()
+
+    explicit_pins = ["--source-pins", str(fixture["source_pins"])]
+    historical_overlay = REPO_ROOT / "architecture/ocean-full-dev.component-bindings.v1.json"
+    for flags, reason in (([], "no catalog entry for this exact or case-insensitive module ID"),
+                          (["--component-bindings", str(historical_overlay)],
+                           "no catalog entry for the exact bound provider ID")):
+        planned = _run_ocean("plan", *common, *explicit_pins, *flags)
+        assert planned.returncode == 0, planned.stderr
+        components = json.loads(planned.stdout)["transaction"]["components"]
+        account = next(component for component in components if component["ref"] == "module:accounts-core")
+        assert account["detail"]["reason"] == reason
+        assert not fixture["workspace"].exists()
+
+
 def test_up_rejects_registry_drift_before_fetch_or_workspace_writes(tmp_path):
     """The product lifecycle must never turn a stale registry pin into an apply."""
     fixture = _write_runnable_ellmos_core_fixture(tmp_path)
