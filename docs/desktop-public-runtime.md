@@ -1,14 +1,14 @@
-# Öffentliche mile201-Laufzeit für Ocean Desktop
+# Öffentliche Laufzeit für mile201 Desktop
 
 Das Desktop-Backend unterstützt eine feste Paketkomposition aus dem öffentlichen
 mile201-Host und dem gemeinsamen GUI-Release. Es startet `mile201 serve` über
-den OCEAN-Supervisor. Die App erhält das Loopback-Readiness-Signal über stdout
+die Prozessaufsicht des Installers. Die App erhält das Loopback-Readiness-Signal über stdout
 und beendet ihre eigene Instanz beim Schließen der Desktop-Pipe.
 
 ## Paket vorbereiten
 
 Der Ordner `ocean-runtime` enthält den mitgelieferten Windows-Interpreter
-unter `python/python.exe`. In diesem Interpreter müssen die OCEAN-Wheel-Module
+unter `python/python.exe`. In diesem Interpreter müssen die Python-Module des Installers
 und die mile201-Laufzeitabhängigkeiten verfügbar sein. Paketlieferanten stellen
 folgende Artefakte vor der Vorbereitung bereit.
 
