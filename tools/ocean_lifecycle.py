@@ -1832,6 +1832,16 @@ def _start_lock(workspace: Path):
         handle.close()
 
 
+def assert_mile201_update_clear(workspace: Path) -> None:
+    profile = workspace / ".mile201-updates"
+    journal = profile / ".desktop-update-transaction.json"
+    if (
+        profile.is_symlink() or (profile.exists() and profile.resolve() != workspace.resolve() / profile.name)
+        or journal.exists() or journal.is_symlink()
+    ):
+        raise LifecycleError("Eine unterbrochene mile201-Aktualisierung muss vor dem Start wiederhergestellt werden.", exit_code=4)
+
+
 DEFAULT_HEALTH_TIMEOUT = 60.0
 """How long start_runtime() waits for a green health status before giving up
 and tearing the child back down. Was 20.0 -- too tight for a real Python
