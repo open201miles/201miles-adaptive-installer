@@ -1598,7 +1598,8 @@ def _mile201_runtime_spec(
         'runpy.run_module("mile201", run_name="__main__", alter_sys=True)'
     )
     command = [
-        *python, "-c", service, str(source_root), "serve", "--db", str(database),
+        *python, "-c", service, str(source_root), "serve",
+        "--workspace", str(workspace_root), "--db", str(database),
         "--host", host, "--port", str(port), "--control-port", "0", *gui_args,
     ]
     base_url = f"http://{host}:{port}"

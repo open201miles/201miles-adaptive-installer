@@ -118,6 +118,7 @@ def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credential
     assert spec["health_url"] == "http://127.0.0.1:8765/health"
     assert spec["cwd"] == str(workspace)
     assert "-I" in args
+    assert args[args.index("--workspace") + 1] == str(workspace)
     assert args[args.index("--db") + 1] == str(workspace / "state" / "mile201.db")
     assert args[args.index("--control-port") + 1] == "0"
     assert "--gui-dist" not in args and "--gui-manifest-sha256" not in args
