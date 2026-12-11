@@ -1,0 +1,210 @@
+"""Exercise the mile201 adapter against the native lifecycle and GUI contracts."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import zipfile
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+
+from tools import ocean_lifecycle as lifecycle
+from tools.fetch_place import place_gui_release
+from tools.gui_consumer import MANIFEST, verify_gui_archive
+from tools.runtime_supervisor import _child_environment
+
+
+@pytest.fixture
+def runtime(tmp_path, monkeypatch):
+    workspace = tmp_path.resolve()
+    root = workspace / "modules" / "mile201"
+    source = root / "src" / "mile201"
+    source.mkdir(parents=True)
+    (source / "__main__.py").write_text("", encoding="utf-8")
+    proof = {
+        "head": "b" * 40,
+        "provider_id": "mile201",
+        "repository": lifecycle.MILE201_REPOSITORY,
+        "manifest": str(root / "ellmos-module.v2.json"),
+        "verified_provides": ["runtime.host"],
+    }
+    binding = {
+        "catalog_id": "mile201",
+        "placement_id": "mile201",
+        "repository": lifecycle.MILE201_REPOSITORY,
+        "commit": proof["head"],
+        "provider_manifest": "ellmos-module.v2.json",
+        "required_provides": ["runtime.host"],
+        "provider_verified": True,
+        "verification": proof.copy(),
+    }
+    component = {
+        "kind": "module",
+        "ref": "module:mile201",
+        "status": "resolved",
+        "detail": {
+            "catalog_id": "mile201",
+            "local_path": str(root),
+            "entrypoints": {"service": "mile201 serve"},
+            "provides": ["runtime.host"],
+            "package": "mile201",
+            "source_type": "git-repository",
+            "catalog_repository_matches_binding": True,
+            "binding": binding,
+        },
+    }
+
+    def observe_provider(path, candidate_binding):
+        assert path == root and candidate_binding is binding
+        return proof.copy()
+
+    monkeypatch.setattr(lifecycle, "verify_bound_provider", observe_provider)
+    return workspace, component
+
+
+@pytest.fixture
+def installed_gui(tmp_path):
+    commit = "a" * 40
+    content = b"<html>verified kit</html>"
+    manifest = json.dumps({
+        "schema": "ellmos-system-gui.dist.v1",
+        "source_commit": commit,
+        "files": {"index.html": sha256(content).hexdigest()},
+    }).encode("utf-8")
+    archive = tmp_path / "gui.zip"
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("LICENSE", b"MIT")
+        file.writestr(MANIFEST, manifest)
+        file.writestr("dist/index.html", content)
+    digest = sha256(archive.read_bytes()).hexdigest()
+    release = verify_gui_archive(archive, commit, digest)
+    installed = place_gui_release(release, tmp_path, apply=True)
+    component = {
+        "kind": "module",
+        "ref": "module:ellmos-system-gui",
+        "status": "resolved",
+        "detail": {
+            "catalog_id": "ellmos-system-gui",
+            "local_path": installed.detail["dest"],
+            "provides": ["shared-gui.host"],
+            "source_commit": commit,
+            "archive_sha256": digest,
+        },
+    }
+    return component, manifest
+
+
+def build_spec(runtime, extra=(), *, host="127.0.0.1"):
+    workspace, component = runtime
+    components = [component, *extra]
+    return lifecycle._runtime_spec_for_provider(
+        lifecycle.select_runtime_provider(components),
+        components, workspace, workspace / "sovereign.manifest.json", host, 8765,
+    )
+
+
+def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credentials(runtime, monkeypatch):
+    workspace, _ = runtime
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    for key in ("MILE201_GUI_DIST", "MILE201_GUI_MANIFEST_SHA256", "MILE201_DB_PATH",
+                "MILE201_AUTH_TOKEN", "PYTHONPATH", "OneDrive"):
+        monkeypatch.setenv(key, "must-not-be-inherited")
+    spec = build_spec(runtime)
+    args = spec["command"]
+    assert spec["runtime_id"] == "mile201"
+    assert spec["bind"] == {"host": "127.0.0.1", "port": 8765}
+    assert spec["health_url"] == "http://127.0.0.1:8765/health"
+    assert spec["cwd"] == str(workspace)
+    assert "-I" in args
+    assert args[args.index("--workspace") + 1] == str(workspace)
+    assert args[args.index("--db") + 1] == str(workspace / "state" / "mile201.db")
+    assert args[args.index("--control-port") + 1] == "0"
+    assert "--gui-dist" not in args and "--gui-manifest-sha256" not in args
+    env = _child_environment(spec)
+    assert env["HOME"] == str(workspace / "state" / "home")
+    assert "must-not-be-inherited" not in env.values()
+
+
+def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
+    with pytest.raises(lifecycle.LifecycleError, match="127.0.0.1"):
+        build_spec(runtime, host="0.0.0.0")
+    _, component = runtime
+    binding = component["detail"]["binding"]
+    binding["repository"] = "https://example.invalid/wrong-package"
+    with pytest.raises(lifecycle.LifecycleError, match="öffentliches Quellrepository"):
+        build_spec(runtime)
+    binding["provider_verified"] = False
+    with pytest.raises(lifecycle.LifecycleError, match="verifizierten v2-Provider-Pin"):
+        build_spec(runtime)
+
+
+def test_mile201_passes_manifest_digest_from_verified_installed_release(runtime, installed_gui, monkeypatch):
+    gui, manifest = installed_gui
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    command = build_spec(runtime, [gui])["command"]
+    root = Path(gui["detail"]["local_path"])
+    assert command[command.index("--gui-dist") + 1] == str(root / "dist")
+    assert command[command.index("--gui-manifest-sha256") + 1] == sha256(manifest).hexdigest()
+    assert gui["detail"]["archive_sha256"] not in command
+
+
+@pytest.mark.parametrize("damage", ["file", "missing-pin", "wrong-pin"])
+def test_mile201_rejects_unverified_shared_gui_before_state_creation(runtime, installed_gui, damage):
+    workspace, _ = runtime
+    gui, _manifest = installed_gui
+    detail = gui["detail"]
+    if damage == "file":
+        (Path(detail["local_path"]) / "dist" / "index.html").write_bytes(b"edited")
+    elif damage == "missing-pin":
+        del detail["archive_sha256"]
+    else:
+        detail["archive_sha256"] = "0" * 64
+    with pytest.raises(lifecycle.LifecycleError, match="GUI"):
+        build_spec(runtime, [gui])
+    assert not (workspace / "state").exists()
+
+
+def test_mile201_does_not_ignore_a_gui_source_without_a_release(runtime):
+    gui = {"kind": "module", "ref": "module:201miles-universal-gui", "status": "resolved",
+           "detail": {"provides": ["gui.static.distribution"]}}
+    with pytest.raises(lifecycle.LifecycleError, match="genau ein aufgelöstes gemeinsames Release"):
+        build_spec(runtime, [gui])
+
+
+def test_mile201_rejects_missing_web_dependencies_before_serving(runtime, monkeypatch):
+    workspace, _ = runtime
+
+    def unavailable(args, **kwargs):
+        assert "-I" in args and kwargs["cwd"] == workspace
+        return subprocess.CompletedProcess(args, 1, stderr="No module named 'fastapi'")
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", unavailable)
+    with pytest.raises(lifecycle.LifecycleError, match="FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten"):
+        build_spec(runtime)
+    assert not (workspace / "state" / "mile201.db").exists()
+
+
+def test_mile201_bound_preview_does_not_report_unfetched_provider_ready(runtime):
+    workspace, component = runtime
+    component["status"] = "unresolved"
+    binding = component["detail"]["binding"]
+    report = {
+        "components": [component],
+        "fetch": [{
+            "ref": "module:mile201", "action": "planned",
+            "detail": {
+                "pin_source": "component-binding", "catalog_id": "mile201", "placement_id": "mile201",
+                "sha": binding["commit"], "repository": binding["repository"],
+                "dest": str(workspace / "modules" / "mile201"),
+            },
+        }],
+    }
+    plan = lifecycle.lifecycle_plan(report, allow_planned_runtime=True, workspace=workspace)
+    assert plan["runtime"]["id"] == "mile201"
+    assert plan["runtime"]["source_pin"]["verified"] is False
+    assert plan["readiness"]["runtime_host"] is False
+    report["fetch"][0]["detail"]["sha"] = "0" * 40
+    with pytest.raises(lifecycle.LifecycleError, match="Fetchplan"):
+        lifecycle.lifecycle_plan(report, allow_planned_runtime=True, workspace=workspace)
