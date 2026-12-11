@@ -25,11 +25,12 @@ from tools import python_packages as packages
 
 
 def wheel(root: Path, name: str, version: str, *, requires=(), entry_points=True,
-          console_script=False, extra_files=None) -> dict:
+          console_script=False, extra_files=None, summary=None) -> dict:
     info = f"{name}-{version}.dist-info"
     files = {
         f"{name}/__init__.py": f"VALUE = {version!r}\ndef create_provider(): return VALUE\n".encode(),
         info + "/METADATA": (f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                               + (f"Summary: {summary}\n" if summary else "")
                                + "".join(f"Requires-Dist: {item}\n" for item in requires)).encode(),
         info + "/WHEEL": b"Wheel-Version: 1.0\nGenerator: synthetic-test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
     }
@@ -125,7 +126,7 @@ def test_target_metadata_restore_ignores_only_directory_allocation_size():
 
 def test_plan_is_native_offline_closure_and_does_not_mutate_target(environment):
     target, artifacts, _, request = environment
-    item = wheel(artifacts, "alpha", "1.0")
+    item = wheel(artifacts, "alpha", "1.0", summary="Planprüfung → Übereinstimmung")
     first = packages.prepare_package_plan(request(item), {"module:alpha"})
     before = packages.package_target_state(first)
     assert packages.validate_package_plan(first, {"module:alpha"}) == first
