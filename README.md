@@ -472,7 +472,7 @@ version. Changed or foreign content in `modules/` stops the update before anythi
 Everything the update replaces stays in `<workspace>/.mile201-updates`, and you can delete it: the old version with a copy of
 the database in `.previous-generations`, and data written by a new version that was taken back in `discarded-state-…`.
 
-`plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
+`plan`, `up` and `update` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` and `--workspace`. `plan` also accepts `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.

@@ -22,6 +22,11 @@
 - `ocean up` and `ocean env --apply` say at the beginning that they take several minutes.
 - `ocean plan` separates components that `up` will download from those that are really missing.
 
+### Changed: `plan`, `up` and `update` need `--source-pins`
+
+- Without the option they used the contract of a private recipe and stopped with `recipe commit mismatch`. Now they name the missing option. The public recipe uses `architecture/marker.source-pins.v1.json`.
+- Without `--component-bindings` no bindings are used. Until now an old development file was used without saying so.
+
 ### Fixed: the public quickstart works as documented
 
 - New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.

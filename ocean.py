@@ -32,7 +32,6 @@ from tools.ocean_inspect import (
 )
 from tools.ocean_pyenv import PyenvError, ensure_env
 from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
-from tools.source_pins import DEFAULT_SOURCE_PINS
 
 
 DEFAULT_OCEAN_PORT = 8810
@@ -104,14 +103,13 @@ def _add_composition_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--component-bindings",
         type=Path,
-        default=DEFAULT_COMPONENT_BINDINGS,
-        help="exaktes mile201-Integrations-Overlay für deklarierte Komponenten",
+        help="exaktes mile201-Integrations-Overlay für deklarierte Komponenten; ohne Angabe wird keines benutzt",
     )
     parser.add_argument(
         "--source-pins",
         type=Path,
-        default=DEFAULT_SOURCE_PINS,
-        help="selbst gehashter Quellenvertrag; wird vor Resolve und Fetch geprüft",
+        required=True,
+        help="selbst gehashter Quellenvertrag, für das öffentliche Rezept architecture/marker.source-pins.v1.json",
     )
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--gui-archive", type=Path, help="versioniertes gemeinsames GUI-Release")
