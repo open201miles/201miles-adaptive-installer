@@ -392,6 +392,13 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 open-ocean requires Python 3.10+ and `cryptography>=41` (used by `ocean inspect` for Ed25519
 receipt verification).
 
+`ocean up` installs no Python packages. The mile201 host needs FastAPI, Pydantic and Uvicorn in the interpreter it starts with,
+so a fresh machine must create that environment first. `ocean env` builds `<workspace>/pyenv` from a hash-locked requirements
+file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
+the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
+every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
+existing environment against the lock. Once the environment has a valid receipt, `ocean up` and `ocean start` use its interpreter.
+
 ```bash
 # Get the installer and the public recipes
 git clone https://github.com/open201miles/201miles-adaptive-installer.git
@@ -419,10 +426,11 @@ python tools/project_workflows.py --skills-registry <path-to-components.json> \
 The skeleton references 13 bundles in two rings — the functional core (`--ring 1`) and the breadth
 around it (`--ring 2`, or `all`).
 
-For a running system, `ocean.py` wraps the same steps in a 16-command product lifecycle (full reference: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
+For a running system, `ocean.py` wraps the same steps in a 17-command product lifecycle (full reference: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
 
 ```text
 python ocean.py plan <composition arguments>
+python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # Python environment for the host
 python ocean.py up <composition arguments> --apply
 python ocean.py start --workspace <local-sandbox>
 python ocean.py status --workspace <local-sandbox>
@@ -444,7 +452,7 @@ without echo and never passed as process arguments (`--password-stdin` for autom
 ## What is in the repository
 
 ```
-ocean.py                        user-facing lifecycle CLI (16 commands: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        user-facing lifecycle CLI (17 commands: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  single entry point: Resolve -> Verify -> Fetch/Place -> Activate,
                                 dry-run by default, --apply for real writes, --rollback

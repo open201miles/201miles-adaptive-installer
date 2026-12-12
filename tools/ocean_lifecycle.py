@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 
 from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
+from tools.ocean_pyenv import env_command, workspace_python
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
 from tools.source_pins import DEFAULT_SOURCE_PINS
@@ -1515,7 +1516,15 @@ def _validate_mile201_dependencies(
         raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
     if checked.returncode != 0:
         diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
-        raise LifecycleError(f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}).")
+        raise LifecycleError(
+            f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}). "
+            f"Python-Umgebung des Workspace anlegen: {env_command(workspace)}"
+        )
+
+
+def _host_python(workspace: Path) -> Path:
+    """The workspace environment made by `ocean env` when its receipt is valid, else this interpreter."""
+    return workspace_python(workspace) or Path(sys.executable).absolute()
 
 
 def _mile201_runtime_spec(
@@ -1588,7 +1597,7 @@ def _mile201_runtime_spec(
 
     # Keep POSIX venv launchers intact. Isolated mode excludes the working
     # directory, host user-site packages and PYTHONPATH from the module search.
-    executable = Path(sys.executable).absolute()
+    executable = _host_python(workspace_root)
     if not executable.is_file():
         raise LifecycleError("Der deklarierte mile201-Python-Interpreter ist keine erreichbare Datei.")
     python = [str(executable), "-I", "-B", "-X", "utf8"]

@@ -393,6 +393,14 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 open-ocean braucht Python 3.10+ und `cryptography>=41` (für die Ed25519-Belegprüfung von
 `ocean inspect`).
 
+`ocean up` installiert keine Python-Pakete. Der mile201-Host braucht FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er
+startet; auf einem frischen Rechner muss diese Umgebung also zuerst entstehen. `ocean env` baut `<workspace>/pyenv` aus einer
+gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flach für deine Plattform) und weist jeden Lock ab,
+dessen SHA-256 nicht dem übergebenen entspricht. Ohne `--apply` zeigt der Befehl nur den Plan; `--apply` ist der einzige Schritt,
+der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
+einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock. Sobald die Umgebung einen gültigen Beleg
+hat, nutzen `ocean up` und `ocean start` ihren Interpreter.
+
 ```bash
 # Installer und öffentliche Rezepte holen
 git clone https://github.com/open201miles/201miles-adaptive-installer.git
@@ -417,6 +425,7 @@ Für ein laufendes System fasst `ocean.py` dieselben Schritte in einen 16-Befehl
 
 ```text
 python ocean.py plan <kompositions-argumente>
+python ocean.py env --workspace <lokale-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # Python-Umgebung für den Host
 python ocean.py up <kompositions-argumente> --apply
 python ocean.py start --workspace <lokale-sandbox>
 python ocean.py status --workspace <lokale-sandbox>
@@ -438,7 +447,7 @@ Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für A
 ## Was im Repository liegt
 
 ```
-ocean.py                        Lebenszyklus-CLI (16 Befehle: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        Lebenszyklus-CLI (17 Befehle: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  ein Einstiegspunkt: Resolve -> Verify -> Fetch/Place -> Activate,
                                 standardmäßig Probelauf, --apply für echte Schreibzugriffe, --rollback

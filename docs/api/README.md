@@ -3,7 +3,7 @@
 - **Schema:** `ellmos.api-cli-reference.v1`
 - **HTTP-Routen:** `3`
 - **Gebundene Ocean-Module:** `11`
-- **Manifest-SHA256:** `9d3ec2cd9c310fa598fdef0e8e9deab7d31797a3c37ec63bca694cd7bd488ed9`
+- **Manifest-SHA256:** `ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd`
 
 ## 1. HTTP-API-Routen (`tools/gui_bridge.py` & `tools/gui_server.py`)
 

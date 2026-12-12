@@ -1,0 +1,213 @@
+"""`ocean env`: hash-locked workspace Python environment, tested offline with tiny local wheels."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import ocean
+from tools import ocean_lifecycle as lifecycle
+from tools import ocean_pyenv as pyenv
+
+VERSION = f"{sys.version_info[0]}.{sys.version_info[1]}"
+# Stand-ins for the host's web stack: they only need to be importable.
+PACKAGES = ("fastapi", "pydantic", "uvicorn")
+
+
+def _wheel(directory: Path, name: str) -> str:
+    """Build `<name>-1.0-py3-none-any.whl`; return its SHA-256."""
+    dist = f"{name}-1.0"
+    files = {
+        f"{name}/__init__.py": b"VALUE = 1\n",
+        f"{dist}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n".encode(),
+        f"{dist}.dist-info/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    record = [
+        f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}"
+        for path, data in files.items()
+    ] + [f"{dist}.dist-info/RECORD,,"]
+    target = directory / f"{dist}-py3-none-any.whl"
+    with zipfile.ZipFile(target, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+        archive.writestr(f"{dist}.dist-info/RECORD", "\n".join(record) + "\n")
+    return hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def _lock(directory: Path, hashes: dict[str, str], header: str | None = f"# ocean-python: {VERSION}") -> tuple[Path, str]:
+    lines = ([header] if header else []) + [f"{name}==1.0 --hash=sha256:{digest}" for name, digest in hashes.items()]
+    path = directory / "lock.txt"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def wheelhouse(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("wheelhouse")
+    hashes = {name: _wheel(directory, name) for name in PACKAGES}
+    lock, lock_sha = _lock(directory, hashes)
+    return directory, hashes, lock, lock_sha
+
+
+@pytest.fixture(scope="module")
+def built(wheelhouse, tmp_path_factory):
+    """One real environment, created once from the local wheelhouse (no network)."""
+    directory, _hashes, lock, lock_sha = wheelhouse
+    workspace = tmp_path_factory.mktemp("built") / "ws"
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    return workspace, report, lock, lock_sha, directory
+
+
+def test_lock_hash_mismatch_is_refused_before_anything_is_written(wheelhouse, tmp_path):
+    directory, _hashes, lock, _sha = wheelhouse
+    with pytest.raises(pyenv.PyenvError, match="SHA-256 der Lock-Datei") as raised:
+        pyenv.ensure_env(tmp_path / "ws", lock, "0" * 64, wheelhouse=directory, apply=True)
+    assert raised.value.exit_code == 3
+    assert not (tmp_path / "ws").exists()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "fastapi",
+        "fastapi==1.0",
+        "fastapi==1.0 --hash=sha256:" + "a" * 63,
+        "fastapi @ https://example.invalid/fastapi.whl --hash=sha256:" + "a" * 64,
+        "--index-url https://example.invalid/simple",
+        'fastapi==1.0 ; sys_platform == "win32" --hash=sha256:' + "a" * 64,
+    ],
+)
+def test_lock_lines_must_be_pinned_hashed_flat_data(tmp_path, line):
+    lock = tmp_path / "lock.txt"
+    lock.write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(pyenv.PyenvError) as raised:
+        pyenv.ensure_env(tmp_path / "ws", lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
+def test_lock_for_another_python_version_is_refused(wheelhouse, tmp_path):
+    directory, hashes, _lock_path, _sha = wheelhouse
+    lock, lock_sha = _lock(tmp_path, hashes, header="# ocean-python: 2.7")
+    with pytest.raises(pyenv.PyenvError, match="Python 2.7"):
+        pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
+    assert not (tmp_path / "ws").exists()
+
+
+def test_default_is_a_dry_run_that_writes_nothing(wheelhouse, tmp_path):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory)
+    assert report["status"] == "dry-run" and report["packages"] == len(PACKAGES)
+    assert not (tmp_path / "ws").exists()
+
+
+@pytest.mark.parametrize("leftover", ["file", "directory-with-pyvenv"])
+def test_foreign_environment_is_left_untouched(wheelhouse, tmp_path, leftover):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    foreign = tmp_path / "ws" / "pyenv"
+    foreign.mkdir(parents=True)
+    (foreign / ("keep.txt" if leftover == "file" else "pyvenv.cfg")).write_text("mine", encoding="utf-8")
+    before = sorted(p.name for p in foreign.iterdir())
+    for apply in (False, True):
+        with pytest.raises(pyenv.PyenvError, match="stammt nicht von 'ocean env'") as raised:
+            pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=apply)
+        assert raised.value.exit_code == 3
+    with pytest.raises(pyenv.PyenvError):
+        pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, verify=True)
+    assert sorted(p.name for p in foreign.iterdir()) == before
+
+
+def test_wrong_wheel_hash_aborts_and_removes_only_its_own_environment(wheelhouse, tmp_path):
+    directory, hashes, _lock_path, _sha = wheelhouse
+    lock, lock_sha = _lock(tmp_path, {**hashes, "uvicorn": "0" * 64})
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "other.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(pyenv.PyenvError, match="pip") as raised:
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert raised.value.exit_code == 4
+    assert [p.name for p in workspace.iterdir()] == ["other.txt"]
+
+
+def test_apply_creates_environment_with_receipt(built):
+    workspace, report, _lock_path, lock_sha, _directory = built
+    assert report["status"] == "created"
+    receipt = json.loads((workspace / "pyenv" / pyenv.RECEIPT).read_text(encoding="utf-8"))
+    assert receipt["schema"] == pyenv.RECEIPT_SCHEMA
+    assert receipt["lock_sha256"] == lock_sha
+    assert receipt["python_version"] == VERSION and receipt["packages"] == len(PACKAGES)
+    python = pyenv.workspace_python(workspace)
+    assert python is not None and Path(receipt["interpreter"]) == python
+    done = subprocess.run([str(python), "-I", "-c", "import fastapi, pydantic, uvicorn"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_existing_environment_is_never_overwritten(built):
+    workspace, _report, lock, lock_sha, directory = built
+    before = (workspace / "pyenv" / pyenv.RECEIPT).read_bytes()
+    with pytest.raises(pyenv.PyenvError, match="bereits angelegt"):
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert (workspace / "pyenv" / pyenv.RECEIPT).read_bytes() == before
+
+
+def test_workspace_python_needs_a_valid_receipt(tmp_path):
+    env = tmp_path / "pyenv"
+    python = pyenv._env_python(env)
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    assert pyenv.workspace_python(tmp_path) is None  # no receipt
+    receipt = {"schema": pyenv.RECEIPT_SCHEMA, "lock_sha256": "a" * 64, "interpreter": str(python)}
+    (env / pyenv.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
+    assert pyenv.workspace_python(tmp_path) == python
+    for broken in ({"schema": "other"}, {"lock_sha256": "nope"}, {"interpreter": str(tmp_path / "elsewhere")}):
+        (env / pyenv.RECEIPT).write_text(json.dumps({**receipt, **broken}), encoding="utf-8")
+        assert pyenv.workspace_python(tmp_path) is None
+    (env / pyenv.RECEIPT).write_text("{", encoding="utf-8")
+    assert pyenv.workspace_python(tmp_path) is None
+
+
+def test_cli_env_reports_and_maps_errors_to_exit_codes(wheelhouse, tmp_path, capsys):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    base = ["env", "--workspace", str(tmp_path / "ws"), "--lock", str(lock), "--wheelhouse", str(directory)]
+    assert ocean.main([*base, "--lock-sha256", lock_sha]) == 0
+    assert "dry-run" in capsys.readouterr().out and not (tmp_path / "ws").exists()
+    assert ocean.main([*base, "--lock-sha256", "0" * 64]) == 3
+    assert "SHA-256 der Lock-Datei" in capsys.readouterr().err
+
+
+@pytest.mark.slow
+def test_bare_interpreter_fails_the_host_probe_and_the_workspace_environment_passes_it(built, tmp_path):
+    """Cold start: a bare venv (no web stack) is what an installed `ocean up` would otherwise use."""
+    workspace, _report, _lock, _sha, _directory = built
+    bare = tmp_path / "bare"
+    subprocess.run([sys.executable, "-m", "venv", str(bare)], check=True, capture_output=True)
+    source = tmp_path / "src" / "mile201"
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text("", encoding="utf-8")
+    (source / "cli.py").write_text("def main():\n    pass\n", encoding="utf-8")
+
+    def probe(python: Path) -> None:
+        lifecycle._validate_mile201_dependencies([str(python), "-I"], source.parent, tmp_path, {})
+
+    with pytest.raises(lifecycle.LifecycleError, match="ocean env"):
+        probe(pyenv._env_python(bare))
+    probe(pyenv.workspace_python(workspace))
+
+
+def test_verify_confirms_then_detects_a_deviation(built):
+    """Last on purpose: it damages the shared environment."""
+    workspace, _report, lock, lock_sha, directory = built
+    assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+    site = next((workspace / "pyenv").glob("**/site-packages/uvicorn"))
+    shutil.rmtree(site)
+    shutil.rmtree(next(site.parent.glob("uvicorn-1.0.dist-info")))
+    with pytest.raises(pyenv.PyenvError, match="fehlt: uvicorn==1.0") as raised:
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    assert raised.value.exit_code == 4

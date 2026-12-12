@@ -80,6 +80,7 @@ EXPECTED_CLI_SUBCOMMANDS = (
     "chat",
     "console",
     "down",
+    "env",
     "gui",
     "inspect",
     "plan",

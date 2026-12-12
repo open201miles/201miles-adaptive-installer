@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — 2026-12-12
+
+### Added: `ocean env`, a hash-locked Python environment for the host
+
+- `ocean up` installs no Python packages, but the mile201 host needs FastAPI, Pydantic and Uvicorn in the interpreter it starts with. On a fresh machine `ocean up` therefore stopped with `No module named 'fastapi'`.
+- New command `ocean env --workspace <dir> --lock <file> --lock-sha256 <sha256>`: builds `<workspace>/pyenv` with the standard `venv` module from a lock file that is bound to the SHA-256 you pass. The lock is plain data (`name==version --hash=sha256:<hex>`, no URLs, index options or markers). Installation uses `pip --require-hashes --only-binary=:all:`, so nothing is built from source.
+- Dry run by default. `--apply` is the only step that downloads (or, with `--wheelhouse <dir>`, installs from a local folder without network). `--verify` checks an existing environment against the lock and refreshes its receipt.
+- Fail-closed: a `pyenv` directory that was not made by `ocean env` is never changed or removed; a failed run removes only the directory it created; an existing environment is never overwritten.
+- `ocean up` and `ocean start` start the host with the interpreter of `<workspace>/pyenv` when its receipt is valid, otherwise as before with the installer's interpreter. The missing-dependency error now names the command.
+- `tools/python_packages.py` is unchanged: it installs a closed offline wheel set for a host-bound profile, while `ocean env` bootstraps the first environment. Both use the same hash-lock principle.
+
 ## Unreleased — 2026-12-05
 
 ### Fixed: the wheel no longer ships `ocean_resources`
