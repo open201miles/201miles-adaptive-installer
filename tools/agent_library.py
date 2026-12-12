@@ -41,6 +41,7 @@ ALLOWED_SCHEMES = frozenset({"http", "https"})
 MODULE_MANIFEST = "ellmos-module.v2.json"
 MODULE_ROOTS_ENV = "OCEAN_MODULE_ROOTS"  # os.pathsep-getrennte Ordner, deren Unterordner Module sind
 EXPECTED_ROLES_PATH = Path(__file__).with_name("agent_library_expected_roles.json")
+CONFIRMED_EXCEPTION = "confirmed internal exception"  # exceptions with any other status count as open
 ROLE_PROMPT_MAX_BYTES = 64 * 1024
 _WINDOWS_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -236,9 +237,11 @@ def check_expected_roles(
 ) -> dict[str, Any]:
     """Jede Soll-Rolle ist im Katalog (`covered`), mit Grund ausgenommen (`excepted`), wartet auf ein nicht gefundenes
     Modul (`module_pending`) oder fehlt (`uncovered`). Dazu: Ausnahmen ohne Soll-Rolle (`orphan_exceptions`) und
-    Ausnahmen, die der Katalog längst erfüllt (`stale_exceptions`)."""
+    Ausnahmen, die der Katalog längst erfüllt (`stale_exceptions`). `open_exceptions` listet Ausnahmen, deren Status nicht
+    `CONFIRMED_EXCEPTION` ist."""
     ids = {t["id"] for t in templates}
     exceptions = {x["id"] for x in expected_doc.get("exceptions", [])}
+    open_exceptions = sorted(x["id"] for x in expected_doc.get("exceptions", []) if x.get("status") != CONFIRMED_EXCEPTION)
     expected_ids = {e["id"] for e in expected_doc.get("expected", [])}
     report: dict[str, list[str]] = {k: [] for k in ("covered", "excepted", "module_pending", "uncovered", "stale_exceptions")}
     for e in expected_doc.get("expected", []):
@@ -253,6 +256,7 @@ def check_expected_roles(
         else:
             report["uncovered"].append(e["id"])
     report["orphan_exceptions"] = sorted(exceptions - expected_ids)
+    report["open_exceptions"] = open_exceptions
     return report
 
 
@@ -390,6 +394,7 @@ def build_full_agent_library_catalog(
         "covered": len(report["covered"]),
         "module_pending": len(report["module_pending"]),
         "uncovered": len(report["uncovered"]),
+        "open_exceptions": len(report["open_exceptions"]),
     }
     return catalog
 

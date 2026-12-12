@@ -2,6 +2,11 @@
 
 ## Unreleased — 2026-12-05
 
+### Changed: legacy role exceptions confirmed
+
+- The 16 remaining legacy role exceptions in `tools/agent_library_expected_roles.json` are now confirmed internal exceptions, each with a short decision note. The `entwickler` role is dropped (the `ati` template covers it).
+- `check_expected_roles` reports `open_exceptions` (exceptions not confirmed); the catalog counts expose `open_exceptions`. It is 0 now.
+
 ### Fixed: the wheel no longer ships `ocean_resources`
 
 - The wheel shipped the repository's own copy of `ocean_resources`. Installed next to the real `ocean-resources` package, that copy shadowed it, so a consumer's check of the pinned resource provider failed.
