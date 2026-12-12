@@ -399,7 +399,9 @@ gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flac
 dessen SHA-256 nicht dem übergebenen entspricht. Ohne `--apply` zeigt der Befehl nur den Plan; `--apply` ist der einzige Schritt,
 der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
 einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock. Sobald die Umgebung einen gültigen Beleg
-hat, nutzen `ocean up` und `ocean start` ihren Interpreter.
+hat, nutzen `ocean up` und `ocean start` ihren Interpreter. Sie prüfen nur diesen Beleg; die installierten Pakete, den zugehörigen
+Lock und spätere Änderungen an der Umgebung prüft allein `--verify`. Der Lock braucht LF-Zeilenenden, und pip liest nur eine
+kanonische Fassung, die aus seinen geprüften Einträgen entsteht.
 
 ```bash
 # Installer und öffentliche Rezepte holen
@@ -421,7 +423,7 @@ python tools/ocean_dev.py --rollback <workspace>/ocean-dev.activation-log.json
 Das Skelett verweist auf 13 Bundles in zwei Ringen — den funktionalen Kern (`--ring 1`) und die
 Breite drumherum (`--ring 2` oder `all`).
 
-Für ein laufendes System fasst `ocean.py` dieselben Schritte in einen 16-Befehls-Produkt-Lebenszyklus (vollständige Referenz: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
+Für ein laufendes System fasst `ocean.py` dieselben Schritte in einen 17-Befehls-Produkt-Lebenszyklus (vollständige Referenz: [`docs/api/cli-reference.md`](docs/api/cli-reference.md)):
 
 ```text
 python ocean.py plan <kompositions-argumente>
@@ -447,7 +449,7 @@ Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für A
 ## Was im Repository liegt
 
 ```
-ocean.py                        Lebenszyklus-CLI (17 Befehle: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        Lebenszyklus-CLI (17 Befehle: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  ein Einstiegspunkt: Resolve -> Verify -> Fetch/Place -> Activate,
                                 standardmäßig Probelauf, --apply für echte Schreibzugriffe, --rollback

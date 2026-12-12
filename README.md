@@ -398,6 +398,8 @@ file (`name==version --hash=sha256:<hex>` per package, flat for your platform) a
 the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
 existing environment against the lock. Once the environment has a valid receipt, `ocean up` and `ocean start` use its interpreter.
+They check only that receipt; the installed packages, the lock they came from and later changes to the environment are checked
+by `--verify` alone. The lock must use LF line endings, and pip reads only a canonical copy built from its parsed entries.
 
 ```bash
 # Get the installer and the public recipes
@@ -452,7 +454,7 @@ without echo and never passed as process arguments (`--password-stdin` for autom
 ## What is in the repository
 
 ```
-ocean.py                        user-facing lifecycle CLI (17 commands: plan/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        user-facing lifecycle CLI (17 commands: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  single entry point: Resolve -> Verify -> Fetch/Place -> Activate,
                                 dry-run by default, --apply for real writes, --rollback
