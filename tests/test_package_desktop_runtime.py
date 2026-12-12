@@ -1,0 +1,703 @@
+"""Origin/main ancestry gate and private-pin allowlist tests for desktop packaging."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tools import desktop_backend, package_desktop_runtime
+from tools.desktop_backend import DesktopRuntimeError
+
+
+def _run_git(git: Path, cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        [str(git), "-C", str(cwd), *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert result.returncode == 0, f"git {' '.join(args)} failed: {result.stderr}"
+    return result.stdout.strip()
+
+
+def _commit_file(git: Path, repo: Path, relative_path: str, content: str, message: str) -> str:
+    target = repo / relative_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    _run_git(git, repo, "add", relative_path)
+    _run_git(
+        git,
+        repo,
+        "-c",
+        "user.name=Ocean Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
+    )
+    return _run_git(git, repo, "rev-parse", "HEAD")
+
+
+def _create_branched_repo(
+    git: Path,
+    base_dir: Path,
+    name: str,
+    seed_files: dict[str, str],
+) -> dict[str, Any]:
+    """Create a bare origin repo and commit main + unmerged branch snapshots."""
+    remote = base_dir / "remotes" / f"{name}.git"
+    work = base_dir / "work" / name
+    remote.parent.mkdir(parents=True, exist_ok=True)
+    work.parent.mkdir(parents=True, exist_ok=True)
+    _run_git(git, base_dir, "init", "--bare", "--quiet", "-b", "main", str(remote))
+    _run_git(git, base_dir, "clone", "--quiet", str(remote), str(work))
+    _run_git(git, work, "checkout", "-B", "main")
+
+    c0 = ""
+    for idx, (rel_path, text) in enumerate(seed_files.items()):
+        c0 = _commit_file(git, work, rel_path, text, f"seed-{idx}")
+    c1 = _commit_file(git, work, ".main-tip", f"{name}-main-tip\n", "advance-main")
+    _run_git(git, work, "push", "--quiet", "origin", "main")
+
+    _run_git(git, work, "checkout", "-b", "feature/unmerged", c0)
+    unmerged = _commit_file(git, work, ".unmerged-feature", f"{name}-unmerged\n", "unmerged-branch-commit")
+    _run_git(git, work, "push", "--quiet", "origin", "feature/unmerged")
+    _run_git(git, work, "checkout", "--quiet", "main")
+
+    return {
+        "remote": remote,
+        "main_ancestor": c0,
+        "main_head": c1,
+        "unmerged": unmerged,
+    }
+
+
+def _clone_snapshot(git: Path, remote: Path, target: Path, commit: str, *, strip_origin: bool = False) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _run_git(git, remote.parent, "clone", "--quiet", str(remote), str(target))
+    _run_git(git, target, "checkout", "--detach", commit)
+    if strip_origin:
+        _run_git(git, target, "remote", "remove", "origin")
+        for ref in _run_git(git, target, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").splitlines():
+            if ref.strip():
+                _run_git(git, target, "update-ref", "-d", ref.strip())
+    return target
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def source_repo_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """Create cached Git repository templates once so each test clones by fast tree copy."""
+    git_executable = shutil.which("git")
+    if git_executable is None:
+        pytest.skip("Git is required for desktop packaging gate tests")
+    git = Path(git_executable)
+
+    root = tmp_path_factory.mktemp("msix-gate-git-templates")
+    gui_zip_template = root / "gui.zip"
+    with zipfile.ZipFile(gui_zip_template, "w") as archive:
+        archive.writestr("index.html", "<html><body>test</body></html>")
+    gui_zip_bytes = gui_zip_template.read_bytes()
+    gui_zip_sha256 = hashlib.sha256(gui_zip_bytes).hexdigest()
+
+    gui_info = _create_branched_repo(git, root, "gui", {"index.html": "<html></html>\n"})
+    ocean_info = _create_branched_repo(
+        git,
+        root,
+        "ocean",
+        {"tools/desktop_backend.py": "def main():\n    return 0\n"},
+    )
+    bach_info = _create_branched_repo(
+        git,
+        root,
+        "bach",
+        {
+            "system/gui/kit_manifest.json": json.dumps(
+                {
+                    "pinned_source_commit": gui_info["main_head"],
+                    "release_archive_sha256": gui_zip_sha256,
+                }
+            )
+            + "\n"
+        },
+    )
+    recipe_info = _create_branched_repo(git, root, "recipe", {"bundles.json": "{}\n"})
+    wiki_info = _create_branched_repo(git, root, "wiki", {"module.py": "NAME = 'wiki'\n"})
+
+    snap_root = root / "snapshots"
+    snapshots: dict[str, dict[str, Path]] = {
+        "ocean": {
+            "main_head": _clone_snapshot(git, ocean_info["remote"], snap_root / "ocean-main_head", ocean_info["main_head"]),
+            "unmerged": _clone_snapshot(git, ocean_info["remote"], snap_root / "ocean-unmerged", ocean_info["unmerged"]),
+            "stripped_main_head": _clone_snapshot(
+                git, ocean_info["remote"], snap_root / "ocean-stripped_main", ocean_info["main_head"], strip_origin=True
+            ),
+        },
+        "bach": {
+            "main_head": _clone_snapshot(git, bach_info["remote"], snap_root / "bach-main_head", bach_info["main_head"]),
+            "main_ancestor": _clone_snapshot(
+                git, bach_info["remote"], snap_root / "bach-main_ancestor", bach_info["main_ancestor"]
+            ),
+            "unmerged": _clone_snapshot(git, bach_info["remote"], snap_root / "bach-unmerged", bach_info["unmerged"]),
+            "stripped_main_head": _clone_snapshot(
+                git, bach_info["remote"], snap_root / "bach-stripped_main", bach_info["main_head"], strip_origin=True
+            ),
+            "stripped_unmerged": _clone_snapshot(
+                git, bach_info["remote"], snap_root / "bach-stripped_unmerged", bach_info["unmerged"], strip_origin=True
+            ),
+        },
+        "gui": {
+            "main_head": _clone_snapshot(git, gui_info["remote"], snap_root / "gui-main_head", gui_info["main_head"]),
+            "main_ancestor": _clone_snapshot(
+                git, gui_info["remote"], snap_root / "gui-main_ancestor", gui_info["main_ancestor"]
+            ),
+            "unmerged": _clone_snapshot(git, gui_info["remote"], snap_root / "gui-unmerged", gui_info["unmerged"]),
+        },
+        "recipe": {
+            "main_head": _clone_snapshot(git, recipe_info["remote"], snap_root / "recipe-main_head", recipe_info["main_head"]),
+        },
+        "wiki": {
+            "main_head": _clone_snapshot(git, wiki_info["remote"], snap_root / "wiki-main_head", wiki_info["main_head"]),
+        },
+    }
+    return {
+        "git": git,
+        "gui_zip_bytes": gui_zip_bytes,
+        "gui_zip_sha256": gui_zip_sha256,
+        "commits": {
+            "ocean": ocean_info,
+            "bach": bach_info,
+            "gui": gui_info,
+            "recipe": recipe_info,
+            "wiki": wiki_info,
+        },
+        "snapshots": snapshots,
+    }
+
+
+def _build_package_fixture(
+    templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ocean_ref: str = "main_head",
+    bach_ref: str = "main_head",
+    gui_ref: str = "main_head",
+    strip_ocean_origin: bool = False,
+    strip_bach_origin: bool = False,
+    bundle_gui_repo: bool = False,
+) -> dict[str, Any]:
+    git: Path = templates["git"]
+    snapshots: dict[str, dict[str, Path]] = templates["snapshots"]
+    commits: dict[str, dict[str, Any]] = templates["commits"]
+
+    resources = tmp_path / "resources"
+    resources.mkdir(parents=True)
+    resolved_resources = resources.resolve()
+
+    # Keep genuine _package_path enforcement for every package path except git.exe,
+    # because Windows portable git/cmd/git.exe requires sibling mingw64 DLLs when copied alone.
+    fake_git_placeholder = resources / "git" / "cmd" / "git.exe"
+    fake_git_placeholder.parent.mkdir(parents=True, exist_ok=True)
+    fake_git_placeholder.write_bytes(b"placeholder")
+    fake_python = resources / "python" / "python.exe"
+    fake_python.parent.mkdir(parents=True, exist_ok=True)
+    fake_python.write_bytes(b"placeholder")
+    real_package_path = package_desktop_runtime._package_path
+
+    def _resolve_package_path(root: Path, relative_path: str) -> Path:
+        if root == resolved_resources and relative_path == "git/cmd/git.exe":
+            return git
+        return real_package_path(root, relative_path)
+
+    monkeypatch.setattr(package_desktop_runtime, "_package_path", _resolve_package_path)
+
+    composition = resources / "composition"
+    composition.mkdir(parents=True, exist_ok=True)
+    (composition / "gui.zip").write_bytes(templates["gui_zip_bytes"])
+
+    ocean_key = f"stripped_{ocean_ref}" if strip_ocean_origin else ocean_ref
+    bach_key = f"stripped_{bach_ref}" if strip_bach_origin else bach_ref
+    ocean_pkg = resources / "ocean"
+    bach_pkg = composition / "bach"
+    shutil.copytree(snapshots["ocean"][ocean_key], ocean_pkg)
+    shutil.copytree(snapshots["bach"][bach_key], bach_pkg)
+    shutil.copytree(snapshots["recipe"]["main_head"], composition / "recipe")
+    shutil.copytree(snapshots["wiki"]["main_head"], composition / "module-mirrors" / "wiki")
+    if bundle_gui_repo:
+        shutil.copytree(snapshots["gui"][gui_ref], composition / "gui")
+
+    gui_commit = commits["gui"][gui_ref]
+    _write_json(
+        bach_pkg / "system/gui/kit_manifest.json",
+        {
+            "pinned_source_commit": gui_commit,
+            "release_archive_sha256": templates["gui_zip_sha256"],
+        },
+    )
+
+    bach_commit = commits["bach"][bach_ref]
+    mirror_commit = commits["wiki"]["main_head"]
+
+    _write_json(
+        composition / "modules.template.json",
+        {
+            "modules": [
+                {
+                    "id": "bach",
+                    "commit_sha": bach_commit,
+                    "source_of_truth": {"repository": "bundled-source:bach"},
+                },
+                {
+                    "id": "wiki",
+                    "commit_sha": mirror_commit,
+                    "source_of_truth": {"repository": "https://github.com/open201miles/wiki"},
+                },
+            ]
+        },
+    )
+    _write_json(
+        composition / "bindings.template.json",
+        {
+            "bindings": {
+                "module:bach": {
+                    "repository": "bundled-source:bach",
+                    "commit": bach_commit,
+                }
+            }
+        },
+    )
+    _write_json(composition / "skills/registry/components.json", {"components": []})
+    _write_json(composition / "source-pins.json", {"pins": {}})
+    _write_json(composition / "system.json", {"schema": "test"})
+
+    return {
+        "git": git,
+        "resources": resources,
+        "composition": composition,
+        "snapshots": snapshots,
+        "ocean": commits["ocean"],
+        "bach": commits["bach"],
+        "gui": commits["gui"],
+        "ocean_pkg": ocean_pkg,
+        "bach_pkg": bach_pkg,
+        "ocean_commit": commits["ocean"][ocean_ref],
+        "bach_commit": bach_commit,
+        "gui_commit": gui_commit,
+    }
+
+
+def test_prepare_resources_accepts_origin_main_head_and_ancestor(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        ocean_ref="main_head",
+        bach_ref="main_ancestor",
+        gui_ref="main_ancestor",
+    )
+    gui_reference = tmp_path / "ref-gui"
+    shutil.copytree(fixture["snapshots"]["gui"]["main_head"], gui_reference)
+
+    index = package_desktop_runtime.prepare_resources(
+        fixture["resources"],
+        gui_reference_repo=gui_reference,
+    )
+
+    assert index["ocean_commit"] == fixture["ocean"]["main_head"]
+    assert index["bach_commit"] == fixture["bach"]["main_ancestor"]
+    assert index["gui_source_commit"] == fixture["gui"]["main_ancestor"]
+    provenance = index["source_provenance"]
+    assert provenance["ocean"] == {
+        "commit": fixture["ocean"]["main_head"],
+        "status": "origin_main_ancestor",
+        "main_ref": "origin/main",
+        "main_commit": fixture["ocean"]["main_head"],
+        "reference_repo": "packaged",
+    }
+    assert provenance["bach"] == {
+        "commit": fixture["bach"]["main_ancestor"],
+        "status": "origin_main_ancestor",
+        "main_ref": "origin/main",
+        "main_commit": fixture["bach"]["main_head"],
+        "reference_repo": "packaged",
+    }
+    assert provenance["gui"] == {
+        "commit": fixture["gui"]["main_ancestor"],
+        "status": "origin_main_ancestor",
+        "main_ref": "origin/main",
+        "main_commit": fixture["gui"]["main_head"],
+        "reference_repo": "external_reference",
+    }
+    assert (fixture["resources"] / "desktop_backend.py").is_file()
+    written_index = json.loads((fixture["composition"] / "desktop-runtime.json").read_text(encoding="utf-8"))
+    assert written_index == index
+    identity = desktop_backend._desktop_package_identity(written_index, None)
+    assert len(identity["fingerprint"]) == 64
+
+
+def test_prepare_resources_records_skipped_gui_when_no_git_repo(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch)
+    index = package_desktop_runtime.prepare_resources(fixture["resources"])
+    assert index["source_provenance"]["gui"] == {
+        "commit": fixture["gui"]["main_head"],
+        "status": "skipped_no_git_repo",
+    }
+
+
+@pytest.mark.parametrize("target_component", ["bach", "ocean", "gui_bundled", "gui_reference"])
+def test_prepare_resources_rejects_unmerged_commits_fail_closed(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target_component: str,
+) -> None:
+    kwargs: dict[str, Any] = {}
+    if target_component == "bach":
+        kwargs["bach_ref"] = "unmerged"
+    elif target_component == "ocean":
+        kwargs["ocean_ref"] = "unmerged"
+    elif target_component == "gui_bundled":
+        kwargs["gui_ref"] = "unmerged"
+        kwargs["bundle_gui_repo"] = True
+    elif target_component == "gui_reference":
+        kwargs["gui_ref"] = "unmerged"
+
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch, **kwargs)
+    gui_reference = None
+    if target_component == "gui_reference":
+        gui_reference = tmp_path / "ref-gui"
+        shutil.copytree(fixture["snapshots"]["gui"]["unmerged"], gui_reference)
+
+    expected_component = "gui" if target_component.startswith("gui_") else target_component
+    with pytest.raises(DesktopRuntimeError, match=rf"Paketbau-Gate \({expected_component}\).*kein Vorfahre"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            gui_reference_repo=gui_reference,
+        )
+
+    assert not (fixture["resources"] / "desktop_backend.py").exists()
+    assert not (fixture["composition"] / "desktop-runtime.json").exists()
+
+
+def test_prepare_resources_rejects_missing_origin_main_without_allowlist(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        strip_bach_origin=True,
+    )
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(bach\): Referenz 'origin/main' fehlt"):
+        package_desktop_runtime.prepare_resources(fixture["resources"])
+
+    assert not (fixture["resources"] / "desktop_backend.py").exists()
+    assert not (fixture["composition"] / "desktop-runtime.json").exists()
+
+
+def test_prepare_resources_accepts_stripped_origin_with_reference_repos_or_custom_ref(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        strip_ocean_origin=True,
+        strip_bach_origin=True,
+    )
+    ref_ocean = tmp_path / "ref-ocean"
+    ref_bach = tmp_path / "ref-bach"
+    shutil.copytree(fixture["snapshots"]["ocean"]["main_head"], ref_ocean)
+    shutil.copytree(fixture["snapshots"]["bach"]["main_head"], ref_bach)
+
+    index = package_desktop_runtime.prepare_resources(
+        fixture["resources"],
+        ocean_reference_repo=ref_ocean,
+        bach_reference_repo=ref_bach,
+    )
+    assert index["source_provenance"]["ocean"]["reference_repo"] == "external_reference"
+    assert index["source_provenance"]["bach"]["reference_repo"] == "external_reference"
+
+    # Also accept a custom --main-ref when staged clones retain a local branch instead of origin/main.
+    _run_git(fixture["git"], fixture["ocean_pkg"], "update-ref", "refs/heads/release-main", fixture["ocean"]["main_head"])
+    _run_git(fixture["git"], fixture["bach_pkg"], "update-ref", "refs/heads/release-main", fixture["bach"]["main_head"])
+    custom_index = package_desktop_runtime.prepare_resources(
+        fixture["resources"],
+        main_ref="refs/heads/release-main",
+    )
+    assert custom_index["source_provenance"]["bach"]["main_ref"] == "refs/heads/release-main"
+    assert custom_index["source_provenance"]["bach"]["reference_repo"] == "packaged"
+
+
+def test_prepare_resources_rejects_broken_explicit_reference_repo_or_missing_allowlist(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch)
+    not_a_repo = tmp_path / "plain-dir"
+    not_a_repo.mkdir()
+    with pytest.raises(DesktopRuntimeError, match="kein gültiges Git-Repository"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            bach_reference_repo=not_a_repo,
+        )
+    with pytest.raises(DesktopRuntimeError, match="nicht gefunden"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            private_pin_allowlist=tmp_path / "missing-allowlist.json",
+        )
+
+
+def test_prepare_resources_rejects_stripped_unmerged_commit_against_reference_repo(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        bach_ref="unmerged",
+        strip_bach_origin=True,
+    )
+    ref_bach = tmp_path / "ref-bach"
+    shutil.copytree(fixture["snapshots"]["bach"]["unmerged"], ref_bach)
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(bach\).*kein Vorfahre"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            bach_reference_repo=ref_bach,
+        )
+
+
+def test_prepare_resources_allows_explicit_private_pin_allowlist_with_provenance(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        bach_ref="unmerged",
+        gui_ref="unmerged",
+        bundle_gui_repo=True,
+    )
+    allowlist_path = tmp_path / "private-pins.json"
+    _write_json(
+        allowlist_path,
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {
+                    "component": "bach",
+                    "commit": fixture["bach"]["unmerged"],
+                    "provenance": "Freigegebener privater Integrations-Pin für Vorabpaket",
+                    "ticket": "T-EXAMPLE-001",
+                    "approved_by": "release-gate",
+                },
+                {
+                    "component": "gui",
+                    "commit": fixture["gui"]["unmerged"],
+                    "provenance": "Privater GUI-Kit-Vorabpin laut Prüflauf",
+                },
+            ],
+        },
+    )
+
+    index = package_desktop_runtime.prepare_resources(
+        fixture["resources"],
+        private_pin_allowlist=allowlist_path,
+    )
+    bach_prov = index["source_provenance"]["bach"]
+    assert bach_prov["status"] == "private_pin_allowlist"
+    assert bach_prov["commit"] == fixture["bach"]["unmerged"]
+    assert bach_prov["provenance"] == "Freigegebener privater Integrations-Pin für Vorabpaket"
+    assert bach_prov["ticket"] == "T-EXAMPLE-001"
+    assert bach_prov["approved_by"] == "release-gate"
+    assert str(allowlist_path) not in json.dumps(index)
+
+    gui_prov = index["source_provenance"]["gui"]
+    assert gui_prov["status"] == "private_pin_allowlist"
+    assert gui_prov["provenance"] == "Privater GUI-Kit-Vorabpin laut Prüflauf"
+    assert index["source_provenance"]["ocean"]["status"] == "origin_main_ancestor"
+
+
+def test_private_pin_allowlist_does_not_bypass_unlisted_unmerged_component(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        bach_ref="unmerged",
+        ocean_ref="unmerged",
+    )
+    allowlist_path = tmp_path / "private-pins.json"
+    _write_json(
+        allowlist_path,
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {
+                    "component": "bach",
+                    "commit": fixture["bach"]["unmerged"],
+                    "provenance": "Freigegebener privater Integrations-Pin",
+                }
+            ],
+        },
+    )
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(ocean\).*kein Vorfahre"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            private_pin_allowlist=allowlist_path,
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"schema": "wrong.schema.v1", "pins": []},
+        {"schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA},
+        {"schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA, "pins": [], "extra": 1},
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [{"component": "bach", "commit": "a" * 40}],
+        },
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [{"component": "bach", "commit": "a" * 40, "provenance": "   "}],
+        },
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [{"component": "recipe", "commit": "a" * 40, "provenance": "invalid component"}],
+        },
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [{"component": "bach", "commit": "A" * 40, "provenance": "uppercase sha rejected"}],
+        },
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {"component": "bach", "commit": "a" * 40, "provenance": "first"},
+                {"component": "bach", "commit": "a" * 40, "provenance": "duplicate"},
+            ],
+        },
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [{"component": "bach", "commit": "a" * 40, "provenance": "ok", "unexpected": "x"}],
+        },
+    ],
+)
+def test_private_pin_allowlist_rejects_malformed_or_unprovenanced_entries(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_payload: dict[str, Any],
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch)
+    allowlist_path = tmp_path / "bad-allowlist.json"
+    _write_json(allowlist_path, bad_payload)
+    with pytest.raises(DesktopRuntimeError, match="Allowlist"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            private_pin_allowlist=allowlist_path,
+        )
+
+
+def test_package_desktop_runtime_cli_gate_and_provenance_output(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch, bach_ref="unmerged")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["package_desktop_runtime", "--resources", str(fixture["resources"])],
+    )
+    assert package_desktop_runtime.main() == 1
+    captured_fail = capsys.readouterr()
+    assert "Ocean-Desktop-Paket:" in captured_fail.err
+    assert "kein Vorfahre" in captured_fail.err
+    assert not (fixture["composition"] / "desktop-runtime.json").exists()
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "package_desktop_runtime",
+            "--resources",
+            str(fixture["resources"]),
+            "--main-ref=--upload-pack=evil",
+        ],
+    )
+    assert package_desktop_runtime.main() == 1
+    assert "Main-Referenz" in capsys.readouterr().err
+
+    allowlist_path = tmp_path / "allowlist.json"
+    _write_json(
+        allowlist_path,
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {
+                    "component": "bach",
+                    "commit": fixture["bach"]["unmerged"],
+                    "provenance": "CLI-Test für explizite Privat-Pin-Allowlist",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "package_desktop_runtime",
+            "--resources",
+            str(fixture["resources"]),
+            "--private-pin-allowlist",
+            str(allowlist_path),
+        ],
+    )
+    assert package_desktop_runtime.main() == 0
+    captured_ok = capsys.readouterr()
+    output = json.loads(captured_ok.out)
+    assert output["schema"] == package_desktop_runtime.RESOURCE_SCHEMA
+    assert output["ocean"] == fixture["ocean"]["main_head"]
+    assert output["modules"] == 1
+    assert output["source_provenance"]["bach"]["status"] == "private_pin_allowlist"

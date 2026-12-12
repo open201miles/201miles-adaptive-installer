@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from tools.desktop_backend import (
     INPUT_FILES,
@@ -18,6 +19,234 @@ from tools.desktop_backend import (
     _sha256,
 )
 from tools.ocean_lifecycle import _read_json, _write_json_atomic
+
+PRIVATE_PIN_ALLOWLIST_SCHEMA = "ellmos.ocean-private-pin-allowlist.v1"
+DEFAULT_MAIN_REF = "origin/main"
+_COMMIT_RE = re.compile(r"[a-f0-9]{40}")
+_GOVERNED_COMPONENTS = ("ocean", "bach", "gui")
+_ALLOWLIST_TOP_KEYS = frozenset({"schema", "pins"})
+_ALLOWLIST_ENTRY_REQUIRED_KEYS = frozenset({"component", "commit", "provenance"})
+_ALLOWLIST_ENTRY_OPTIONAL_KEYS = frozenset({"approved_by", "note", "repository", "ticket"})
+_ALLOWLIST_ENTRY_ALLOWED_KEYS = _ALLOWLIST_ENTRY_REQUIRED_KEYS | _ALLOWLIST_ENTRY_OPTIONAL_KEYS
+
+
+def _run_git_probe(git: Path, repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run a read-only git probe returning exit code and output without masking exit 1."""
+    return subprocess.run(
+        [str(git), "-C", str(repo), *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        errors="replace",
+        timeout=35,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def _validate_main_ref(main_ref: str) -> str:
+    """Reject empty, option-like, or whitespace-containing main Git references."""
+    if (
+        not isinstance(main_ref, str)
+        or not main_ref
+        or main_ref != main_ref.strip()
+        or main_ref.startswith("-")
+        or any(ch.isspace() for ch in main_ref)
+    ):
+        raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate ist ungültig.")
+    return main_ref
+
+
+def _validate_reference_repo(repo_path: Path, component: str) -> Path:
+    """Resolve a reference repository and fail closed if .git is missing or redirected."""
+    candidate = Path(repo_path)
+    if candidate.is_symlink():
+        raise DesktopRuntimeError(f"Das Referenz-Repository für '{component}' darf nicht umgeleitet sein.")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise DesktopRuntimeError(
+            f"Das Referenz-Repository für '{component}' existiert nicht: {repo_path}."
+        ) from exc
+    git_entry = resolved / ".git"
+    if not resolved.is_dir() or git_entry.is_symlink() or not (git_entry.is_dir() or git_entry.is_file()):
+        raise DesktopRuntimeError(
+            f"Das Referenz-Repository für '{component}' ist kein gültiges Git-Repository: {resolved}."
+        )
+    return resolved
+
+
+def _load_private_pin_allowlist(allowlist_path: Path | None) -> dict[tuple[str, str], dict[str, str]]:
+    """Load and validate an explicit private-pin allowlist JSON document."""
+    if allowlist_path is None:
+        return {}
+    candidate = Path(allowlist_path)
+    if candidate.is_symlink():
+        raise DesktopRuntimeError("Die private Pin-Allowlist darf nicht umgeleitet sein.")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except OSError as exc:
+        raise DesktopRuntimeError(f"Die private Pin-Allowlist wurde nicht gefunden: {allowlist_path}.") from exc
+    if not resolved.is_file():
+        raise DesktopRuntimeError(f"Die private Pin-Allowlist ist keine reguläre Datei: {resolved}.")
+    try:
+        payload = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DesktopRuntimeError(f"Die private Pin-Allowlist konnte nicht gelesen werden: {exc}.") from exc
+    if not isinstance(payload, dict):
+        raise DesktopRuntimeError("Die private Pin-Allowlist muss ein JSON-Objekt sein.")
+    unknown_top = set(payload) - _ALLOWLIST_TOP_KEYS
+    if payload.get("schema") != PRIVATE_PIN_ALLOWLIST_SCHEMA or unknown_top or "pins" not in payload:
+        raise DesktopRuntimeError("Die private Pin-Allowlist besitzt kein gültiges Schema.")
+    pins = payload["pins"]
+    if not isinstance(pins, list):
+        raise DesktopRuntimeError("Das Feld 'pins' der privaten Pin-Allowlist muss eine Liste sein.")
+
+    allowlist: dict[tuple[str, str], dict[str, str]] = {}
+    for index, raw_entry in enumerate(pins):
+        if not isinstance(raw_entry, dict):
+            raise DesktopRuntimeError(f"Allowlist-Eintrag #{index} muss ein JSON-Objekt sein.")
+        unknown_keys = set(raw_entry) - _ALLOWLIST_ENTRY_ALLOWED_KEYS
+        missing_keys = _ALLOWLIST_ENTRY_REQUIRED_KEYS - set(raw_entry)
+        if unknown_keys or missing_keys:
+            raise DesktopRuntimeError(f"Allowlist-Eintrag #{index} enthält fehlende oder unbekannte Felder.")
+        component = raw_entry["component"]
+        commit = raw_entry["commit"]
+        if not isinstance(component, str) or component not in _GOVERNED_COMPONENTS:
+            raise DesktopRuntimeError(f"Allowlist-Eintrag #{index} nennt eine unbekannte Komponente: {component!r}.")
+        if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
+            raise DesktopRuntimeError(f"Allowlist-Eintrag #{index} enthält keinen gültigen 40-Zeichen-Commit-SHA.")
+        metadata: dict[str, str] = {}
+        for field in ("provenance", *sorted(_ALLOWLIST_ENTRY_OPTIONAL_KEYS)):
+            if field not in raw_entry:
+                continue
+            value = raw_entry[field]
+            if not isinstance(value, str) or not value.strip():
+                raise DesktopRuntimeError(f"Allowlist-Eintrag #{index} Feld '{field}' muss ein nicht-leerer Text sein.")
+            metadata[field] = value.strip()
+        key = (component, commit)
+        if key in allowlist:
+            raise DesktopRuntimeError(f"Doppelter Allowlist-Eintrag für {component}@{commit}.")
+        allowlist[key] = metadata
+    return allowlist
+
+
+def _find_packaged_gui_repo(resources: Path, composition: Path) -> Path | None:
+    """Return a packaged GUI Git repository if bundled alongside resources, else None."""
+    for parent, name in ((composition, "gui"), (resources, "gui")):
+        candidate = parent / name
+        if not candidate.exists() and not candidate.is_symlink():
+            continue
+        resolved = _package_path(parent, name)
+        if (resolved / ".git").exists() or (resolved / ".git").is_symlink():
+            return _validate_reference_repo(resolved, "gui")
+    return None
+
+
+def _allowlist_provenance(
+    *,
+    commit: str,
+    main_ref: str,
+    allowlist_entry: dict[str, str],
+    repo_origin: str | None = None,
+    main_commit: str | None = None,
+    main_ref_present: bool | None = None,
+) -> dict[str, Any]:
+    """Build a structured provenance record for an explicitly allowlisted private pin."""
+    record: dict[str, Any] = {
+        "commit": commit,
+        "status": "private_pin_allowlist",
+        "main_ref": main_ref,
+    }
+    if main_commit is not None:
+        record["main_commit"] = main_commit
+    if main_ref_present is not None:
+        record["main_ref_present"] = main_ref_present
+    if repo_origin is not None:
+        record["reference_repo"] = repo_origin
+    record.update(allowlist_entry)
+    return record
+
+
+def _verify_source_ancestry(
+    *,
+    git: Path,
+    component: str,
+    commit: str,
+    check_repo: Path | None,
+    uses_external_reference: bool,
+    main_ref: str,
+    allowlist: dict[tuple[str, str], dict[str, str]],
+) -> dict[str, Any]:
+    """Require commit ancestry in main_ref, failing closed unless allowlisted."""
+    allowlist_entry = allowlist.get((component, commit))
+    repo_origin = "external_reference" if uses_external_reference else "packaged"
+
+    if check_repo is None:
+        if allowlist_entry is not None:
+            return _allowlist_provenance(
+                commit=commit,
+                main_ref=main_ref,
+                allowlist_entry=allowlist_entry,
+            )
+        return {"commit": commit, "status": "skipped_no_git_repo"}
+
+    ref_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{main_ref}^{{commit}}")
+    main_commit = ref_probe.stdout.strip()
+    if ref_probe.returncode != 0 or not _COMMIT_RE.fullmatch(main_commit):
+        if allowlist_entry is not None:
+            return _allowlist_provenance(
+                commit=commit,
+                main_ref=main_ref,
+                allowlist_entry=allowlist_entry,
+                repo_origin=repo_origin,
+                main_ref_present=False,
+            )
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Referenz '{main_ref}' fehlt im Git-Repository ({commit}); "
+            "ohne expliziten Eintrag in der privaten Pin-Allowlist wird abgebrochen."
+        )
+
+    commit_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    if commit_probe.returncode != 0 or commit_probe.stdout.strip() != commit:
+        if allowlist_entry is not None:
+            return _allowlist_provenance(
+                commit=commit,
+                main_ref=main_ref,
+                allowlist_entry=allowlist_entry,
+                repo_origin=repo_origin,
+                main_commit=main_commit,
+            )
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Commit {commit} ist im Referenz-Repository ({main_ref}) nicht vorhanden."
+        )
+
+    ancestry_probe = _run_git_probe(git, check_repo, "merge-base", "--is-ancestor", commit, main_commit)
+    if ancestry_probe.returncode == 0:
+        return {
+            "commit": commit,
+            "status": "origin_main_ancestor",
+            "main_ref": main_ref,
+            "main_commit": main_commit,
+            "reference_repo": repo_origin,
+        }
+    if ancestry_probe.returncode == 1:
+        if allowlist_entry is not None:
+            return _allowlist_provenance(
+                commit=commit,
+                main_ref=main_ref,
+                allowlist_entry=allowlist_entry,
+                repo_origin=repo_origin,
+                main_commit=main_commit,
+            )
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Commit {commit} ist kein Vorfahre von '{main_ref}' ({main_commit}); "
+            "ungemergte Branch-Stände sind ohne explizite private Pin-Allowlist gesperrt."
+        )
+    raise DesktopRuntimeError(
+        f"Paketbau-Gate ({component}): Git-Prüfung gegen '{main_ref}' fehlgeschlagen "
+        f"(Exitcode {ancestry_probe.returncode}): {ancestry_probe.stderr.strip()}"
+    )
 
 
 def _keep_git_repository_after_packaging(git: Path, repo: Path, commit: str) -> None:
@@ -44,7 +273,27 @@ def _keep_git_repository_after_packaging(git: Path, repo: Path, commit: str) -> 
         raise DesktopRuntimeError(f"Die Paketquelle {repo.name} benötigt eine Git-Referenz als Datei.")
 
 
-def prepare_resources(resources: Path) -> dict:
+def prepare_resources(
+    resources: Path,
+    *,
+    main_ref: str = DEFAULT_MAIN_REF,
+    private_pin_allowlist: Path | None = None,
+    bach_reference_repo: Path | None = None,
+    ocean_reference_repo: Path | None = None,
+    gui_reference_repo: Path | None = None,
+) -> dict[str, Any]:
+    validated_main_ref = _validate_main_ref(main_ref)
+    allowlist = _load_private_pin_allowlist(private_pin_allowlist)
+    explicit_refs = {
+        "ocean": ocean_reference_repo,
+        "bach": bach_reference_repo,
+        "gui": gui_reference_repo,
+    }
+    resolved_ref_repos = {
+        component: _validate_reference_repo(ref_path, component) if ref_path is not None else None
+        for component, ref_path in explicit_refs.items()
+    }
+
     resources = resources.resolve(strict=True)
     git = _package_path(resources, "git/cmd/git.exe")
     _package_path(resources, "python/python.exe")
@@ -69,7 +318,7 @@ def prepare_resources(resources: Path) -> dict:
     input_hashes = {name: _sha256(_package_path(composition, name)) for name in INPUT_FILES}
     kit = _read_json(_package_path(bach, "system/gui/kit_manifest.json"))
     gui_commit = kit["pinned_source_commit"]
-    if not re.fullmatch(r"[a-f0-9]{40}", gui_commit) or input_hashes["gui.zip"] != kit["release_archive_sha256"]:
+    if not _COMMIT_RE.fullmatch(gui_commit) or input_hashes["gui.zip"] != kit["release_archive_sha256"]:
         raise DesktopRuntimeError("Das gemeinsame GUI-Archiv stimmt nicht mit dem BACH-Pin überein.")
 
     bach_commit = _git(git, bach, "rev-parse", "HEAD")
@@ -91,6 +340,24 @@ def prepare_resources(resources: Path) -> dict:
     if not mirrors:
         raise DesktopRuntimeError("Das Ocean-Paket enthält keine lokalen Modulquellen.")
 
+    source_targets = (
+        ("ocean", ocean_commit, resolved_ref_repos["ocean"], ocean_source),
+        ("bach", bach_commit, resolved_ref_repos["bach"], bach),
+        ("gui", gui_commit, resolved_ref_repos["gui"], _find_packaged_gui_repo(resources, composition)),
+    )
+    source_provenance = {
+        component: _verify_source_ancestry(
+            git=git,
+            component=component,
+            commit=commit,
+            check_repo=explicit_repo if explicit_repo is not None else packaged_repo,
+            uses_external_reference=explicit_repo is not None,
+            main_ref=validated_main_ref,
+            allowlist=allowlist,
+        )
+        for component, commit, explicit_repo, packaged_repo in source_targets
+    }
+
     for repo, commit in packaged_repos:
         _keep_git_repository_after_packaging(git, repo, commit)
 
@@ -102,6 +369,7 @@ def prepare_resources(resources: Path) -> dict:
         "gui_source_commit": gui_commit,
         "public_module_pins": mirrors,
         "input_sha256": input_hashes,
+        "source_provenance": source_provenance,
     }
     shutil.copyfile(source, output)
     _write_json_atomic(index_path, index)
@@ -111,14 +379,58 @@ def prepare_resources(resources: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bereitet die mitgelieferte Ocean-Desktop-Laufzeit vor.")
     parser.add_argument("--resources", required=True, type=Path)
+    parser.add_argument(
+        "--main-ref",
+        default=DEFAULT_MAIN_REF,
+        help="Git-Referenz, gegen die Commit-Vorfahren geprüft werden (Standard: origin/main).",
+    )
+    parser.add_argument(
+        "--private-pin-allowlist",
+        type=Path,
+        default=None,
+        help="Optionale JSON-Allowlist für ausdrücklich dokumentierte private Pins.",
+    )
+    parser.add_argument(
+        "--bach-reference-repo",
+        type=Path,
+        default=None,
+        help="Optionales BACH-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
+    )
+    parser.add_argument(
+        "--ocean-reference-repo",
+        type=Path,
+        default=None,
+        help="Optionales Ocean-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
+    )
+    parser.add_argument(
+        "--gui-reference-repo",
+        type=Path,
+        default=None,
+        help="Optionales GUI-Referenz-Repository zur Vorfahren-Prüfung von gui_source_commit.",
+    )
     args = parser.parse_args()
     try:
-        index = prepare_resources(args.resources)
+        index = prepare_resources(
+            args.resources,
+            main_ref=args.main_ref,
+            private_pin_allowlist=args.private_pin_allowlist,
+            bach_reference_repo=args.bach_reference_repo,
+            ocean_reference_repo=args.ocean_reference_repo,
+            gui_reference_repo=args.gui_reference_repo,
+        )
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"Ocean-Desktop-Paket: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"schema": index["schema"], "ocean": index["ocean_commit"],
-                      "modules": len(index["public_module_pins"])}))
+    print(
+        json.dumps(
+            {
+                "schema": index["schema"],
+                "ocean": index["ocean_commit"],
+                "modules": len(index["public_module_pins"]),
+                "source_provenance": index["source_provenance"],
+            }
+        )
+    )
     return 0
 
 
