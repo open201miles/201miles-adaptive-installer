@@ -398,9 +398,12 @@ startet; auf einem frischen Rechner muss diese Umgebung also zuerst entstehen. `
 gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flach für deine Plattform) und weist jeden Lock ab,
 dessen SHA-256 nicht dem übergebenen entspricht. Ohne `--apply` zeigt der Befehl nur den Plan; `--apply` ist der einzige Schritt,
 der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
-einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock. Sobald die Umgebung einen gültigen Beleg
-hat, nutzen `ocean up` und `ocean start` ihren Interpreter. Sie prüfen nur diesen Beleg; die installierten Pakete, den zugehörigen
-Lock und spätere Änderungen an der Umgebung prüft allein `--verify`. Der Lock braucht LF-Zeilenenden, und pip liest nur eine
+einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock, aber nur nach Namen und Versionen: Es
+bestätigt, dass der Beleg zu diesem Lock gehört und dass die installierten Distributionen genau die gesperrten sind (pip,
+setuptools und wheel werden nicht verglichen). Die Dateien der installierten Pakete und `.pth`-Dateien liest es nicht; es ist
+daher keine Integritätsprüfung gegen Manipulation. Sobald die Umgebung einen gültigen Beleg hat, nutzen `ocean up` und
+`ocean start` ihren Interpreter. Sie prüfen nur diesen Beleg; die installierten Pakete und den zugehörigen Lock vergleicht allein
+`--verify`. Der Lock braucht LF-Zeilenenden, ohne ein anderes Zeilentrennzeichen, an dem pip Zeilen trennt, und pip liest nur eine
 kanonische Fassung, die aus seinen geprüften Einträgen entsteht.
 
 ```bash
@@ -531,7 +534,7 @@ ruff check .
 python -m compileall -q .
 ```
 
-GitHub Actions prüft alle Tests, die nicht mit slow markiert sind, unter Linux, Windows und macOS mit Python 3.10 bis 3.13. In jeder OS/Python-Zelle sammelt ein Plan-Job das vollständige Modul tests/test_python_packages.py und teilt seine exakten Test-IDs deterministisch in sechs nicht leere Shards auf. Jeder Shard sammelt das Modul erneut und prüft die vollständige ID-Gleichheit sowie Run, Attempt, Commit, Modul- und pyproject-Hashes, Betriebssystem, Python- und pytest-Version, bevor er seine zugewiesenen IDs ausführt. Fehlende oder abweichende Pläne schlagen geschlossen fehl. Die Shard-Jobs behalten das Zeitlimit von 30 Minuten; höchstens zwölf Hosted Runner laufen gleichzeitig. Der schnelle Job lässt genau dieses Modul aus. Der bestehende `tests`-Check wartet auf alle Plan- und Shard-Jobs und schlägt fehl, wenn einer davon fehlschlägt oder abgebrochen wird; damit bleibt der bisherige Branch-Protection-Pflichtcheck wirksam. Die vorhandene Integrationstestsuite mit slow bleibt unverändert ein eigener Job unter Ubuntu/Python 3.12. Ruff und die Bytecode-Kompilierung laufen weiterhin im schnellen Matrix-Job.
+GitHub Actions prüft alle Tests, die nicht mit slow markiert sind, unter Linux, Windows und macOS mit Python 3.10 bis 3.13. In jeder OS/Python-Zelle sammelt ein Plan-Job das vollständige Modul tests/test_python_packages.py und teilt seine exakten Test-IDs deterministisch in sechs nicht leere Shards auf. Jeder Shard sammelt das Modul erneut und prüft die vollständige ID-Gleichheit sowie Run, Attempt, Commit, Modul- und pyproject-Hashes, Betriebssystem, Python- und pytest-Version, bevor er seine zugewiesenen IDs ausführt. Fehlende oder abweichende Pläne schlagen geschlossen fehl. Die Shard-Jobs behalten das Zeitlimit von 30 Minuten; höchstens zwölf Hosted Runner laufen gleichzeitig. Der schnelle Job lässt genau dieses Modul aus. Der bestehende `tests`-Check wartet auf alle Plan- und Shard-Jobs und schlägt fehl, wenn einer davon fehlschlägt oder abgebrochen wird; damit bleibt der bisherige Branch-Protection-Pflichtcheck wirksam. Die vorhandene Integrationstestsuite mit slow bleibt unverändert ein eigener Job unter Ubuntu und macOS (Python 3.12); unter Windows läuft von den langsamen Tests nur der Kaltstarttest der Python-Umgebung des Workspace (`tests/test_ocean_pyenv.py`), einmal im schnellen Matrix-Job (Python 3.12, Shard 0). Ruff und die Bytecode-Kompilierung laufen weiterhin im schnellen Matrix-Job.
 
 Die Suite (360 Tests bestanden, 297 übersprungen; Überspringungen hängen an optionalen gepinnten Checkouts und dem Betriebssystem — gemessen unter Windows, 2026-10-04) läuft ohne Netzzugriff. Die Dokumentation wird auf Englisch und
 Deutsch nebeneinander gepflegt (`README.md` / `README_de.md`, `CHANGELOG.md` / `CHANGELOG_de.md`);
