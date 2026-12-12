@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,7 @@ def _wheel(directory: Path, name: str) -> str:
 def _lock(directory: Path, hashes: dict[str, str], header: str | None = f"# ocean-python: {VERSION}") -> tuple[Path, str]:
     lines = ([header] if header else []) + [f"{name}==1.0 --hash=sha256:{digest}" for name, digest in hashes.items()]
     path = directory / "lock.txt"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(("\n".join(lines) + "\n").encode())  # LF on every platform: CRLF is refused
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -83,14 +84,116 @@ def test_lock_hash_mismatch_is_refused_before_anything_is_written(wheelhouse, tm
         "fastapi @ https://example.invalid/fastapi.whl --hash=sha256:" + "a" * 64,
         "--index-url https://example.invalid/simple",
         'fastapi==1.0 ; sys_platform == "win32" --hash=sha256:' + "a" * 64,
+        "fastapi==1.0 --hash=sha256:" + "a" * 64 + " # inline comment",
+        "-r other.txt",
+        "-c https://example.invalid/constraints.txt",
+        # A comment line ending in a backslash: pip does not continue it, so the next line is an option.
+        "# lock \\\n--extra-index-url https://example.invalid/simple\n# more \\\n--no-binary :all:\n"
+        "fastapi==1.0 --hash=sha256:" + "a" * 64,
+        "# continued comment \\\nfastapi==1.0 --hash=sha256:" + "a" * 64,
+        "fastapi==1.0 \\\n# comment instead of a hash",
+        "fastapi==1.0 \\",
     ],
 )
 def test_lock_lines_must_be_pinned_hashed_flat_data(tmp_path, line):
     lock = tmp_path / "lock.txt"
-    lock.write_text(line + "\n", encoding="utf-8")
-    with pytest.raises(pyenv.PyenvError) as raised:
+    lock.write_bytes((line + "\n").encode())
+    with pytest.raises(pyenv.PyenvError, match=r"Zeile \d+") as raised:
         pyenv.ensure_env(tmp_path / "ws", lock, hashlib.sha256(lock.read_bytes()).hexdigest())
     assert raised.value.exit_code == 2
+    assert not (tmp_path / "ws").exists()
+
+
+def test_pip_reads_only_a_canonical_lock_without_options(tmp_path):
+    digest, other = "a" * 64, "b" * 64
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(
+        (
+            f"# ocean-python: {VERSION}\n\n"
+            f"Fast_API==1.0 \\\n    --hash=sha256:{digest} \\\n    --hash=sha256:{other}\n    # via a comment\n"
+            f"uvicorn==2.0 --hash=sha256:{digest}\n"
+        ).encode()
+    )
+    parsed = pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert parsed.canonical == (
+        f"Fast_API==1.0 --hash=sha256:{digest} --hash=sha256:{other}\nuvicorn==2.0 --hash=sha256:{digest}\n"
+    ).encode()
+    assert parsed.requirements == {"fast-api": "1.0", "uvicorn": "2.0"} and parsed.python == VERSION
+    for entry in (("-r", "1.0", (digest,)), ("x", "1.0 --index-url=https://example.invalid", (digest,)),
+                  ("x", "1.0", (digest + "\n-r https://example.invalid",)), ("x", "1.0", ())):
+        with pytest.raises(pyenv.PyenvError):
+            pyenv._canonical_lock([entry])
+
+
+def test_lock_with_crlf_line_endings_is_refused_and_says_so(wheelhouse, tmp_path):
+    _directory, _hashes, lock, lock_sha = wheelhouse
+    crlf = tmp_path / "lock-crlf.txt"
+    crlf.write_bytes(lock.read_bytes().replace(b"\n", b"\r\n"))
+    with pytest.raises(pyenv.PyenvError, match="CRLF") as raised:
+        pyenv.read_lock(crlf, lock_sha)  # the published LF hash: what a converting checkout breaks
+    assert raised.value.exit_code == 3
+    with pytest.raises(pyenv.PyenvError, match="CRLF-Zeilenenden; erlaubt sind nur LF") as raised:
+        pyenv.read_lock(crlf, hashlib.sha256(crlf.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
+def test_pip_runs_without_the_callers_pip_configuration(monkeypatch):
+    calls = []
+    monkeypatch.setenv("PIP_INDEX_URL", "https://example.invalid/simple")
+    monkeypatch.setenv("PIP_REQUIRE_HASHES", "0")
+    monkeypatch.setenv("PIP_CONFIG_FILE", "elsewhere.conf")
+    monkeypatch.setattr(
+        pyenv.subprocess, "run", lambda command, **kwargs: calls.append((command, kwargs))
+        or subprocess.CompletedProcess(command, 0, "", ""),
+    )
+    pyenv._install(Path("python"), Path("lock.txt"), None)
+    pyenv._install(Path("python"), Path("lock.txt"), Path("wheels"))
+    for command, kwargs in calls:
+        assert {"--isolated", "--require-hashes", "--only-binary=:all:", "--no-deps"} <= set(command)
+        env = kwargs["env"]
+        assert [key for key in env if key.upper().startswith("PIP_")] == ["PIP_CONFIG_FILE"]
+        assert env["PIP_CONFIG_FILE"] == os.devnull
+    assert "--no-index" in calls[1][0] and "--no-index" not in calls[0][0]
+
+
+def test_interrupted_own_build_is_rebuilt_and_a_foreign_directory_is_not(wheelhouse, tmp_path, monkeypatch):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    env_dir = tmp_path / "ws" / "pyenv"
+    env_dir.mkdir(parents=True)
+    (env_dir / "half-built.txt").write_text("x", encoding="utf-8")
+    seen = []
+
+    def fake_run(command, timeout, what, env=None):
+        seen.append(((env_dir / pyenv.BUILDING).is_file(), (env_dir / "half-built.txt").exists()))
+        python = pyenv._env_python(env_dir)
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(pyenv, "_run", fake_run)
+    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: "1.0" for name in PACKAGES})
+    with pytest.raises(pyenv.PyenvError, match="keine Kennzeichnung"):  # no marker: foreign
+        pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
+    assert seen == [] and (env_dir / "half-built.txt").exists()
+
+    (env_dir / pyenv.BUILDING).write_text(json.dumps({"schema": pyenv.BUILDING_SCHEMA}), encoding="utf-8")
+    with pytest.raises(pyenv.PyenvError, match="abgebrochene Aufbau"):
+        pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, verify=True)
+    report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory)
+    assert report["status"] == "dry-run" and report["replaces_incomplete"] is True
+    assert (env_dir / "half-built.txt").exists()
+    report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
+    assert report["status"] == "created" and seen and seen[0] == (True, False)
+    assert not (env_dir / pyenv.BUILDING).exists() and not (env_dir / "half-built.txt").exists()
+    assert pyenv.workspace_python(tmp_path / "ws") == pyenv._env_python(env_dir.resolve())
+
+
+def test_environment_command_quotes_the_workspace():
+    workspace = Path("dir with space") / "ws"
+    quoted = f'"{workspace}"' if os.name == "nt" else f"'{workspace}'"
+    assert pyenv.env_command(workspace) == (
+        f"ocean env --workspace {quoted} --lock <lock-datei> --lock-sha256 <sha256> --apply"
+    )
 
 
 def test_lock_for_another_python_version_is_refused(wheelhouse, tmp_path):
@@ -192,13 +295,49 @@ def test_bare_interpreter_fails_the_host_probe_and_the_workspace_environment_pas
     source.mkdir(parents=True)
     (source / "__init__.py").write_text("", encoding="utf-8")
     (source / "cli.py").write_text("def main():\n    pass\n", encoding="utf-8")
+    target = tmp_path / "target workspace"
+    target.mkdir()
 
     def probe(python: Path) -> None:
-        lifecycle._validate_mile201_dependencies([str(python), "-I"], source.parent, tmp_path, {})
+        lifecycle._validate_mile201_dependencies([str(python), "-I"], source.parent, target, {})
 
-    with pytest.raises(lifecycle.LifecycleError, match="ocean env"):
+    with pytest.raises(lifecycle.LifecycleError) as raised:
         probe(pyenv._env_python(bare))
+    quoted = f'"{target}"' if os.name == "nt" else f"'{target}'"
+    assert str(raised.value).endswith(
+        f"Python-Umgebung des Workspace anlegen: ocean env --workspace {quoted} "
+        "--lock <lock-datei> --lock-sha256 <sha256> --apply"
+    )
     probe(pyenv.workspace_python(workspace))
+
+
+def test_environment_made_through_a_link_is_used_by_the_start(built, tmp_path):
+    """The start resolves the workspace; `ocean env` given a linked path must record the same interpreter."""
+    workspace, _report, lock, lock_sha, directory = built
+    link = tmp_path / "linked-ws"
+    if os.name == "nt":
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(workspace)], capture_output=True)
+        if made.returncode != 0:
+            pytest.skip("directory junction not available")
+    else:
+        link.symlink_to(workspace, target_is_directory=True)
+    try:
+        assert pyenv.ensure_env(link, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+        expected = pyenv._env_python(workspace.resolve() / "pyenv")
+        assert pyenv.workspace_python(link.resolve(strict=True)) == expected
+        assert pyenv.workspace_python(link) == expected
+    finally:
+        if os.name == "nt":
+            os.rmdir(link)  # removes the junction only
+        else:
+            link.unlink()
+
+
+def test_verify_against_another_lock_is_refused(built, tmp_path):
+    workspace, _report, _lock_path, _sha, directory = built
+    other, other_sha = _lock(tmp_path, {"fastapi": "c" * 64})
+    with pytest.raises(pyenv.PyenvError, match="anderen Lock"):
+        pyenv.ensure_env(workspace, other, other_sha, wheelhouse=directory, verify=True)
 
 
 def test_verify_confirms_then_detects_a_deviation(built):

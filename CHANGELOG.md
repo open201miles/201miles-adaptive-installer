@@ -11,6 +11,15 @@
 - `ocean up` and `ocean start` start the host with the interpreter of `<workspace>/pyenv` when its receipt is valid, otherwise as before with the installer's interpreter. The missing-dependency error now names the command.
 - `tools/python_packages.py` is unchanged: it installs a closed offline wheel set for a host-bound profile, while `ocean env` bootstraps the first environment. Both use the same hash-lock principle.
 
+### Fixed: `ocean env` hardening
+
+- The lock parser is strict: only blank lines, comments and `name==version --hash=sha256:<hex>` requirements (continuation lines only inside a requirement); options, URLs, `-r`/`-c`, a continuation on a comment line and CRLF line endings are errors with their line number. A comment line ending in a backslash previously hid the next line from the check while pip still read it as an option.
+- pip never reads the lock file itself, only a canonical copy written from the parsed requirements; the receipt still names the SHA-256 of the lock file. pip runs without the caller's pip configuration (`PIP_CONFIG_FILE` points to the null device, `PIP_*` variables are removed).
+- `ocean env` and the start both resolve the workspace path, so an environment created through a symlink or junction is used.
+- `--verify` measures the Python version of the environment, not of the calling interpreter.
+- `--apply` first writes its own marker into `pyenv`; an interrupted build is recognised and rebuilt by the next `--apply`, a directory without the marker stays untouched.
+- The missing-dependency error quotes the workspace path.
+
 ## Unreleased — 2026-12-05
 
 ### Changed: legacy role exceptions confirmed

@@ -11,6 +11,15 @@
 - `ocean up` und `ocean start` starten den Host mit dem Interpreter aus `<workspace>/pyenv`, wenn dessen Beleg gültig ist, sonst wie bisher mit dem Interpreter des Installers. Die Fehlermeldung bei fehlenden Abhängigkeiten nennt jetzt den Befehl.
 - `tools/python_packages.py` bleibt unverändert: Es installiert eine geschlossene Offline-Wheel-Menge für ein hostgebundenes Profil, `ocean env` legt dagegen die erste Umgebung an. Beide folgen demselben Prinzip des gehashten Locks.
 
+### Behoben: Härtung von `ocean env`
+
+- Der Lock-Parser ist streng: erlaubt sind nur Leerzeilen, Kommentare und Anforderungen `name==version --hash=sha256:<hex>` (Fortsetzungszeilen nur innerhalb einer Anforderung); Optionen, URLs, `-r`/`-c`, eine Fortsetzung an einer Kommentarzeile und CRLF-Zeilenenden sind Fehler mit Zeilennummer. Bisher verbarg eine Kommentarzeile mit Backslash am Ende die nächste Zeile vor der Prüfung, pip las sie trotzdem als Option.
+- pip liest nie die Lock-Datei selbst, sondern nur eine kanonische Fassung aus den geprüften Anforderungen; der Beleg nennt weiter den SHA-256 der Lock-Datei. pip läuft ohne die pip-Konfiguration des Aufrufers (`PIP_CONFIG_FILE` zeigt auf das Null-Gerät, `PIP_*`-Variablen werden entfernt).
+- `ocean env` und der Start lösen den Workspace-Pfad beide auf; eine über Symlink oder Junction angelegte Umgebung wird genutzt.
+- `--verify` misst die Python-Version der Umgebung, nicht die des aufrufenden Interpreters.
+- `--apply` legt zuerst eine eigene Kennzeichnung in `pyenv` ab; ein abgebrochener Aufbau wird beim nächsten `--apply` erkannt und neu angelegt, ein Ordner ohne Kennzeichnung bleibt unangetastet.
+- Die Fehlermeldung bei fehlenden Abhängigkeiten setzt den Workspace-Pfad in Anführungszeichen.
+
 ## Unveröffentlicht — 2026-12-05
 
 ### Geändert: Legacy-Rollenausnahmen bestätigt
