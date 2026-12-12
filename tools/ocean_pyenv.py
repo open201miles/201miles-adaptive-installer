@@ -276,8 +276,12 @@ def workspace_python(workspace: Path) -> Path | None:
 
 def _quote(text: str, windows: bool = os.name == "nt") -> str:
     """Always quoted: cmd would run what follows an unquoted `&`. A Windows path has no double quote.
+    Backslashes right before the closing quote are doubled, else they would escape it (`D:\\` -> `"D:\\\\"`).
     Not covered: `%name%` expansion inside quotes (cmd) and `$`/backtick (PowerShell)."""
-    return f'"{text}"' if windows else shlex.quote(text)
+    if not windows:
+        return shlex.quote(text)
+    trailing = "\\" * (len(text) - len(text.rstrip("\\")))
+    return f'"{text}{trailing}"'
 
 
 def env_command(workspace: Path) -> str:

@@ -267,6 +267,45 @@ def test_windows_quoting_covers_every_path_not_only_those_with_spaces():
     assert pyenv._quote("/a&b/it's", windows=False) == shlex.quote("/a&b/it's")
 
 
+def _windows_argv(line: str) -> list[str]:
+    """Split a command line the way Windows programs do (the shell32 routine, not our own idea of the rules)."""
+    import ctypes
+    from ctypes import wintypes
+
+    shell32 = ctypes.windll.shell32
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    shell32.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    count = ctypes.c_int()
+    pointer = shell32.CommandLineToArgvW(line, ctypes.byref(count))
+    try:
+        return [pointer[index] for index in range(count.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(pointer)
+
+
+# (path, quoted): a backslash right before the closing quote would escape it, so each one is doubled.
+WINDOWS_QUOTING = [
+    ("D:\\", '"D:\\\\"'),  # a drive root keeps its backslash after resolve()
+    ("\\\\server\\share\\", '"\\\\server\\share\\\\"'),  # so does a share root
+    ("C:\\my ws\\", '"C:\\my ws\\\\"'),
+    ("C:\\a\\\\", '"C:\\a\\\\\\\\"'),  # every trailing backslash, not only one
+    ("C:\\my ws\\sub", '"C:\\my ws\\sub"'),  # no trailing backslash: unchanged
+    ("C:\\plain", '"C:\\plain"'),
+]
+
+
+@pytest.mark.parametrize("path, quoted", WINDOWS_QUOTING)
+def test_windows_quoting_does_not_let_a_trailing_backslash_eat_the_closing_quote(path, quoted):
+    assert pyenv._quote(path, windows=True) == quoted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs the Windows command-line splitter")
+@pytest.mark.parametrize("path, _quoted", WINDOWS_QUOTING)
+def test_windows_quoted_path_is_split_back_into_one_argument(path, _quoted):
+    line = f"ocean env --workspace {pyenv._quote(path, windows=True)} --lock L.txt --lock-sha256 S --apply"
+    assert _windows_argv(line) == ["ocean", "env", "--workspace", path, "--lock", "L.txt", "--lock-sha256", "S", "--apply"]
+
+
 def test_lock_for_another_python_version_is_refused(wheelhouse, tmp_path):
     directory, hashes, _lock_path, _sha = wheelhouse
     lock, lock_sha = _lock(tmp_path, hashes, header="# ocean-python: 2.7")
