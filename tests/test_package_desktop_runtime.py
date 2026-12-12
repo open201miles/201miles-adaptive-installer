@@ -357,17 +357,17 @@ def test_prepare_resources_accepts_origin_main_head_and_ancestor(
     assert len(identity["fingerprint"]) == 64
 
 
-def test_prepare_resources_records_skipped_gui_when_no_git_repo(
+def test_prepare_resources_rejects_gui_archive_without_reference_repo(
     source_repo_templates: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch)
-    index = package_desktop_runtime.prepare_resources(fixture["resources"])
-    assert index["source_provenance"]["gui"] == {
-        "commit": fixture["gui"]["main_head"],
-        "status": "skipped_no_git_repo",
-    }
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(gui\).*--gui-reference-repo"):
+        package_desktop_runtime.prepare_resources(fixture["resources"])
+
+    assert not (fixture["resources"] / "desktop_backend.py").exists()
+    assert not (fixture["composition"] / "desktop-runtime.json").exists()
 
 
 @pytest.mark.parametrize("target_component", ["bach", "ocean", "gui_bundled", "gui_reference"])
@@ -434,6 +434,7 @@ def test_prepare_resources_accepts_stripped_origin_with_reference_repos_or_custo
         monkeypatch,
         strip_ocean_origin=True,
         strip_bach_origin=True,
+        bundle_gui_repo=True,
     )
     ref_ocean = tmp_path / "ref-ocean"
     ref_bach = tmp_path / "ref-bach"
@@ -451,6 +452,7 @@ def test_prepare_resources_accepts_stripped_origin_with_reference_repos_or_custo
     # Also accept a custom --main-ref when staged clones retain a local branch instead of origin/main.
     _run_git(fixture["git"], fixture["ocean_pkg"], "update-ref", "refs/heads/release-main", fixture["ocean"]["main_head"])
     _run_git(fixture["git"], fixture["bach_pkg"], "update-ref", "refs/heads/release-main", fixture["bach"]["main_head"])
+    _run_git(fixture["git"], fixture["composition"] / "gui", "update-ref", "refs/heads/release-main", fixture["gui"]["main_head"])
     custom_index = package_desktop_runtime.prepare_resources(
         fixture["resources"],
         main_ref="refs/heads/release-main",
@@ -500,10 +502,12 @@ def test_prepare_resources_rejects_stripped_unmerged_commit_against_reference_re
         )
 
 
+@pytest.mark.parametrize("bundle_gui_repo", [False, True])
 def test_prepare_resources_allows_explicit_private_pin_allowlist_with_provenance(
     source_repo_templates: dict[str, Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    bundle_gui_repo: bool,
 ) -> None:
     fixture = _build_package_fixture(
         source_repo_templates,
@@ -511,7 +515,7 @@ def test_prepare_resources_allows_explicit_private_pin_allowlist_with_provenance
         monkeypatch,
         bach_ref="unmerged",
         gui_ref="unmerged",
-        bundle_gui_repo=True,
+        bundle_gui_repo=bundle_gui_repo,
     )
     allowlist_path = tmp_path / "private-pins.json"
     _write_json(
@@ -549,6 +553,8 @@ def test_prepare_resources_allows_explicit_private_pin_allowlist_with_provenance
 
     gui_prov = index["source_provenance"]["gui"]
     assert gui_prov["status"] == "private_pin_allowlist"
+    assert gui_prov["commit"] == fixture["gui"]["unmerged"]
+    assert gui_prov.get("reference_repo") == ("packaged" if bundle_gui_repo else None)
     assert gui_prov["provenance"] == "Privater GUI-Kit-Vorabpin laut Prüflauf"
     assert index["source_provenance"]["ocean"]["status"] == "origin_main_ancestor"
 
@@ -683,6 +689,8 @@ def test_package_desktop_runtime_cli_gate_and_provenance_output(
             ],
         },
     )
+    gui_reference = tmp_path / "ref-gui"
+    shutil.copytree(fixture["snapshots"]["gui"]["main_head"], gui_reference)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -692,6 +700,8 @@ def test_package_desktop_runtime_cli_gate_and_provenance_output(
             str(fixture["resources"]),
             "--private-pin-allowlist",
             str(allowlist_path),
+            "--gui-reference-repo",
+            str(gui_reference),
         ],
     )
     assert package_desktop_runtime.main() == 0
@@ -701,3 +711,5 @@ def test_package_desktop_runtime_cli_gate_and_provenance_output(
     assert output["ocean"] == fixture["ocean"]["main_head"]
     assert output["modules"] == 1
     assert output["source_provenance"]["bach"]["status"] == "private_pin_allowlist"
+    assert output["source_provenance"]["gui"]["status"] == "origin_main_ancestor"
+    assert output["source_provenance"]["gui"]["reference_repo"] == "external_reference"
