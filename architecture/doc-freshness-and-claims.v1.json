@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "53ec7c4932e00d98bfd97120e61f375880cd16f3615c290c6b51b3d1ab666b61",
+      "source_sha256": "30b8f6722c6dde109023d805022aa3a848cb1f13873ee924abfd4c07b14c23a1",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "719768f0dbeee0395ac77d8729715a50082296489149e61da77526f794b2908e",
+          "target_sha256": "28e666a66e46cba948248814e12f9930393c8fc30b8c46791b6eece7a22fdc3d",
           "verified_not_older_than_source": true
         }
       },

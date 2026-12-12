@@ -235,7 +235,7 @@ def test_interrupted_own_build_is_rebuilt_and_a_foreign_directory_is_not(wheelho
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(pyenv, "_run", fake_run)
-    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: "1.0" for name in PACKAGES})
+    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: ["1.0"] for name in PACKAGES})
     with pytest.raises(pyenv.PyenvError, match="keine Kennzeichnung"):  # no marker: foreign
         pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
     assert seen == [] and (env_dir / "half-built.txt").exists()
@@ -467,6 +467,33 @@ def test_verify_measures_the_version_at_the_environments_own_interpreter(built, 
     monkeypatch.undo()
     report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
     assert Path(report["interpreter"]) == env_python and report["python_version"] == VERSION
+
+
+def test_verify_reports_two_distributions_of_the_same_name(built):
+    """A second dist-info of a locked name (0.9 next to 1.0) used to hide behind the one that was listed last."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    extra = site / "fastapi-0.9.dist-info"
+    extra.mkdir()
+    (extra / "METADATA").write_text("Metadata-Version: 2.1\nName: fastapi\nVersion: 0.9\n", encoding="utf-8")
+    try:
+        with pytest.raises(pyenv.PyenvError, match="mehrfach installiert: fastapi 0.9, 1.0") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+        assert raised.value.exit_code == 4
+    finally:
+        shutil.rmtree(extra)
+    assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+
+
+def test_deviations_name_a_duplicate_once_and_keep_the_other_findings():
+    lock = pyenv.Lock("0" * 64, b"", {"fastapi": "1.0", "pydantic": "1.0"}, None)
+    installed = {"fastapi": ["0.9", "1.0"], "pydantic": ["2.0"], "pip": ["24.0", "25.0"], "extra": ["1.0"]}
+    assert pyenv._deviations(lock, installed) == [
+        "Version abweichend: pydantic 2.0 statt 1.0",
+        "nicht im Lock: extra==1.0",
+        "mehrfach installiert: fastapi 0.9, 1.0",
+        "mehrfach installiert: pip 24.0, 25.0",
+    ]
 
 
 def test_verify_confirms_then_detects_a_deviation(built):

@@ -21,7 +21,8 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
 ``up``/``start`` use the environment only when its receipt is present and consistent
 (:func:`workspace_python`); otherwise they keep using the interpreter that runs the installer.
 They check the receipt only: ``--verify`` alone compares the installed distributions (names and versions,
-not their files; pip, setuptools and wheel excepted) and the lock.
+not their files) and the lock; a name installed twice is a deviation, and pip, setuptools and wheel are
+compared only if the lock lists them.
 """
 
 from __future__ import annotations
@@ -199,32 +200,39 @@ def _probe_version(python: Path) -> str:
     return done.stdout.strip()
 
 
-def _installed(python: Path) -> dict[str, str]:
+def _installed(python: Path) -> dict[str, list[str]]:
+    """Normalized name -> every installed version of it (two dist-info of one name are two entries)."""
     code = (
         "import importlib.metadata as m, json; "
-        "print(json.dumps({d.metadata['Name']: d.version for d in m.distributions()}))"
+        "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions()]))"
     )
     try:
         done = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60)
         found = json.loads(done.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
         raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4) from exc
-    if done.returncode != 0 or not isinstance(found, dict):
+    if done.returncode != 0 or not isinstance(found, list):
         raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4)
-    return {_normalize(name): version for name, version in found.items()}
+    installed: dict[str, list[str]] = {}
+    for name, version in found:
+        installed.setdefault(_normalize(name), []).append(version)
+    return {name: sorted(versions) for name, versions in installed.items()}
 
 
-def _deviations(lock: Lock, installed: dict[str, str]) -> list[str]:
+def _deviations(lock: Lock, installed: dict[str, list[str]]) -> list[str]:
     problems = [f"fehlt: {name}=={version}" for name, version in lock.requirements.items() if name not in installed]
     problems += [
-        f"Version abweichend: {name} {installed[name]} statt {version}"
+        f"Version abweichend: {name} {installed[name][0]} statt {version}"
         for name, version in lock.requirements.items()
-        if name in installed and installed[name] != version
+        if name in installed and len(installed[name]) == 1 and installed[name] != [version]
     ]
     problems += [
-        f"nicht im Lock: {name}=={version}"
-        for name, version in installed.items()
-        if name not in lock.requirements and name not in _TOOLING
+        f"nicht im Lock: {name}=={versions[0]}"
+        for name, versions in installed.items()
+        if name not in lock.requirements and name not in _TOOLING and len(versions) == 1
+    ]
+    problems += [
+        f"mehrfach installiert: {name} {', '.join(versions)}" for name, versions in installed.items() if len(versions) > 1
     ]
     return problems
 

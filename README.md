@@ -398,7 +398,9 @@ file (`name==version --hash=sha256:<hex>` per package, flat for your platform) a
 the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
 existing environment against the lock, but only by names and versions: it confirms that the receipt belongs to this lock and that
-the installed distributions are exactly the locked ones (pip, setuptools and wheel are not compared). It does not read the files
+the names and versions of the installed distributions match it. A missing, differing or unlocked distribution is a deviation, and
+so is a name installed twice (pip, setuptools and wheel may be present without being locked; they are compared only if the lock
+lists them). It does not read the files
 of the installed packages or any `.pth` file, so it is no integrity check against tampering. Once the environment has a valid
 receipt, `ocean up` and `ocean start` use its interpreter. They check only that receipt; the installed packages and the lock they
 came from are compared by `--verify` alone. The lock must use LF line endings, with no other line separator that pip would

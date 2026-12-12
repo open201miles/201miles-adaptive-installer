@@ -399,8 +399,9 @@ gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flac
 dessen SHA-256 nicht dem übergebenen entspricht. Ohne `--apply` zeigt der Befehl nur den Plan; `--apply` ist der einzige Schritt,
 der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
 einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock, aber nur nach Namen und Versionen: Es
-bestätigt, dass der Beleg zu diesem Lock gehört und dass die installierten Distributionen genau die gesperrten sind (pip,
-setuptools und wheel werden nicht verglichen). Die Dateien der installierten Pakete und `.pth`-Dateien liest es nicht; es ist
+bestätigt, dass der Beleg zu diesem Lock gehört und dass Namen und Versionen der installierten Distributionen zu ihm passen.
+Eine fehlende, abweichende oder nicht gesperrte Distribution ist eine Abweichung, ebenso ein doppelt installierter Name (pip,
+setuptools und wheel dürfen ohne Sperre vorhanden sein; sie werden nur verglichen, wenn der Lock sie nennt). Die Dateien der installierten Pakete und `.pth`-Dateien liest es nicht; es ist
 daher keine Integritätsprüfung gegen Manipulation. Sobald die Umgebung einen gültigen Beleg hat, nutzen `ocean up` und
 `ocean start` ihren Interpreter. Sie prüfen nur diesen Beleg; die installierten Pakete und den zugehörigen Lock vergleicht allein
 `--verify`. Der Lock braucht LF-Zeilenenden, ohne ein anderes Zeilentrennzeichen, an dem pip Zeilen trennt, und pip liest nur eine
