@@ -1,0 +1,123 @@
+"""Public Desktop input admission and Git-free preparation contracts."""
+from __future__ import annotations
+
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from test_gui_consumer import COMMIT as GUI_COMMIT, fixture as gui_fixture
+from tools import desktop_artifacts, desktop_backend, package_desktop_runtime
+
+HOST_COMMIT = "b" * 40
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _resources(resources: Path, *, bad_member: str | None = None):
+    (resources / "composition").mkdir(parents=True)
+    interpreter = resources / "python" / "python.exe"
+    interpreter.parent.mkdir()
+    interpreter.touch()
+    host = resources / desktop_artifacts.HOST_ARCHIVE
+    with zipfile.ZipFile(host, "w") as archive:
+        archive.comment = HOST_COMMIT.encode("ascii")
+        archive.writestr("ellmos-module.v2.json", json.dumps({
+            "schema": "ellmos.module.v2", "id": "mile201", "kind": "runtime", "visibility": "public",
+            "package": "mile201", "provides": ["runtime.host"], "entrypoints": {"service": "mile201 serve"},
+            "source_of_truth": {"repository": desktop_artifacts.PUBLIC_HOST},
+        }))
+        for name in ("__init__.py", "__main__.py", "cli.py"):
+            archive.writestr("src/mile201/" + name, b"# exact synthetic source\n")
+        archive.writestr("README.md", b"unneeded payload")
+        if bad_member:
+            archive.writestr(bad_member, b"unsafe")
+    gui, _, payload, manifest = gui_fixture(resources)
+    gui = gui.rename(resources / desktop_artifacts.GUI_ARCHIVE)
+    index = resources / desktop_artifacts.INDEX
+    index.write_text(json.dumps({
+        "schema": desktop_artifacts.INDEX_SCHEMA, "host_commit": HOST_COMMIT, "host_archive_sha256": _sha(host),
+        "gui_commit": GUI_COMMIT, "gui_archive_sha256": _sha(gui),
+    }), encoding="utf-8")
+    return index, host, gui, payload, manifest
+
+
+def test_prepare_and_materialize_git_free(tmp_path):
+    resources = tmp_path / "resources"
+    index, host, gui, payload, manifest = _resources(resources)
+    pin = _sha(index)
+    prepared = package_desktop_runtime.prepare_public_resources(resources, index_sha256=pin)
+    assert prepared["host_commit"] == HOST_COMMIT
+    assert (resources / "desktop_backend.py").read_bytes() == Path(desktop_backend.__file__).read_bytes()
+    assert _sha(index) == pin
+    assert not list(resources.rglob(".git"))
+
+    owned = desktop_artifacts.verify(index, host, gui, index_sha256=pin)
+    # Stage from the already verified snapshot even if portable input changes subsequently.
+    host.write_bytes(b"changed")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    source, dist, dist_pin = owned.materialize(stage)
+    assert set(p.name for p in (source / "mile201").iterdir()) == {"__main__.py", "__init__.py", "cli.py"}
+    assert (dist / "index.html").read_bytes() == payload["index.html"]
+    assert dist_pin == hashlib.sha256(manifest).hexdigest()
+    assert not list(stage.rglob(".git"))
+    with pytest.raises(desktop_artifacts.DesktopArtifactError, match="SHA-256"):
+        desktop_artifacts.verify(index, host, gui, index_sha256=pin)
+
+
+@pytest.mark.parametrize("member", ["../escape.py", "src/mile201/.git/config", "src/mile201/CON.py",
+                                    "src/mile201/ocean?.py", "src/mile201/CLI.py"])
+def test_pinned_host_still_refuses_unsafe_archive_members(tmp_path, member):
+    index, host, gui, _, _ = _resources(tmp_path / "resources", bad_member=member)
+    with pytest.raises(desktop_artifacts.DesktopArtifactError, match="ungültigen Pfad"):
+        desktop_artifacts.verify(index, host, gui, index_sha256=_sha(index))
+
+
+def _packaged_module(monkeypatch, resources):
+    tools = resources / "tools"
+    tools.mkdir()
+    packaged = tools / "desktop_artifacts.py"
+    packaged.touch()
+    monkeypatch.setattr(desktop_artifacts, "__file__", str(packaged))
+    monkeypatch.setattr(desktop_backend, "__file__", str(resources / "desktop_backend.py"))
+    monkeypatch.setattr(desktop_backend.sys, "executable", str(resources / "python" / "python.exe"))
+
+
+@pytest.mark.parametrize("failure", ["no pin", "wrong pin", "missing host", "changed gui"])
+def test_desktop_rejects_artifacts_before_workspace_writes(tmp_path, monkeypatch, failure):
+    resources = tmp_path / "resources"
+    index, host, gui, _, _ = _resources(resources)
+    _packaged_module(monkeypatch, resources)
+    monkeypatch.setattr(desktop_backend, "_current_package_root", lambda: None)
+    pin = _sha(index)
+    if failure == "no pin":
+        pin = None
+    elif failure == "wrong pin":
+        pin = "0" * 64
+    elif failure == "missing host":
+        host.unlink()
+    else:
+        gui.write_bytes(b"changed")
+    workspace = tmp_path / "missing-parent" / "workspace"
+    with pytest.raises((desktop_backend.DesktopRuntimeError, desktop_artifacts.DesktopArtifactError)):
+        desktop_backend._serve(workspace, resources, lambda: False, public_runtime_sha256=pin)
+    assert not workspace.parent.exists()
+
+
+def test_os_package_authority_applies_only_to_its_fixed_resource_path(tmp_path, monkeypatch):
+    package_root = tmp_path / "app"
+    resources = package_root / "ocean-runtime"
+    _resources(resources)
+    _packaged_module(monkeypatch, resources)
+    monkeypatch.setattr(desktop_backend, "_current_package_root", lambda: package_root)
+    assert desktop_backend._public_artifacts(resources, None).host_commit == HOST_COMMIT
+    other = package_root / "other-resources"
+    _resources(other)
+    _packaged_module(monkeypatch, other)
+    with pytest.raises(desktop_backend.DesktopRuntimeError, match="MSIX-Pakets"):
+        desktop_backend._public_artifacts(other, None)

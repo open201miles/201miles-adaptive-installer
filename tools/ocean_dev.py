@@ -617,11 +617,16 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
                         help="ellmos.system.v1 composition; selects every bundle_ref")
     parser.add_argument("--modules-catalog", type=Path, default=DEFAULT_MODULES_CATALOG)
     parser.add_argument("--skills-registry", type=Path, default=DEFAULT_SKILLS_REGISTRY)
-    parser.add_argument(
+    bindings = parser.add_mutually_exclusive_group()
+    bindings.add_argument(
         "--component-bindings",
         type=Path,
         default=DEFAULT_COMPONENT_BINDINGS,
         help="exact OCEAN integration overlay for declared component aliases",
+    )
+    bindings.add_argument(
+        "--no-component-bindings", dest="component_bindings", action="store_const", const=None,
+        help="resolve without an integration overlay",
     )
     parser.add_argument(
         "--source-pins",

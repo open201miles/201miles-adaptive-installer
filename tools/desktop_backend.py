@@ -212,9 +212,9 @@ def _package_path(root: Path, relative_path: str) -> Path:
     return path
 
 
-def _configure_environment(resources: Path, state: Path) -> Path:
-    """Give child processes only the package Git and per-user scratch configuration."""
-    git = _package_path(resources, "git/cmd/git.exe")
+def _configure_environment(resources: Path, state: Path, *, public_artifacts: bool = False) -> Path | None:
+    """Give child processes the package's platform tools and per-user configuration."""
+    git = None if public_artifacts else _package_path(resources, "git/cmd/git.exe")
     windows = Path(os.environ["SYSTEMROOT"])
     environment = {
         key: os.environ[key]
@@ -230,19 +230,27 @@ def _configure_environment(resources: Path, state: Path) -> Path:
         "TMP": state / "temp",
     }
     config = state / "package.gitconfig"
-    for path in (*folders.values(), config):
+    protected_paths = list(folders.values())
+    if git is not None:
+        protected_paths.append(config)
+    for path in protected_paths:
         if path.resolve(strict=False) != path:
             raise DesktopRuntimeError("Lokaler Ocean-Datenpfad darf nicht umgeleitet sein.")
     for path in set(folders.values()):
         path.mkdir(parents=True, exist_ok=True)
     environment.update({key: str(path) for key, path in folders.items()})
+    command_paths = [windows / "System32", windows]
+    if git is not None:
+        command_paths.insert(0, git.parent)
+        environment.update({
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_TERMINAL_PROMPT": "0",
+        })
     environment.update({
-        "PATH": os.pathsep.join(map(str, (git.parent, windows / "System32", windows))),
+        "PATH": os.pathsep.join(map(str, command_paths)),
         "PATHEXT": ".EXE;.COM;.CMD;.BAT",
-        "GIT_CONFIG_GLOBAL": str(config),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_ALLOW_PROTOCOL": "file",
-        "GIT_TERMINAL_PROMPT": "0",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUTF8": "1",
     })
@@ -463,7 +471,104 @@ def _parent_has_exited() -> bool:
     raise ctypes.WinError(error)
 
 
-def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) -> None:
+def _ready_origin(origin: str, *, status: str, health: str) -> str:
+    parsed = urlsplit(origin)
+    if (
+        status != "running" or health != "ok"
+        or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
+        or not parsed.port or parsed.path or parsed.query or parsed.fragment
+    ):
+        raise DesktopRuntimeError("Ocean hat keine eigene erreichbare Loopback-Instanz gemeldet.")
+    return origin
+
+
+def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool]) -> None:
+    if not parent_closed():
+        print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
+        while os.read(sys.stdin.fileno(), 4096):
+            pass
+
+
+def _public_artifacts(resources: Path, expected_sha256: str | None):
+    from tools import desktop_artifacts
+
+    if not Path(desktop_artifacts.__file__).resolve(strict=True).is_relative_to(resources):
+        raise DesktopRuntimeError("Der öffentliche Ocean-Desktop benötigt seine mitgelieferten Laufzeitwerkzeuge.")
+    package_root = _current_package_root()
+    if package_root is None:
+        if expected_sha256 is None:
+            raise DesktopRuntimeError("Der öffentliche Desktop-Index benötigt eine externe SHA-256-Prüfsumme.")
+    elif _package_child(package_root, "ocean-runtime") != resources:
+        raise DesktopRuntimeError("Öffentliche Ocean-Ressourcen liegen außerhalb des zugehörigen MSIX-Pakets.")
+    return desktop_artifacts.verify(
+        _package_child(resources, desktop_artifacts.INDEX),
+        _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
+        _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        index_sha256=expected_sha256,
+    )
+
+
+def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: Callable[[], bool],
+                  expected_sha256: str | None) -> None:
+    artifacts = _public_artifacts(resources, expected_sha256)
+    if parent_closed():
+        return
+    if state == resources or state.is_relative_to(resources):
+        raise DesktopRuntimeError("Der öffentliche Desktop-Zustand gehört außerhalb des Pakets.")
+    marker = workspace / "ocean.desktop-artifacts.json"
+    identity = {"schema": "ellmos.ocean-desktop-artifact-workspace.v1",
+                "index_sha256": artifacts.index_sha256, "host_commit": artifacts.host_commit}
+    if state.exists() and not state.is_dir():
+        raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
+    _configure_environment(resources, state, public_artifacts=True)
+    from tools import ocean_lifecycle as lifecycle
+
+    reply_stream = sys.stdout
+    instance_id = None
+    with lifecycle._start_lock(state):
+        if any(os.path.lexists(workspace / name) for name in (lifecycle.INSTALL_STATE, ".git")):
+            raise DesktopRuntimeError("Dieser Workspace gehört zu einer anderen Ocean-Installationsart.")
+        if os.path.lexists(marker):
+            if _package_child(workspace, marker.name) != marker or lifecycle._read_json(marker) != identity:
+                raise DesktopRuntimeError("Der Workspace ist an ein anderes öffentliches Desktop-Paket gebunden.")
+        elif workspace.exists() and (not workspace.is_dir() or any(workspace.iterdir())):
+            raise DesktopRuntimeError("Das öffentliche Desktop-Paket benötigt einen eigenen freien Workspace.")
+        for name in (lifecycle.START_LOCK, lifecycle.RUNTIME_STATE, lifecycle.RUNTIME_SPEC,
+                     "logs", "logs/runtime.log", "logs/supervisor.log"):
+            if os.path.lexists(workspace / name):
+                _package_child(workspace, name)
+        if parent_closed():
+            return
+        workspace.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="verified-runtime-", dir=state))
+        try:
+            with lifecycle._start_lock(workspace), contextlib.redirect_stdout(sys.stderr):
+                lifecycle.assert_mile201_update_clear(workspace)
+                with socket.socket() as reservation:
+                    reservation.bind(("127.0.0.1", 0))
+                    port = reservation.getsockname()[1]
+                lifecycle._assert_runtime_start_available(workspace, host="127.0.0.1", port=port)
+                lifecycle._write_json_private(marker, identity)
+                source, gui, manifest_sha256 = artifacts.materialize(staging)
+                launch = lifecycle._mile201_source_runtime_spec(
+                    source, workspace, "mile201", "127.0.0.1", port,
+                    ["--gui-dist", str(gui), "--gui-manifest-sha256", manifest_sha256],
+                )
+                runtime = lifecycle._start_runtime_launch_locked(
+                    launch, workspace, host="127.0.0.1", port=port, startup_timeout=HEALTH_TIMEOUT,
+                )
+                instance_id = runtime["instance_id"]
+                origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
+            _reply_and_wait(reply_stream, origin, parent_closed)
+        finally:
+            if instance_id is not None:
+                with contextlib.redirect_stdout(sys.stderr):
+                    _stop_owned_runtime(workspace, instance_id)
+            shutil.rmtree(staging)
+
+
+def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
+           *, public_runtime_sha256: str | None = None) -> None:
     if parent_closed():
         return
     if resources != Path(__file__).resolve().parent:
@@ -472,10 +577,17 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
         raise DesktopRuntimeError("Ocean benötigt seinen mitgelieferten Python-Interpreter.")
     if workspace == resources or workspace.is_relative_to(resources):
         raise DesktopRuntimeError("Ocean benötigt einen eigenen lokalen Benutzerdatenordner.")
-    workspace.parent.mkdir(parents=True, exist_ok=True)
     state = workspace.with_name(workspace.name + "-desktop")
     if state.resolve(strict=False) != state:
         raise DesktopRuntimeError("Der lokale Ocean-Desktop-Datenpfad darf nicht umgeleitet sein.")
+    from tools import desktop_artifacts
+
+    if public_runtime_sha256 is not None or any(
+        os.path.lexists(resources / name) for name in (desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE)
+    ):
+        _serve_public(workspace, resources, state, parent_closed, public_runtime_sha256)
+        return
+    workspace.parent.mkdir(parents=True, exist_ok=True)
     # Ocean computes legacy home-based defaults during import. Give it the
     # package profile before any of those defaults are evaluated.
     git = _configure_environment(resources, state)
@@ -576,21 +688,8 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                     )
                 runtime = result["runtime"]
                 instance_id = runtime["instance_id"]
-                origin = runtime["url"]
-                parsed = urlsplit(origin)
-                if (
-                    runtime.get("status") != "running" or runtime.get("health") != "ok"
-                    or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
-                    or not parsed.port or parsed.path or parsed.query or parsed.fragment
-                ):
-                    raise DesktopRuntimeError("Ocean hat keine eigene erreichbare Loopback-Instanz gemeldet.")
-            if not parent_closed():
-                print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}),
-                      file=reply_stream, flush=True)
-                # Wait after startup, so the parent pipe cannot overlap
-                # with launching a Git or runtime subprocess.
-                while os.read(sys.stdin.fileno(), 4096):
-                    pass
+                origin = _ready_origin(runtime["url"], status=runtime["status"], health=runtime["health"])
+            _reply_and_wait(reply_stream, origin, parent_closed)
         finally:
             if instance_id is not None:
                 with contextlib.redirect_stdout(sys.stderr):
@@ -604,6 +703,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Startet die lokale Laufzeit der Ocean-Desktop-App.")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--resources", type=Path, required=True)
+    parser.add_argument("--public-runtime-sha256", help="Externer SHA-256-Pin für ein portables öffentliches Paket")
     args = parser.parse_args()
     try:
         if not args.workspace.is_absolute() or not args.resources.is_absolute():
@@ -611,7 +711,14 @@ def main() -> int:
         workspace = args.workspace.resolve(strict=False)
         if workspace != args.workspace:
             raise DesktopRuntimeError("Der Ocean-Workspace darf nicht umgeleitet sein.")
-        _serve(workspace, args.resources.resolve(strict=True), _parent_has_exited)
+        resources = args.resources.resolve(strict=True)
+        from tools import desktop_artifacts
+
+        if args.public_runtime_sha256 is None and not any(os.path.lexists(resources / name) for name in (
+            desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, "composition/desktop-runtime.json",
+        )):
+            raise DesktopRuntimeError("Das Ocean-Paket enthält keinen Desktop-Ressourcenindex.")
+        _serve(workspace, resources, _parent_has_exited, public_runtime_sha256=args.public_runtime_sha256)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"Ocean-Desktop-Laufzeit: {error}", file=sys.stderr)
         return 1

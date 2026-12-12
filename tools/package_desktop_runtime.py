@@ -14,10 +14,12 @@ from tools.desktop_backend import (
     RESOURCE_SCHEMA,
     DesktopRuntimeError,
     _git,
+    _package_child,
     _package_path,
     _sha256,
 )
 from tools.ocean_lifecycle import _read_json, _write_json_atomic
+from tools import desktop_artifacts
 
 
 def _keep_git_repository_after_packaging(git: Path, repo: Path, commit: str) -> None:
@@ -108,11 +110,35 @@ def prepare_resources(resources: Path) -> dict:
     return index
 
 
+def prepare_public_resources(resources: Path, *, index_sha256: str) -> dict:
+    resources = resources.absolute()
+    if not _package_child(resources, "python/python.exe").is_file():
+        raise DesktopRuntimeError("Der öffentliche Ocean-Desktop benötigt eine mitgelieferte Python-Datei.")
+    artifacts = desktop_artifacts.verify(
+        _package_child(resources, desktop_artifacts.INDEX),
+        _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
+        _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        index_sha256=index_sha256,
+    )
+    output = resources / "desktop_backend.py"
+    if output.exists() or output.is_symlink():
+        raise DesktopRuntimeError("Die Ausgabe des öffentlichen Desktoppakets muss neu angelegt werden.")
+    source = Path(__file__).with_name("desktop_backend.py").read_bytes()
+    with output.open("xb") as stream:
+        stream.write(source)
+    return {"schema": desktop_artifacts.INDEX_SCHEMA, "index_sha256": artifacts.index_sha256,
+            "host_commit": artifacts.host_commit, "gui_source_commit": artifacts.gui.source_commit}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bereitet die mitgelieferte Ocean-Desktop-Laufzeit vor.")
     parser.add_argument("--resources", required=True, type=Path)
+    parser.add_argument("--public-runtime-sha256", help="Externer SHA-256-Pin für den öffentlichen Desktop-Index")
     args = parser.parse_args()
     try:
+        if args.public_runtime_sha256 is not None:
+            print(json.dumps(prepare_public_resources(args.resources, index_sha256=args.public_runtime_sha256)))
+            return 0
         index = prepare_resources(args.resources)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"Ocean-Desktop-Paket: {error}", file=sys.stderr)
