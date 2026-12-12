@@ -189,7 +189,11 @@ def _verify_source_ancestry(
                 main_ref=main_ref,
                 allowlist_entry=allowlist_entry,
             )
-        return {"commit": commit, "status": "skipped_no_git_repo"}
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Für Commit {commit} fehlt ein Git-Repository "
+            f"zur Prüfung gegen '{main_ref}'. Gib --{component}-reference-repo an "
+            "oder verwende einen expliziten Eintrag in der privaten Pin-Allowlist."
+        )
 
     ref_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{main_ref}^{{commit}}")
     main_commit = ref_probe.stdout.strip()
@@ -406,7 +410,7 @@ def main() -> int:
         "--gui-reference-repo",
         type=Path,
         default=None,
-        help="Optionales GUI-Referenz-Repository zur Vorfahren-Prüfung von gui_source_commit.",
+        help="GUI-Referenzklon für ZIP-Pakete ohne gebündeltes GUI-Git-Repository oder privaten GUI-Pin.",
     )
     args = parser.parse_args()
     try:
