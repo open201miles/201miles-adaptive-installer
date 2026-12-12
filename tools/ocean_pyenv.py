@@ -57,6 +57,8 @@ _REQUIREMENT = re.compile(
 )
 _HASH = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 _PYTHON_HEADER = re.compile(r"#\s*ocean-python:\s*(\d+\.\d+)\s*")
+# What str.splitlines() splits on besides LF/CR (CR is refused earlier): VT, FF, FS, GS, RS, NEL, LS, PS.
+_FOREIGN_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85  ]")
 
 
 class PyenvError(RuntimeError):
@@ -112,8 +114,9 @@ def _lock_error(number: int, reason: str, line: str) -> PyenvError:
 
 
 def _parse_lock(text: str) -> tuple[list[tuple[str, str, tuple[str, ...]]], str | None]:
-    """Strict: blank lines, comments, and `name==version --hash=sha256:<hex>...`; a trailing
-    backslash may continue a requirement only. Options, URLs, -r/-c and markers are errors."""
+    """Strict: blank lines, comments, and `name==version --hash=sha256:<hex>...`; a backslash as the
+    last character of a line may continue a requirement only. Options, URLs, -r/-c, markers, foreign
+    line separators and a backslash followed by white space are errors."""
     entries: list[tuple[str, str, tuple[str, ...]]] = []
     seen: set[str] = set()
     python = None
@@ -123,8 +126,15 @@ def _parse_lock(text: str) -> tuple[list[tuple[str, str, tuple[str, ...]]], str 
     if lines[-1] == "":
         lines.pop()
     for number, raw in enumerate(lines, start=1):
+        # pip splits lines with str.splitlines(): these characters would end a line for pip but not for us.
+        if _FOREIGN_BREAKS.search(raw):
+            raise _lock_error(number, "unzulässiges Zeilentrennzeichen (nur LF trennt Zeilen)", raw)
         line = raw.strip()
-        continued = line.endswith("\\")
+        # A continuation is a backslash as the very last character, as in pip; a backslash followed by
+        # white space is not one for pip, so it is refused instead of being read as one.
+        if raw != raw.rstrip() and raw.rstrip().endswith("\\"):
+            raise _lock_error(number, "Backslash gefolgt von Leerraum am Zeilenende", raw)
+        continued = raw.endswith("\\")
         if pending:
             if not line or line.startswith("#"):
                 raise _lock_error(number, "die Fortsetzungszeile setzt die Anforderung nicht fort", raw)
