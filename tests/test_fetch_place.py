@@ -236,6 +236,29 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         with self.assertRaisesRegex(FetchError, "repository"):
             verify_bound_provider(dest, binding)
 
+    def test_bound_provider_accepts_the_previous_system_explorer_origin(self):
+        dest = self.root / "bound-provider-renamed"
+        fetch_module_at_sha(str(self.origin), self.sha, dest, dry_run=False)
+        old_origin = "https://github.com/ellmos-ai/system-explorer.git"
+        repository = "https://github.com/open201miles/system-explorer.git"
+        self._git(["remote", "set-url", "origin", old_origin], cwd=dest)
+        binding = {
+            "catalog_id": "system-explorer",
+            "repository": repository,
+            "commit": self.sha,
+            "placement_id": "software-endpoint-registry",
+            "required_provides": ["software.endpoint.registry"],
+            "provider_manifest": "ellmos-module.v2.json",
+        }
+
+        proof = verify_bound_provider(dest, binding)
+        self.assertEqual(proof["repository"], repository)
+        self.assertEqual(proof["head"], self.sha)
+        self.assertEqual(self._git(["config", "--local", "--get", "remote.origin.url"], cwd=dest).stdout.strip(),
+                         old_origin)
+        with self.assertRaisesRegex(FetchError, "pinned commit"):
+            verify_bound_provider(dest, {**binding, "commit": BOGUS_BUT_SHA_SHAPED})
+
     def test_bound_provider_rejects_an_unproven_capability(self):
         dest = self.root / "bound-provider-missing-capability"
         fetch_module_at_sha(str(self.origin), self.sha, dest, dry_run=False)

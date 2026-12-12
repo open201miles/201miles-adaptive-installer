@@ -73,6 +73,8 @@ from typing import Any
 # both paths work without two different import spellings).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from repository_renames import canonical_provider_url  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SKELETON = REPO_ROOT / "architecture" / "open-ocean.skeleton.v1.json"
 # .MODULES/_scripts lives in OneDrive, not in this repository -- an external
@@ -439,14 +441,18 @@ def resolve_module(
     resolved_source = match.get("resolved_source")
     local_path = (catalog_path.parent / resolved_source) if resolved_source else None
     present_locally = bool(local_path and local_path.is_dir())
+    repository = sot.get("repository")
     binding_detail = None
     repository_matches = True
     if binding:
-        repository_matches = _normalized_repository(str(sot.get("repository") or "")) == (
-            _normalized_repository(binding["repository"])
-        )
+        catalog_url = canonical_provider_url(str(repository or ""))
+        binding_url = canonical_provider_url(binding["repository"])
+        repository_matches = _normalized_repository(catalog_url) == _normalized_repository(binding_url)
+        if isinstance(repository, str):
+            repository = catalog_url
         binding_detail = {
             **binding,
+            "repository": binding_url,
             "overlay_id": component_bindings.get("id"),
             "provider_verified": False,
         }
@@ -454,7 +460,7 @@ def resolve_module(
         "unresolved" if binding else "resolved" if present_locally else "unresolved"
     )
     component.detail = {
-        "catalog_id": match["id"], "repository": sot.get("repository"),
+        "catalog_id": match["id"], "repository": repository,
         "source_type": sot.get("type"), "resolved_source": resolved_source,
         "local_path": str(local_path.resolve(strict=False)) if local_path else None,
         "present_locally": present_locally if binding is None else False,

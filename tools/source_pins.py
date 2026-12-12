@@ -27,11 +27,19 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by the package path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_PINS = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
+_LEGACY_SKILLS_URI_PREFIX = "repo://ellmos-ai/skills@"
+_SKILLS_URI_PREFIX = "repo://open201miles/skills@"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _PINNED_REPO_URI_RE = re.compile(
     r"^repo://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}/[^\\]+$"
 )
+
+
+def _canonical_skills_registry_uri(uri: str) -> str:
+    if uri.startswith(_LEGACY_SKILLS_URI_PREFIX):
+        return _SKILLS_URI_PREFIX + uri.removeprefix(_LEGACY_SKILLS_URI_PREFIX)
+    return uri
 
 
 class SourcePinError(RuntimeError):
@@ -267,10 +275,13 @@ def verify_source_pins(
         sources.get("crosswalk:skills"),
         "provider binding crosswalk:skills",
     )
-    if skills_source.get("uri") != registry_pin["uri"]:
+    observed_uri = skills_source.get("uri")
+    if not isinstance(observed_uri, str) or (
+        _canonical_skills_registry_uri(observed_uri) != _canonical_skills_registry_uri(registry_pin["uri"])
+    ):
         raise ResolveError(
             "provider binding Skills Registry URI mismatch: "
-            f"expected {registry_pin['uri']!r}, observed {skills_source.get('uri')!r}"
+            f"expected {registry_pin['uri']!r}, observed {observed_uri!r}"
         )
     if skills_source.get("sha256") != registry_pin["sha256"]:
         raise ResolveError(
