@@ -20,8 +20,8 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
 
 ``up``/``start`` use the environment only when its receipt is present and consistent
 (:func:`workspace_python`); otherwise they keep using the interpreter that runs the installer.
-They check the receipt only: installed packages, the lock and later changes are checked by
-``--verify``.
+They check the receipt only: ``--verify`` alone compares the installed distributions (names and versions,
+not their files; pip, setuptools and wheel excepted) and the lock.
 """
 
 from __future__ import annotations
