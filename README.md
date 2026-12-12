@@ -397,9 +397,12 @@ so a fresh machine must create that environment first. `ocean env` builds `<work
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
 the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
-existing environment against the lock. Once the environment has a valid receipt, `ocean up` and `ocean start` use its interpreter.
-They check only that receipt; the installed packages, the lock they came from and later changes to the environment are checked
-by `--verify` alone. The lock must use LF line endings, and pip reads only a canonical copy built from its parsed entries.
+existing environment against the lock, but only by names and versions: it confirms that the receipt belongs to this lock and that
+the installed distributions are exactly the locked ones (pip, setuptools and wheel are not compared). It does not read the files
+of the installed packages or any `.pth` file, so it is no integrity check against tampering. Once the environment has a valid
+receipt, `ocean up` and `ocean start` use its interpreter. They check only that receipt; the installed packages and the lock they
+came from are compared by `--verify` alone. The lock must use LF line endings, with no other line separator that pip would
+split on, and pip reads only a canonical copy built from its parsed entries.
 
 ```bash
 # Get the installer and the public recipes
@@ -537,7 +540,7 @@ ruff check .
 python -m compileall -q .
 ```
 
-GitHub Actions checks all tests not marked slow across Linux, Windows, and macOS with Python 3.10–3.13. In every OS/Python cell, a plan job collects the complete tests/test_python_packages.py module and deterministically partitions its exact test IDs into six non-empty shards. Each shard independently re-collects the module and checks exact ID equality plus the run, attempt, commit, module and pyproject hashes, OS, Python, and pytest version before running its assigned IDs. Missing or mismatched plans fail closed. Shard jobs keep the 30-minute limit and are capped at 12 concurrent hosted runners; the fast job excludes exactly that module. The existing `tests` check waits for every plan and shard job and fails if any is unsuccessful or cancelled, preserving the existing branch protection check. The existing slow integration suite remains a separate Ubuntu/Python 3.12 job. Ruff and bytecode compilation run in the fast matrix job.
+GitHub Actions checks all tests not marked slow across Linux, Windows, and macOS with Python 3.10–3.13. In every OS/Python cell, a plan job collects the complete tests/test_python_packages.py module and deterministically partitions its exact test IDs into six non-empty shards. Each shard independently re-collects the module and checks exact ID equality plus the run, attempt, commit, module and pyproject hashes, OS, Python, and pytest version before running its assigned IDs. Missing or mismatched plans fail closed. Shard jobs keep the 30-minute limit and are capped at 12 concurrent hosted runners; the fast job excludes exactly that module. The existing `tests` check waits for every plan and shard job and fails if any is unsuccessful or cancelled, preserving the existing branch protection check. The existing slow integration suite remains a separate job on Ubuntu and macOS (Python 3.12); on Windows only the slow cold-start test of the workspace Python environment (`tests/test_ocean_pyenv.py`) runs, once, in the fast matrix (Python 3.12, shard 0). Ruff and bytecode compilation run in the fast matrix job.
 
 The suite (360 tests passed, 297 skipped; skips are gated on optional pinned checkouts and the OS — measured on Windows, 2026-10-04) runs without network access. Documentation is kept in English and
 German side by side (`README.md` / `README_de.md`, `CHANGELOG.md` / `CHANGELOG_de.md`); please
