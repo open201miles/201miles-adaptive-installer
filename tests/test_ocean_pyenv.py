@@ -90,6 +90,7 @@ def test_lock_hash_mismatch_is_refused_before_anything_is_written(wheelhouse, tm
         # A comment line ending in a backslash: pip does not continue it, so the next line is an option.
         "# lock \\\n--extra-index-url https://example.invalid/simple\n# more \\\n--no-binary :all:\n"
         "fastapi==1.0 --hash=sha256:" + "a" * 64,
+        "# continued comment \\\nfastapi==1.0 --hash=sha256:" + "a" * 64,
         "fastapi==1.0 \\\n# comment instead of a hash",
         "fastapi==1.0 \\",
     ],
