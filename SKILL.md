@@ -11,7 +11,7 @@ description: "Lokaler, verifizierbarer Kompositions- und Laufzeitkern des ellmos
 
 **Sprachen (World Set 11):** **Deutsch** · [English](docs/SKILL.en.md) · [Español](docs/SKILL.es.md) · [Français](docs/SKILL.fr.md) · [Português](docs/SKILL.pt.md) · [Русский](docs/SKILL.ru.md) · [中文](docs/SKILL.zh.md) · [日本語](docs/SKILL.ja.md) · [العربية](docs/SKILL.ar.md) · [हिन्दी](docs/SKILL.hi.md) · [বাংলা](docs/SKILL.bn.md)
 
-`open-ocean` bildet nach Entscheidung **D-20261012-002** das gemeinsame Fundament für deklarative Systemkompositionen, Ressourcensteuerung, 3-Stufen-Autoritätsprüfung (`ocean authority`), gemeinsame System-GUI-Anbindung (`ocean gui`) und überwachte Laufzeiten (worauf Manifestationen wie **BACH** aufsetzen). Vollständige Befehlsreferenz (`16` Hauptbefehle, `16` Unterbefehle): [`docs/api/cli-reference.md`](docs/api/cli-reference.md).
+`open-ocean` bildet nach Entscheidung **D-20261012-002** das gemeinsame Fundament für deklarative Systemkompositionen, Ressourcensteuerung, 3-Stufen-Autoritätsprüfung (`ocean authority`), gemeinsame System-GUI-Anbindung (`ocean gui`) und überwachte Laufzeiten (worauf Manifestationen wie **BACH** aufsetzen). Vollständige Befehlsreferenz (`17` Hauptbefehle, `16` Unterbefehle): [`docs/api/cli-reference.md`](docs/api/cli-reference.md).
 
 ## Die 3 Zugriffsmodi
 

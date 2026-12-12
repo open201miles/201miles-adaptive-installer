@@ -112,7 +112,7 @@ HASH = "a" * 64
     "text, number",
     [
         # pip splits lines on more than LF: these hide a requirement in a comment from this parser.
-        *[(f"# note{char}fastapi==1.0 --hash=sha256:{HASH}\n", 1) for char in "\x0b\x0c\x1c\x1d\x1e\x85  "],
+        *[(f"# note{char}fastapi==1.0 --hash=sha256:{HASH}\n", 1) for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"],
         (f"# fine\nfastapi==1.0 --hash=sha256:{HASH}\n\x0c\n", 3),
         # A backslash that is not the last character does not continue the line (pip refuses it).
         (f"fastapi==1.0 \\ \n    --hash=sha256:{HASH}\n", 1),
@@ -128,12 +128,12 @@ def test_lock_with_foreign_line_breaks_or_a_stray_backslash_is_refused(tmp_path,
     assert raised.value.exit_code == 2
 
 
-def test_lock_with_a_lone_carriage_return_is_refused(tmp_path):
+def test_lock_with_a_lone_carriage_return_is_refused_as_such_with_its_line(tmp_path):
     lock = tmp_path / "lock.txt"
-    lock.write_bytes(f"# note\rfastapi==1.0 --hash=sha256:{HASH}\n".encode())
-    with pytest.raises(pyenv.PyenvError, match="Zeilenenden") as raised:
+    lock.write_bytes(f"# a\n# b\n# note\rfastapi==1.0 --hash=sha256:{HASH}\n".encode())
+    with pytest.raises(pyenv.PyenvError, match=r"einzelnen Wagenrücklauf \(CR\) ohne LF.*Zeile 3\)") as raised:
         pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
-    assert raised.value.exit_code == 2
+    assert "CRLF" not in str(raised.value) and raised.value.exit_code == 2
 
 
 def test_a_package_listed_twice_is_refused_with_its_line(tmp_path):
@@ -174,7 +174,7 @@ def test_lock_with_crlf_line_endings_is_refused_and_says_so(wheelhouse, tmp_path
     with pytest.raises(pyenv.PyenvError, match="CRLF") as raised:
         pyenv.read_lock(crlf, lock_sha)  # the published LF hash: what a converting checkout breaks
     assert raised.value.exit_code == 3
-    with pytest.raises(pyenv.PyenvError, match="CRLF-Zeilenenden; erlaubt sind nur LF") as raised:
+    with pytest.raises(pyenv.PyenvError, match=r"CRLF-Zeilenenden; erlaubt sind nur LF.*Zeile 1\)") as raised:
         pyenv.read_lock(crlf, hashlib.sha256(crlf.read_bytes()).hexdigest())
     assert raised.value.exit_code == 2
 
@@ -197,7 +197,7 @@ def test_the_build_runs_every_interpreter_isolated_from_the_callers_folder(wheel
     report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
     assert report["status"] == "created" and not marker.exists()
     interpreter_calls = [command for command in commands if "-m" in command or "-c" in command]
-    assert len(interpreter_calls) >= 3  # probe, venv, pip, package listing
+    assert len(interpreter_calls) == 4  # probe, venv, pip, package listing
     assert all(command[1] == "-I" for command in interpreter_calls), interpreter_calls
 
 

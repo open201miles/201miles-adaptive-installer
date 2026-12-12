@@ -11,7 +11,7 @@ description: "Local, verifiable composition and runtime kernel of the ellmos eco
 
 **Languages (World Set 11):** [Deutsch](../SKILL.md) · **English** · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` provides the declarative system composition kernel, resource arbiter, 3-tier authority verification (`ocean authority`), pinned system GUI bridge (`ocean gui`), and supervised runtime for manifestations such as **BACH**. Full command reference (`16` top-level commands, `16` subcommands): [`api/cli-reference.md`](api/cli-reference.md).
+`open-ocean` provides the declarative system composition kernel, resource arbiter, 3-tier authority verification (`ocean authority`), pinned system GUI bridge (`ocean gui`), and supervised runtime for manifestations such as **BACH**. Full command reference (`17` top-level commands, `16` subcommands): [`api/cli-reference.md`](api/cli-reference.md).
 
 ## Three Access Modes
 

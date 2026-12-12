@@ -133,11 +133,11 @@
       "title": "Documentation Index (docs/)",
       "source_path": "docs/README.de.md",
       "source_language": "de",
-      "source_sha256": "9918b5f5bfb7996ef2526a7b204ba708c85188716d110e4ec773dce829cf1f9c",
+      "source_sha256": "f28207c39a100d8d95074984b1d45141ad7cc9a985bafeb79394d250021e3699",
       "translations": {
         "en": {
           "target_path": "docs/README.en.md",
-          "target_sha256": "cd181cdfc70f3b75e413b9d3081a7e833ed919a1f4f0e5cc8241a61f7b14152a",
+          "target_sha256": "e8c1b0b271e0b658bf151baa152d7008d24e2336dd05f7fb0c4d4cac5acee83d",
           "verified_not_older_than_source": true
         }
       },
@@ -199,11 +199,11 @@
       "title": "Agent Skill Specification with 11-Language World Set",
       "source_path": "SKILL.md",
       "source_language": "de",
-      "source_sha256": "8c77f2643482dbd5b5c7eaf8a795dbc83fab21634190c61b61468da8f4059bc6",
+      "source_sha256": "46d04635da2447c75426a5cd14adcbb8118ef9bbf11ddd081b4c7f6358770f17",
       "translations": {
         "en": {
           "target_path": "docs/SKILL.en.md",
-          "target_sha256": "f2a9be4b85e95330ab091a9d8315a2976da740c1c101a1f2fb1f790358d88c1c",
+          "target_sha256": "5f27e9c12615d90badfd1abb793d5bf95688c8ab258ae6369eac76bded0ce240",
           "verified_not_older_than_source": true
         },
         "es": {

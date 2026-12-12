@@ -59,7 +59,7 @@ _REQUIREMENT = re.compile(
 _HASH = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 _PYTHON_HEADER = re.compile(r"#\s*ocean-python:\s*(\d+\.\d+)\s*")
 # What str.splitlines() splits on besides LF/CR (CR is refused earlier): VT, FF, FS, GS, RS, NEL, LS, PS.
-_FOREIGN_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85  ]")
+_FOREIGN_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
 class PyenvError(RuntimeError):
@@ -95,12 +95,18 @@ def read_lock(path: Path, expected_sha256: str) -> Lock:
     except OSError as exc:
         raise PyenvError(f"Die Lock-Datei ist nicht lesbar: {path}", exit_code=2) from exc
     actual = hashlib.sha256(data).hexdigest()
-    crlf = b"\r" in data
+    crlf = b"\r\n" in data
     if actual != expected:
         hint = " Die Datei hat CRLF-Zeilenenden; ein Checkout mit Zeilenend-Umwandlung ändert die Bytes." if crlf else ""
         raise PyenvError(f"Der SHA-256 der Lock-Datei stimmt nicht (erwartet {expected}, gefunden {actual}).{hint}")
-    if crlf:
-        raise PyenvError("Die Lock-Datei hat CRLF-Zeilenenden; erlaubt sind nur LF-Zeilenenden.", exit_code=2)
+    if b"\r" in data:
+        first = data.index(b"\r")
+        number = data.count(b"\n", 0, first) + 1
+        what = "CRLF-Zeilenenden" if data[first + 1 : first + 2] == b"\n" else "einen einzelnen Wagenrücklauf (CR) ohne LF"
+        raise PyenvError(
+            f"Die Lock-Datei hat {what}; erlaubt sind nur LF-Zeilenenden (erster Wagenrücklauf in Zeile {number}).",
+            exit_code=2,
+        )
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:

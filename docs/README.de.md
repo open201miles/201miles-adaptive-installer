@@ -10,7 +10,7 @@ Willkommen im Dokumentationsverzeichnis von `open-ocean`. Dieses Verzeichnis bü
 |---|---|---|
 | [`CORE.md`](CORE.md) | Deutsch | Kerndokumentation zu Konzept, Installation, Rollback-Garantien und 17-Befehls-Lebenszyklus. |
 | [`GUI-CONSUMER.md`](GUI-CONSUMER.md) | Deutsch | Vertrag über den Verbrauch der System-GUI (`ellmos-system-gui`). |
-| [`api/cli-reference.md`](api/cli-reference.md) | Deutsch | Automatisch aus `ocean.py` generierte CLI-Referenz (`16` Hauptbefehle, `16` Unterbefehle). |
+| [`api/cli-reference.md`](api/cli-reference.md) | Deutsch | Automatisch aus `ocean.py` generierte CLI-Referenz (`17` Hauptbefehle, `16` Unterbefehle). |
 | [`api/README.md`](api/README.md) | Deutsch | Automatisch generierte HTTP-API- & 11-Modul-Bindungsreferenz. |
 | [`K9-REMAINING-CI.md`](K9-REMAINING-CI.md) | Deutsch | Permanenter CI-Nachweis der verbleibenden K9-Operationen. |
 | [`K9-REMAINING-OPERATIONS-CONTRACT.md`](K9-REMAINING-OPERATIONS-CONTRACT.md) | Deutsch | Gegenüberstellung und Paritätsvertrag der sechs K9-Operationen. |
