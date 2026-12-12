@@ -1,5 +1,16 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-12
+
+### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host
+
+- `ocean up` installiert keine Python-Pakete, der mile201-Host braucht aber FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er startet. Auf einem frischen Rechner endete `ocean up` deshalb mit `No module named 'fastapi'`.
+- Neuer Befehl `ocean env --workspace <ordner> --lock <datei> --lock-sha256 <sha256>`: legt `<workspace>/pyenv` mit dem Standardmodul `venv` aus einer Lock-Datei an, die an den übergebenen SHA-256 gebunden ist. Der Lock besteht nur aus Daten (`name==version --hash=sha256:<hex>`, keine URLs, Index-Optionen oder Marker). Installiert wird mit `pip --require-hashes --only-binary=:all:`; nichts wird aus Quellen gebaut.
+- Standard ist ein Probelauf. Nur `--apply` lädt Pakete herunter (mit `--wheelhouse <ordner>` stattdessen ohne Netzwerk aus einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung gegen den Lock und erneuert ihren Beleg.
+- Fail-closed: Ein `pyenv`-Ordner, der nicht von `ocean env` stammt, wird nie verändert oder gelöscht; ein fehlgeschlagener Lauf entfernt nur den Ordner, den er selbst angelegt hat; eine vorhandene Umgebung wird nie überschrieben.
+- `ocean up` und `ocean start` starten den Host mit dem Interpreter aus `<workspace>/pyenv`, wenn dessen Beleg gültig ist, sonst wie bisher mit dem Interpreter des Installers. Die Fehlermeldung bei fehlenden Abhängigkeiten nennt jetzt den Befehl.
+- `tools/python_packages.py` bleibt unverändert: Es installiert eine geschlossene Offline-Wheel-Menge für ein hostgebundenes Profil, `ocean env` legt dagegen die erste Umgebung an. Beide folgen demselben Prinzip des gehashten Locks.
+
 ## Unveröffentlicht — 2026-12-05
 
 ### Geändert: Legacy-Rollenausnahmen bestätigt

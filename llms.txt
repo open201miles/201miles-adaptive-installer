@@ -19,6 +19,7 @@ development setup and functional coverage of BACH. Not a tagged release yet.
 
 ```text
 python ocean.py plan <composition arguments>
+python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply
 python ocean.py up <composition arguments> --apply
 python ocean.py start --workspace <local-sandbox>
 python ocean.py start <role> --manifest <ellmos-module.v2.json> [--provider <name>]
@@ -40,7 +41,7 @@ python ocean.py user add --workspace <local-sandbox> --username <name> --email <
 python ocean.py down --workspace <local-sandbox>
 ```
 
-Use `python ocean.py --help` and subcommand help (or [`docs/api/cli-reference.md`](docs/api/cli-reference.md)) for all 16 commands and 16 subcommands.
+Use `python ocean.py --help` and subcommand help (or [`docs/api/cli-reference.md`](docs/api/cli-reference.md)) for all 17 commands and 16 subcommands.
 `inspect` verifies the installed `module:software-endpoint-registry` binding as the pinned
 `system-explorer` provider, then delegates resolution, signed Actual-Self receipt, trust and
 coverage semantics to its native APIs in a temporary store. It never scans or mutates the target.

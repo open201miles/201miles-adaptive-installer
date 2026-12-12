@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "062d81237a899f776a8ddb4f97ec74c8760b5d46b65dfa25a50637f32adb7c32",
+      "source_sha256": "a68dec792f6f57f3ffc7b8a400b5dfeb87ca20812410c22ead28946c4ba9d77e",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "a474fdbfbf699a30f7805b2ce0c2bdb038f8b5f2c1aac5dd54619fe2a98061e0",
+          "target_sha256": "1a76184e8909c7286d75e5c50c1d46bac4eb8466f6f8d7c78a40a00da1715b0b",
           "verified_not_older_than_source": true
         }
       },
@@ -105,11 +105,11 @@
       "title": "Open-Ocean Changelog",
       "source_path": "CHANGELOG_de.md",
       "source_language": "de",
-      "source_sha256": "78542e49282cbf69361708c031955780f3ebf0bd4d00b637ad4bf1ca48cce800",
+      "source_sha256": "169993bb3749b481fead91ac4a3f9479962bcc30759623974c42a3c589446610",
       "translations": {
         "en": {
           "target_path": "CHANGELOG.md",
-          "target_sha256": "74a15ccf1cb2f5198e06c63951d6559fe8afa37408ed333f2f53f5cd84baa487",
+          "target_sha256": "bb1de460e38c533c7812f1cf7d9514603d2aa8f395777b2f1c46d1f6d60bf1e0",
           "verified_not_older_than_source": true
         }
       },
@@ -286,7 +286,7 @@
       "title": "LLM Discovery & Context (llms.txt)",
       "source_path": "llms.txt",
       "source_language": "en",
-      "source_sha256": "376622eb3d35a53171959378c756875592ec6ef00e9319b14cb0224a7ab106db",
+      "source_sha256": "a59219fb5b78555f79bf4d4c85c887927173d77800bd5510e5bc5dd97d939cd5",
       "translations": {},
       "verified_claims": {
         "cli_commands": [

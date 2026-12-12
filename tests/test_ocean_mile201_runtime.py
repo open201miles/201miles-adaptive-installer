@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import zipfile
 from hashlib import sha256
 from pathlib import Path
@@ -184,6 +185,45 @@ def test_mile201_rejects_missing_web_dependencies_before_serving(runtime, monkey
     with pytest.raises(lifecycle.LifecycleError, match="FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten"):
         build_spec(runtime)
     assert not (workspace / "state" / "mile201.db").exists()
+
+
+def _fake_workspace_environment(workspace: Path, *, receipt: bool) -> Path:
+    from tools import ocean_pyenv
+
+    python = ocean_pyenv._env_python(workspace / "pyenv")
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    if receipt:
+        (workspace / "pyenv" / ocean_pyenv.RECEIPT).write_text(json.dumps({
+            "schema": ocean_pyenv.RECEIPT_SCHEMA, "lock_sha256": "a" * 64, "interpreter": str(python),
+        }), encoding="utf-8")
+    return python
+
+
+def test_mile201_starts_with_the_workspace_interpreter_only_when_its_receipt_is_valid(runtime, monkeypatch):
+    workspace, _ = runtime
+    seen = []
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda python, *_args: seen.append(python[0]))
+    python = _fake_workspace_environment(workspace, receipt=False)
+    assert build_spec(runtime)["command"][0] == str(Path(sys.executable).absolute())
+    (workspace / "pyenv" / "ocean-pyenv.receipt.json").write_text(json.dumps({
+        "schema": "open-ocean.pyenv-receipt.v1", "lock_sha256": "a" * 64, "interpreter": str(python),
+    }), encoding="utf-8")
+    spec = build_spec(runtime)
+    assert spec["command"][:5] == [str(python), "-I", "-B", "-X", "utf8"]
+    assert spec["inherit_env"] is False
+    assert seen[-1] == str(python)
+
+
+def test_mile201_dependency_error_names_the_environment_command(runtime, monkeypatch):
+    workspace, _ = runtime
+
+    def unavailable(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, stderr="No module named 'fastapi'")
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", unavailable)
+    with pytest.raises(lifecycle.LifecycleError, match=r"ocean env --workspace .* --apply"):
+        build_spec(runtime)
 
 
 def test_mile201_bound_preview_does_not_report_unfetched_provider_ready(runtime):
