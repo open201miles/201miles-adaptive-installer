@@ -388,7 +388,8 @@ def ensure_env(
     try:
         marker = env_dir / BUILDING
         marker.write_text(json.dumps({"schema": BUILDING_SCHEMA, "started_at": _now()}) + "\n", encoding="utf-8")
-        _run([str(base), "-m", "venv", str(env_dir)], 300, "venv")
+        # -I: the caller's folder is first on sys.path for -m; a venv.py there must not replace the stdlib module.
+        _run([str(base), "-I", "-m", "venv", str(env_dir)], 300, "venv")
         lock_copy = env_dir / LOCK_COPY
         lock_copy.write_bytes(lock.canonical)  # pip reads only the parsed requirements, never the raw file
         inner = _env_python(env_dir)
