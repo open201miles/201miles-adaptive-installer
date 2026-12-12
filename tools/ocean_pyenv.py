@@ -274,8 +274,14 @@ def workspace_python(workspace: Path) -> Path | None:
     return python if python.is_file() else None
 
 
+def _quote(text: str, windows: bool = os.name == "nt") -> str:
+    """Always quoted: cmd would run what follows an unquoted `&`. A Windows path has no double quote.
+    Not covered: `%name%` expansion inside quotes (cmd) and `$`/backtick (PowerShell)."""
+    return f'"{text}"' if windows else shlex.quote(text)
+
+
 def env_command(workspace: Path) -> str:
-    path = subprocess.list2cmdline([str(workspace)]) if os.name == "nt" else shlex.quote(str(workspace))
+    path = _quote(str(workspace))
     return f"ocean env --workspace {path} --lock <lock-datei> --lock-sha256 <sha256> --apply"
 
 
