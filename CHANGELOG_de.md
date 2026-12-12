@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht — 2026-12-05
 
+### Geändert: Legacy-Rollenausnahmen bestätigt
+
+- Die 16 verbleibenden Legacy-Rollenausnahmen in `tools/agent_library_expected_roles.json` gelten jetzt als bestätigte interne Ausnahmen, jeweils mit kurzer Entscheidungsnotiz. Die Rolle `entwickler` entfällt (die Vorlage `ati` deckt sie ab).
+- `check_expected_roles` meldet `open_exceptions` (nicht bestätigte Ausnahmen); die Katalog-Zähler enthalten `open_exceptions`. Aktuell 0.
+
 ### Behoben: Das Wheel liefert `ocean_resources` nicht mehr mit
 
 - Das Wheel enthielt die repo-eigene Kopie von `ocean_resources`. Neben dem echten Paket `ocean-resources` installiert, hat diese Kopie es verdeckt; die Prüfung des gepinnten Ressourcen-Providers beim Verbraucher schlug deshalb fehl.
