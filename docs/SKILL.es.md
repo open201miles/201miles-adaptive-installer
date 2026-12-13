@@ -11,7 +11,7 @@ description: "Núcleo local y verificable de composición y ejecución del ecosi
 
 **Idiomas (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · **Español** · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` constituye la base declarativa para composiciones del sistema, control de recursos, verificación determinista de autoridad en tres niveles (`ocean authority`), kit GUI fijado (`ocean gui`) y tiempos de ejecución supervisados (sobre los que operan manifestaciones como **BACH**). Referencia completa de CLI (`16` comandos principales, `16` subcomandos): [`api/cli-reference.md`](api/cli-reference.md).
+`open-ocean` constituye la base declarativa para composiciones del sistema, control de recursos, verificación determinista de autoridad en tres niveles (`ocean authority`), kit GUI fijado (`ocean gui`) y tiempos de ejecución supervisados (sobre los que operan manifestaciones como **BACH**). Referencia completa de CLI (`17` comandos principales, `16` subcomandos): [`api/cli-reference.md`](api/cli-reference.md).
 
 ## Los 3 Modos de Acceso
 

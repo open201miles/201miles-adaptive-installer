@@ -11,7 +11,7 @@ description: "Núcleo local e verificável de composição e execução do ecoss
 
 **Idiomas (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · **Português** · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` fornece o núcleo declarativo de composição de sistemas, arbitragem de recursos, verificação determinística de autoridade em três níveis (`ocean authority`), kit GUI fixado por hash (`ocean gui`) e tempo de execução supervisionado para manifestações como o **BACH**. Referência completa da CLI (`16` comandos principais, `16` subcomandos): [`api/cli-reference.md`](api/cli-reference.md).
+`open-ocean` fornece o núcleo declarativo de composição de sistemas, arbitragem de recursos, verificação determinística de autoridade em três níveis (`ocean authority`), kit GUI fixado por hash (`ocean gui`) e tempo de execução supervisionado para manifestações como o **BACH**. Referência completa da CLI (`17` comandos principais, `16` subcomandos): [`api/cli-reference.md`](api/cli-reference.md).
 
 ## Os 3 Modos de Acesso
 

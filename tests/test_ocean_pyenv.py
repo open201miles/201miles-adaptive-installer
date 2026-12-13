@@ -522,6 +522,16 @@ def test_verify_counts_a_folder_once_when_a_link_puts_it_on_sys_path_twice(built
         alias.unlink()
 
 
+@pytest.mark.parametrize("output", ['[["fastapi"]]', '[["fastapi", "1.0", "x"]]', '[[1, "1.0"]]', '["fastapi"]', '{"fastapi": "1.0"}', "not json"])
+def test_unreadable_package_listing_ends_in_the_message_not_in_a_traceback(monkeypatch, output):
+    """A broken answer of the interpreter is refused with the intended message and exit code, whatever shape it has."""
+    done = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
+    monkeypatch.setattr(pyenv.subprocess, "run", lambda *args, **kwargs: done)
+    with pytest.raises(pyenv.PyenvError, match="Die installierten Pakete der Umgebung sind nicht lesbar") as raised:
+        pyenv._installed(Path("python"))
+    assert raised.value.exit_code == 4
+
+
 def test_deviations_name_a_duplicate_once_and_keep_the_other_findings():
     lock = pyenv.Lock("0" * 64, b"", {"fastapi": "1.0", "pydantic": "1.0"}, None)
     installed = {"fastapi": ["0.9", "1.0"], "pydantic": ["2.0"], "pip": ["24.0", "25.0"], "extra": ["1.0"]}

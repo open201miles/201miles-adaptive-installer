@@ -11,7 +11,7 @@ description: "ellmos पारिस्थितिकी तंत्र का
 
 **भाषाएँ (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · **हिन्दी** · [বাংলা](SKILL.bn.md)
 
-`open-ocean` घोषणात्मक सिस्टम संयोजन, संसाधन प्रबंधन, तीन-स्तरीय अधिकार सत्यापन (`ocean authority`), पिन किए गए सिस्टम GUI ब्रिज (`ocean gui`) और **BACH** जैसे संस्करणों के लिए पर्यवेक्षित रनटाइम आधार प्रदान करता है। पूर्ण CLI संदर्भ (`16` मुख्य कमांड, `16` सब-कमांड): [`api/cli-reference.md`](api/cli-reference.md)।
+`open-ocean` घोषणात्मक सिस्टम संयोजन, संसाधन प्रबंधन, तीन-स्तरीय अधिकार सत्यापन (`ocean authority`), पिन किए गए सिस्टम GUI ब्रिज (`ocean gui`) और **BACH** जैसे संस्करणों के लिए पर्यवेक्षित रनटाइम आधार प्रदान करता है। पूर्ण CLI संदर्भ (`17` मुख्य कमांड, `16` सब-कमांड): [`api/cli-reference.md`](api/cli-reference.md)।
 
 ## तीन एक्सेस मोड
 

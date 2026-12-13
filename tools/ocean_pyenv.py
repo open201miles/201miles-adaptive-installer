@@ -214,17 +214,17 @@ def _installed(python: Path) -> dict[str, list[str]]:
         "folders = list(dict.fromkeys(os.path.realpath(p) for p in sys.path)); "
         "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions(path=folders)]))"
     )
+    installed: dict[str, list[str]] = {}
     try:
         done = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60)
         found = json.loads(done.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        if done.returncode != 0 or not isinstance(found, list):
+            raise ValueError("unexpected output")
+        for name, version in found:  # a malformed pair ends in the message below, not in a traceback
+            installed.setdefault(_normalize(name), []).append(version)
+        return {name: sorted(versions) for name, versions in installed.items()}
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
         raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4) from exc
-    if done.returncode != 0 or not isinstance(found, list):
-        raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4)
-    installed: dict[str, list[str]] = {}
-    for name, version in found:
-        installed.setdefault(_normalize(name), []).append(version)
-    return {name: sorted(versions) for name, versions in installed.items()}
 
 
 def _deviations(lock: Lock, installed: dict[str, list[str]]) -> list[str]:

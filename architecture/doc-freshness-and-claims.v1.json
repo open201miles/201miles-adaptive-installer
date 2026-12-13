@@ -208,47 +208,47 @@
         },
         "es": {
           "target_path": "docs/SKILL.es.md",
-          "target_sha256": "2717994f384a28bc8248f47717b4a9bdfc8bd79fb48891492e451500a1cd72db",
+          "target_sha256": "8d095f0ba24f86108205cbabc90159392a6b48513f48c22e357866824a4939b8",
           "verified_not_older_than_source": true
         },
         "fr": {
           "target_path": "docs/SKILL.fr.md",
-          "target_sha256": "8043ca6fa962f2ed40fe3b0f17995dcf7048ba382b3e854e8ac1c85e2a33c179",
+          "target_sha256": "b3fae1cdb0bcd9e0734714b05f9bde764231051eb531e8a2125773ff9bc987ce",
           "verified_not_older_than_source": true
         },
         "pt": {
           "target_path": "docs/SKILL.pt.md",
-          "target_sha256": "d0fdd6cd41d48429b69e1a964787d8f37f978d0bd61d1cba17b08c4a4b810feb",
+          "target_sha256": "96447df1bbe3d50b24953cf334b318ce2931ed50b03e6b5d56d24c45eb9905b5",
           "verified_not_older_than_source": true
         },
         "ru": {
           "target_path": "docs/SKILL.ru.md",
-          "target_sha256": "6eeb2e76b478f93f998fcf618418bac2825b2d2fa73ae5f9f9b8ce6ae4089416",
+          "target_sha256": "619439ded61fc982559b6ab07e79f703bbf74abcdba9b5a62ce5cc5e6dccc58e",
           "verified_not_older_than_source": true
         },
         "zh": {
           "target_path": "docs/SKILL.zh.md",
-          "target_sha256": "07a2132ce01487eb628dfee7e827d2d8d599c78a834f8924092224a99acf0ff7",
+          "target_sha256": "39ed246c02e38892b83e5510b33f19370f908c4e7dbaa215678e546aaa9eee24",
           "verified_not_older_than_source": true
         },
         "ja": {
           "target_path": "docs/SKILL.ja.md",
-          "target_sha256": "6bdc43d10894548206754697f28ec4f59bfcdd79050d2656e51eee6fbc1dab09",
+          "target_sha256": "f1ea9209e4971b4c4475b768d876644d362e5718b780071cc232bfd94d730b34",
           "verified_not_older_than_source": true
         },
         "ar": {
           "target_path": "docs/SKILL.ar.md",
-          "target_sha256": "00c94f25feaed5a15e3ad2ed20dfb2b195091b053685f799c715267e1d48a3fc",
+          "target_sha256": "5c82a02e71890b3067b88e05116c4c378c75319c9742c998196d32ecd77e08dd",
           "verified_not_older_than_source": true
         },
         "hi": {
           "target_path": "docs/SKILL.hi.md",
-          "target_sha256": "586c90f427b4767bcee8a82e78e4592e42a4abeeefb4a0a6476dee334ffc6e65",
+          "target_sha256": "a78bbc75467fb59903b69a26b3383cdde728656183a87b3211b953dde7321d6f",
           "verified_not_older_than_source": true
         },
         "bn": {
           "target_path": "docs/SKILL.bn.md",
-          "target_sha256": "11c2f8231b7a5fca869dbcf14ace268150976be2e69d2c3cc4bed6f78f1128e6",
+          "target_sha256": "3c469504a454575fc39e4c46f0b3861ed737f2da28857f5aa7865d2212439723",
           "verified_not_older_than_source": true
         }
       },

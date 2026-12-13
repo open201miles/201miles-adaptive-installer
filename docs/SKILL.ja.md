@@ -11,7 +11,7 @@ description: "ellmos エコシステムの検証可能なローカル構成お�
 
 **言語 (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · **日本語** · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` は宣言型システム構成、リソース調停、3段階の権限検証（`ocean authority`）、ハッシュ固定システム GUI ブリッジ（`ocean gui`）、および **BACH** などの具現化基盤となる監視付きランタイムを提供します。完全な CLI リファレンス（主要コマンド `16` 個、サブコマンド `16` 個）：[`api/cli-reference.md`](api/cli-reference.md)。
+`open-ocean` は宣言型システム構成、リソース調停、3段階の権限検証（`ocean authority`）、ハッシュ固定システム GUI ブリッジ（`ocean gui`）、および **BACH** などの具現化基盤となる監視付きランタイムを提供します。完全な CLI リファレンス（主要コマンド `17` 個、サブコマンド `16` 個）：[`api/cli-reference.md`](api/cli-reference.md)。
 
 ## 3つのアクセスモード
 
