@@ -122,14 +122,15 @@ def module_wheelhouse(tmp_path_factory):
     return directory, lock, lock_sha
 
 
-def _make_module_checkout(workspace: Path):
+def _make_module_checkout(workspace: Path, *, local_backend: bool = False):
     workspace = workspace.resolve()
     source = workspace / "modules" / "fixture-module"
     package = source / "src" / "fixture_module"
     package.mkdir(parents=True)
+    backend_path = 'backend-path = ["vendor"]\n' if local_backend else ""
     (source / "pyproject.toml").write_text(
         '[build-system]\nrequires = ["tiny-build-backend==1.0"]\n'
-        'build-backend = "tiny_build_backend"\n\n'
+        + backend_path + 'build-backend = "tiny_build_backend"\n\n'
         '[project]\nname = "fixture-module"\nversion = "1.0"\n',
         encoding="utf-8",
     )
@@ -171,6 +172,33 @@ def _make_module_checkout(workspace: Path):
     }
     (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
     return workspace, source, component, commit
+
+
+def _make_unbound_module_checkout(workspace: Path):
+    workspace, source, component, commit = _make_module_checkout(workspace)
+    install_path = workspace / "ocean.install.json"
+    install = json.loads(install_path.read_text(encoding="utf-8"))
+    transaction = install["plan"]["transaction"]
+    installed_component = transaction["components"][0]
+    detail = installed_component["detail"]
+    repository = detail["repository"]
+    detail.pop("source_commit")
+    detail.pop("verification")
+    proof = verify_fetched_workspace_module(source, workspace, "fixture-module", repository, commit)
+    transaction["fetch"] = [{
+        "ref": installed_component["ref"],
+        "action": "fetched",
+        "detail": {
+            "dest": str(source),
+            "catalog_id": "fixture-module",
+            "pin_source": "module-catalog",
+            "sha": commit,
+            "repository": repository,
+            "verification": proof,
+        },
+    }]
+    install_path.write_text(json.dumps(install), encoding="utf-8")
+    return workspace, source, installed_component, commit
 
 
 @pytest.fixture(scope="module")
@@ -505,11 +533,11 @@ def test_apply_creates_environment_with_receipt(built):
     assert done.returncode == 0, done.stderr
 
 
-def test_existing_environment_is_never_overwritten(built):
+def test_existing_environment_repeated_apply_is_idempotent(built):
     workspace, _report, lock, lock_sha, directory = built
     before = (workspace / "pyenv" / pyenv.RECEIPT).read_bytes()
-    with pytest.raises(pyenv.PyenvError, match="bereits angelegt"):
-        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    repeated = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert repeated["status"] == "verified"
     assert (workspace / "pyenv" / pyenv.RECEIPT).read_bytes() == before
 
 
@@ -711,11 +739,77 @@ def test_env_apply_installs_a_verified_checkout_and_records_commit_and_wheel_has
     assert module["placement_verification"] == "workspace-module-fetch"
     assert installed["fixture-module"] == ["1.0"]
     assert pyenv.required_module_install_problems(workspace, pyenv._env_python(workspace / "pyenv"), [component]) == []
+    receipt_bytes = (workspace / "pyenv" / pyenv.RECEIPT).read_bytes()
+    repeated = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert repeated["status"] == "verified"
+    assert (workspace / "pyenv" / pyenv.RECEIPT).read_bytes() == receipt_bytes
     verified = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
     assert verified["status"] == "verified"
     assert verified["modules"][0]["status"] == "verified"
     assert verified["modules"][0]["wheel_sha256"] == module["wheel_sha256"]
     assert _tracked_tree(source) == before
+
+
+def test_required_module_check_reads_unbound_origin_from_transaction_fetch(tmp_path):
+    workspace, _source, component, commit = _make_unbound_module_checkout(tmp_path / "ws")
+    problems = pyenv.required_module_install_problems(workspace, Path("python"), [component])
+    assert not any("no pinned repository and source commit" in problem for problem in problems)
+    assert "Workspace-Python-Umgebung oder Modulbeleg fehlt" in problems
+    assert pyenv.module_sources(workspace, [component])[0].source_commit == commit
+
+
+def test_required_module_check_excludes_non_python_archive_component(tmp_path):
+    workspace = (tmp_path / "ws").resolve()
+    archive_root = workspace / "modules" / "static-artifact"
+    dist = archive_root / "dist"
+    dist.mkdir(parents=True)
+    (dist / "dist-manifest.json").write_text(
+        json.dumps({"schema": "example.static-dist.v1", "files": {"index.html": "a" * 64}}),
+        encoding="utf-8",
+    )
+    (dist / "index.html").write_text("static UI", encoding="utf-8")
+    component = {
+        "kind": "module",
+        "ref": "module:static-artifact",
+        "status": "resolved",
+        "requirement": "required",
+        "from_bundles": ["bundle:marker"],
+        "detail": {
+            "catalog_id": "static-artifact",
+            "local_path": str(archive_root),
+            "source_commit": "a" * 40,
+            "archive_sha256": "b" * 64,
+        },
+    }
+    install = {
+        "schema": INSTALL_SCHEMA,
+        "workspace": str(workspace),
+        "binding": new_install_binding(),
+        "plan": {"transaction": {"components": [component], "fetch": []}},
+    }
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
+    assert pyenv.required_module_install_problems(workspace, Path("python"), [component]) == []
+
+
+def test_python_package_manifest_without_pyproject_is_an_error(tmp_path):
+    workspace = (tmp_path / "ws").resolve()
+    source = workspace / "modules" / "declared-python"
+    source.mkdir(parents=True)
+    component = {
+        "kind": "module",
+        "ref": "module:declared-python",
+        "status": "resolved",
+        "requirement": "required",
+        "detail": {
+            "catalog_id": "declared-python",
+            "local_path": str(source),
+            "repository": "https://example.invalid/test/declared-python.git",
+            "package": "declared-python",
+        },
+    }
+    with pytest.raises(pyenv.PyenvError, match="declared-python.*pyproject"):
+        pyenv.module_sources(workspace, [component])
 
 
 def test_module_build_leaves_the_verified_checkout_unchanged(module_built):
@@ -738,6 +832,58 @@ def test_env_apply_refuses_a_build_backend_missing_from_the_hashed_lock(wheelhou
     assert not (workspace / "pyenv").exists()
 
 
+def test_env_apply_rejects_a_project_local_build_backend(module_wheelhouse, tmp_path):
+    directory, lock, lock_sha = module_wheelhouse
+    workspace, _source, _component, _commit = _make_module_checkout(tmp_path / "ws", local_backend=True)
+    with pytest.raises(pyenv.PyenvError, match="backend-path"):
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert not (workspace / "pyenv").exists()
+
+
+def test_module_build_isolates_home_and_temp_under_the_workspace(monkeypatch, module_wheelhouse, tmp_path):
+    directory, lock, lock_sha = module_wheelhouse
+    workspace, _source, _component, _commit = _make_module_checkout(tmp_path / "ws")
+    monkeypatch.setenv("HOME", "caller-home")
+    monkeypatch.setenv("TEMP", "caller-temp")
+    monkeypatch.setenv("TMP", "caller-temp")
+    observed = []
+    original = pyenv._run
+
+    def capture(command, timeout, what, env=None):
+        if "wheel" in command:
+            observed.append(dict(env or {}))
+        return original(command, timeout, what, env)
+
+    monkeypatch.setattr(pyenv, "_run", capture)
+    pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert len(observed) == 1
+    isolation = workspace / "pyenv"
+    assert Path(observed[0]["HOME"]).is_relative_to(isolation)
+    assert Path(observed[0]["TEMP"]).is_relative_to(isolation)
+    assert Path(observed[0]["TMP"]).is_relative_to(isolation)
+    assert observed[0]["HOME"] != "caller-home" and observed[0]["TEMP"] != "caller-temp"
+    assert not list(isolation.glob("ocean-module-isolation-*"))
+
+
+def test_build_requirement_markers_use_the_selected_base_python(monkeypatch):
+    from pip._vendor.packaging.markers import default_environment
+
+    target_environment = default_environment()
+    target_environment.update({"python_version": "0.0", "python_full_version": "0.0.1"})
+    selected = []
+    monkeypatch.setattr(
+        pyenv, "_python_marker_environment",
+        lambda python: selected.append(python) or target_environment,
+    )
+    module = pyenv.ModuleSource(
+        "marker-module", Path("module"), "a" * 40, "https://example.invalid/module.git",
+        "workspace-module-fetch", ('tiny-build-backend==1.0; python_version == "0.0"',),
+    )
+    lock = pyenv.Lock("a" * 64, b"", {"tiny-build-backend": "1.0"}, None)
+    assert pyenv._missing_build_requirements(lock, [module], Path("selected-base-python")) == []
+    assert selected == [Path("selected-base-python")]
+
+
 def test_env_verify_rejects_a_module_receipt_for_another_source_commit(module_built):
     workspace, _source, _commit, _before, _report, lock, lock_sha, directory = module_built
     path = workspace / "ocean.install.json"
@@ -750,6 +896,20 @@ def test_env_verify_rejects_a_module_receipt_for_another_source_commit(module_bu
             pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
     finally:
         path.write_bytes(original)
+
+
+def test_env_verify_detects_an_installed_module_file_changed_from_its_wheel(module_built):
+    workspace, _source, _commit, _before, _report, lock, lock_sha, directory = module_built
+    installed = next((workspace / "pyenv").glob("**/site-packages/fixture_module/__init__.py"), None)
+    if installed is None:
+        installed = next((workspace / "pyenv").glob("**/Lib/site-packages/fixture_module/__init__.py"))
+    original = installed.read_bytes()
+    try:
+        installed.write_bytes(original + b"# changed after installation\n")
+        with pytest.raises(pyenv.PyenvError, match="Installierte Dateien stimmen nicht"):
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    finally:
+        installed.write_bytes(original)
 
 
 def test_env_dry_run_plans_modules_without_writing(module_wheelhouse, tmp_path):

@@ -12,6 +12,8 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
 * locked host requirements install with ``--require-hashes --only-binary=:all:`` and without
   caller pip configuration; resolved Python modules build from tracked-file copies with the
   hash-locked backends, then install from local hashed wheels with no dependencies or index;
+  build markers use the selected base interpreter, local ``backend-path`` values are refused,
+  and build HOME/TEMP stay in the workspace;
 * the default is a dry run; only ``--apply`` creates the environment and may touch the network
   (or, with ``--wheelhouse``, a local directory only);
 * an environment that was not created here is never modified or deleted, and a failed run
@@ -22,8 +24,9 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
 ``up``/``start`` use the environment only when its receipt is present and consistent
 (:func:`workspace_python`); otherwise they keep using the interpreter that runs the installer.
 They check the receipt only: ``--verify`` compares locked distributions by names and versions, and
-composition modules by placement commit, wheel hash, distribution metadata and installed version; a
-name installed twice is a deviation, and pip, setuptools and wheel are compared only if the lock lists them.
+composition modules by placement commit, wheel hash, distribution metadata, installed version and
+the installed bytes for each file in the recorded wheel; a name installed twice is a deviation, and
+pip, setuptools and wheel are compared only if the lock lists them.
 """
 
 from __future__ import annotations
@@ -36,14 +39,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.parser import Parser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
+from urllib.parse import urlsplit
 
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
@@ -177,6 +180,11 @@ def _build_requirements(pyproject: Path) -> tuple[str, ...]:
     requires = build_system.get("requires") if isinstance(build_system, dict) else None
     if not isinstance(requires, list) or any(not isinstance(item, str) for item in requires):
         raise PyenvError(f"{pyproject.name} muss build-system.requires als Stringliste deklarieren.")
+    backend_path = build_system.get("backend-path", [])
+    if not isinstance(backend_path, list) or any(not isinstance(item, str) or not item for item in backend_path):
+        raise PyenvError(f"{pyproject.name} muss build-system.backend-path als Stringliste deklarieren.")
+    if backend_path:
+        raise PyenvError(f"{pyproject.name} verwendet backend-path; lokale Build-Backends sind nicht zugelassen.")
     return tuple(requires)
 
 
@@ -188,6 +196,8 @@ def module_sources(
     fetches: list[dict[str, Any]] = []
     if components is None:
         components, fetches = _read_install_state(workspace)
+    else:
+        _installed_components, fetches = _read_install_state(workspace)
     sources: list[ModuleSource] = []
     seen: set[str] = set()
     for component in components:
@@ -196,12 +206,6 @@ def module_sources(
         detail = component.get("detail")
         if not isinstance(detail, dict):
             continue
-        raw_path = detail.get("local_path")
-        if not isinstance(raw_path, str) or not raw_path:
-            continue
-        candidate = Path(raw_path)
-        if not (candidate / "pyproject.toml").is_file():
-            continue
         ref = component.get("ref")
         catalog_id = detail.get("catalog_id")
         if not isinstance(catalog_id, str) or not catalog_id:
@@ -209,6 +213,16 @@ def module_sources(
         if not catalog_id or catalog_id in seen:
             raise PyenvError("Der installierte Komponentenstand enthält eine fehlende oder doppelte Modul-ID.")
         seen.add(catalog_id)
+        raw_path = detail.get("local_path")
+        if not isinstance(raw_path, str) or not raw_path:
+            if isinstance(detail.get("package"), str) and detail["package"].strip():
+                raise PyenvError(f"Das Python-Modul {catalog_id} hat kein verifiziertes Placement-Verzeichnis.")
+            continue
+        candidate = Path(raw_path)
+        if not (candidate / "pyproject.toml").is_file():
+            if isinstance(detail.get("package"), str) and detail["package"].strip():
+                raise PyenvError(f"Das Python-Modul {catalog_id} hat kein installierbares pyproject.toml.")
+            continue
         binding = detail.get("binding")
         fetch_detail = next((
             item.get("detail") for item in fetches
@@ -247,12 +261,34 @@ def _is_sha(value: str) -> bool:
     return re.fullmatch(r"[0-9a-f]{40}", value) is not None
 
 
-def _missing_build_requirements(lock: Lock, modules: list[ModuleSource]) -> list[str]:
+def _python_marker_environment(python: Path) -> dict[str, str]:
+    code = (
+        "from pip._vendor.packaging.markers import default_environment; import json; "
+        "print(json.dumps(default_environment()))"
+    )
+    try:
+        done = subprocess.run(
+            [str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60,
+        )
+        environment = json.loads(done.stdout)
+        if done.returncode != 0 or not isinstance(environment, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in environment.items()
+        ):
+            raise ValueError("unexpected marker environment")
+        return environment
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
+        raise PyenvError("Die Marker-Umgebung des Ziel-Python ist nicht lesbar.") from exc
+
+
+def _missing_build_requirements(
+    lock: Lock, modules: list[ModuleSource], python: Path,
+) -> list[str]:
     try:
         from pip._vendor.packaging.requirements import Requirement
         from pip._vendor.packaging.version import Version
     except ImportError as exc:  # pragma: no cover - pip is required to create the environment
         raise PyenvError("pip kann seine PEP 508 Build-Anforderungen nicht lesen.") from exc
+    marker_environment = _python_marker_environment(python) if modules else {}
     missing: set[str] = set()
     for module in modules:
         for raw in module.build_requirements:
@@ -260,7 +296,7 @@ def _missing_build_requirements(lock: Lock, modules: list[ModuleSource]) -> list
                 requirement = Requirement(raw)
             except Exception as exc:
                 raise PyenvError(f"Build-Anforderung des Moduls {module.catalog_id} ist ungültig: {raw!r}.") from exc
-            if requirement.marker is not None and not requirement.marker.evaluate():
+            if requirement.marker is not None and not requirement.marker.evaluate(environment=marker_environment):
                 continue
             name = _normalize(requirement.name)
             version = lock.requirements.get(name)
@@ -386,8 +422,7 @@ def _installed_details(python: Path) -> dict[str, list[dict[str, Any]]]:
     code = (
         "import importlib.metadata as m, json, os, sys; "
         "folders = list(dict.fromkeys(os.path.realpath(p) for p in sys.path)); "
-        "print(json.dumps([[str(d.metadata['Name']), d.version, d.read_text('direct_url.json')] "
-        "for d in m.distributions(path=folders)]))"
+        "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions(path=folders)]))"
     )
     found: dict[str, list[dict[str, Any]]] = {}
     try:
@@ -395,9 +430,8 @@ def _installed_details(python: Path) -> dict[str, list[dict[str, Any]]]:
         rows = json.loads(done.stdout)
         if done.returncode != 0 or not isinstance(rows, list):
             raise ValueError("unexpected output")
-        for name, version, raw_url in rows:
-            direct_url = json.loads(raw_url) if isinstance(raw_url, str) else None
-            found.setdefault(_normalize(name), []).append({"name": name, "version": version, "direct_url": direct_url})
+        for name, version in rows:
+            found.setdefault(_normalize(name), []).append({"name": name, "version": version})
         return found
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
         raise PyenvError("Die Herkunft installierter Modul-Distributionen ist nicht lesbar.", exit_code=4) from exc
@@ -492,32 +526,117 @@ def _repository_id(value: str) -> str:
     return f"{host}/{path}" if path else host
 
 
-def _direct_url_matches(value: Any, wheel: Path, digest: str) -> bool:
-    if not isinstance(value, dict) or not isinstance(value.get("url"), str):
-        return False
-    parsed = urlsplit(value["url"])
-    if parsed.scheme != "file":
-        return False
+def _interpreter_install_paths(python: Path) -> dict[str, str]:
+    code = "import json, sysconfig; print(json.dumps(sysconfig.get_paths()))"
     try:
-        direct_path = Path(url2pathname(unquote(parsed.path)))
-        if os.name == "nt" and re.match(r"^/[A-Za-z]:", str(direct_path)):
-            direct_path = Path(str(direct_path)[1:])
-        if os.path.normcase(str(direct_path.resolve(strict=False))) != os.path.normcase(str(wheel.resolve(strict=True))):
-            return False
-        archive_info = value.get("archive_info") or {}
-        hashes = archive_info.get("hashes") or {}
-        observed = hashes.get("sha256")
-        if observed is None:
-            raw_hash = archive_info.get("hash")
-            observed = raw_hash.split("=", 1)[1] if isinstance(raw_hash, str) and raw_hash.startswith("sha256=") else None
-        return observed == digest
-    except (OSError, TypeError, ValueError):
+        done = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60)
+        paths = json.loads(done.stdout)
+        if done.returncode != 0 or not isinstance(paths, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in paths.items()
+        ) or not isinstance(paths.get("purelib"), str) or not paths["purelib"]:
+            raise ValueError("unexpected install paths")
+        return paths
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
+        raise PyenvError("Die Installationspfade des Workspace-Python sind nicht lesbar.", exit_code=4) from exc
+
+
+def _sha256_stream(stream: Any) -> str:
+    digest = hashlib.sha256()
+    while chunk := stream.read(1024 * 1024):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _installed_wheel_files_match(wheel: Path, install_paths: dict[str, str]) -> bool:
+    """Check every original wheel payload byte at its PEP 427 install target."""
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            entries = [item for item in archive.infolist() if not item.is_dir()]
+            names = [item.filename for item in entries]
+            if not entries or len(names) != len(set(names)):
+                return False
+            checked = 0
+            for item in entries:
+                name = item.filename
+                parts = PurePosixPath(name).parts
+                if (
+                    "\\" in name or ":" in name or not parts or PurePosixPath(name).is_absolute()
+                    or any(part in {"", ".", ".."} for part in name.split("/"))
+                ):
+                    return False
+                if parts[-1] == "RECORD" and len(parts) >= 2 and parts[-2].endswith(".dist-info"):
+                    continue  # pip regenerates RECORD for the installed layout
+                root_value = install_paths.get("purelib")
+                if not isinstance(root_value, str) or not root_value:
+                    return False
+                root = Path(root_value)
+                relative_parts = parts
+                if len(parts) >= 3 and parts[0].endswith(".data"):
+                    scheme = parts[1]
+                    if scheme not in {"purelib", "platlib", "data", "scripts", "headers"}:
+                        return False
+                    root_value = install_paths.get(scheme)
+                    if not isinstance(root_value, str) or not root_value:
+                        return False
+                    root = Path(root_value)
+                    relative_parts = parts[2:]
+                if not str(root) or not relative_parts:
+                    return False
+                target = root.joinpath(*relative_parts)
+                resolved_root = root.resolve(strict=True)
+                resolved_target = target.resolve(strict=True)
+                if target.is_symlink() or not resolved_target.is_relative_to(resolved_root) or not resolved_target.is_file():
+                    return False
+                with archive.open(item) as source, resolved_target.open("rb") as installed:
+                    if _sha256_stream(source) != _sha256_stream(installed):
+                        return False
+                checked += 1
+            return checked > 0
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile):
         return False
+
+
+def _module_build_environment(env_dir: Path) -> tuple[Path, dict[str, str]]:
+    isolation = Path(tempfile.mkdtemp(prefix="ocean-module-isolation-", dir=env_dir))
+    home = isolation / "home"
+    temporary = isolation / "temp"
+    home.mkdir()
+    temporary.mkdir()
+    environment = _pip_environment()
+    environment.update({
+        "HOME": str(home),
+        "TEMP": str(temporary),
+        "TMP": str(temporary),
+        "TMPDIR": str(temporary),
+    })
+    if os.name == "nt":
+        (home / "AppData" / "Roaming").mkdir(parents=True)
+        (home / "AppData" / "Local").mkdir(parents=True)
+        environment.update({
+            "USERPROFILE": str(home),
+            "APPDATA": str(home / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        })
+        drive, tail = os.path.splitdrive(str(home))
+        if drive:
+            environment["HOMEDRIVE"] = drive
+            environment["HOMEPATH"] = tail or "\\"
+    return isolation, environment
 
 
 def _build_module_wheels(python: Path, env_dir: Path, modules: list[ModuleSource]) -> list[dict[str, Any]]:
     if not modules:
         return []
+    isolation, environment = _module_build_environment(env_dir)
+    try:
+        return _build_module_wheels_isolated(python, env_dir, modules, environment)
+    finally:
+        shutil.rmtree(isolation, ignore_errors=True)
+
+
+def _build_module_wheels_isolated(
+    python: Path, env_dir: Path, modules: list[ModuleSource], environment: dict[str, str],
+) -> list[dict[str, Any]]:
     build_root = env_dir / MODULE_BUILD
     wheelhouse = env_dir / MODULE_WHEELS
     build_root.mkdir()
@@ -540,7 +659,7 @@ def _build_module_wheels(python: Path, env_dir: Path, modules: list[ModuleSource
             ],
             INSTALL_TIMEOUT_SECONDS,
             f"Wheel-Bau für {module.catalog_id}",
-            _pip_environment(),
+            environment,
         )
         wheels = list(output.glob("*.whl"))
         if len(wheels) != 1:
@@ -574,7 +693,7 @@ def _build_module_wheels(python: Path, env_dir: Path, modules: list[ModuleSource
         ],
         INSTALL_TIMEOUT_SECONDS,
         "Offline-Installation der Modul-Wheels",
-        _pip_environment(),
+        environment,
     )
     shutil.rmtree(build_root)
     return records
@@ -598,6 +717,7 @@ def _module_receipt_problems(
     if exact_set and set(by_id) != expected_ids:
         problems.append("Modulliste im Beleg stimmt nicht mit der aktuellen Komposition überein")
     details = _installed_details(python) if expected else {}
+    install_paths = _interpreter_install_paths(python) if expected else {}
     for module in expected:
         item = by_id.get(module.catalog_id)
         if item is None:
@@ -643,9 +763,8 @@ def _module_receipt_problems(
         if len(installed) != 1 or installed[0].get("version") != version:
             problems.append(f"Installierte Distribution fehlt oder weicht ab: {distribution}=={version}")
             continue
-        direct_url = installed[0].get("direct_url")
-        if direct_url is not None and not _direct_url_matches(direct_url, wheel, digest):
-            problems.append(f"Installierte Distribution verweist nicht auf das belegte Wheel: {distribution}")
+        if not _installed_wheel_files_match(wheel, install_paths):
+            problems.append(f"Installierte Dateien stimmen nicht mit dem belegten Modul-Wheel überein: {distribution}")
     return problems
 
 
@@ -659,13 +778,15 @@ def required_module_install_problems(
         expected = module_sources(workspace, components)
     except PyenvError as exc:
         return [str(exc)]
-    required_ids = {
+    required_component_ids = {
         str((item.get("detail") or {}).get("catalog_id") or item.get("ref", "").split(":", 1)[-1])
         for item in components if isinstance(item, dict) and item.get("kind") == "module"
         and item.get("status") == "resolved" and item.get("requirement") != "optional"
     }
-    source_ids = {item.catalog_id for item in expected}
-    problems = [f"Pflichtmodul hat kein installierbares pyproject: {item}" for item in sorted(required_ids - source_ids)]
+    required_ids = required_component_ids & {item.catalog_id for item in expected}
+    if not required_ids:
+        return []
+    problems: list[str] = []
     env_dir = Path(workspace).resolve() / ENV_DIR
     receipt = _read_receipt(env_dir)
     if receipt is None:
@@ -798,16 +919,19 @@ def ensure_env(
         raise PyenvError(f"Das Wheelhouse existiert nicht: {wheelhouse}", exit_code=2)
 
     workspace = Path(workspace).resolve()  # the start resolves the workspace too
+    env_dir = workspace / ENV_DIR
+    receipt = _read_receipt(env_dir)
+    marker_python = _env_python(env_dir) if receipt is not None else (
+        Path(python) if python is not None else Path(sys.executable)
+    )
     modules = module_sources(workspace)
-    missing_backends = _missing_build_requirements(lock, modules)
+    missing_backends = _missing_build_requirements(lock, modules, marker_python)
     if missing_backends:
         raise PyenvError(
             "Build-Anforderungen fehlen im gehashten Lock: " + "; ".join(missing_backends)
             + ". Ergänze die exakt gepinnten Backend-Distributionen im Bundles-Lock.",
             exit_code=3,
         )
-    env_dir = workspace / ENV_DIR
-    receipt = _read_receipt(env_dir)
     leftover = receipt is None and _own_leftover(env_dir)
     if env_dir.is_symlink() or (os.path.lexists(env_dir) and receipt is None and not leftover):
         raise PyenvError(
@@ -820,6 +944,10 @@ def ensure_env(
                 f"Unter {env_dir} gibt es keine vollständige mit 'ocean env' angelegte Umgebung"
                 + ("; der abgebrochene Aufbau wird mit --apply neu angelegt." if leftover else ".")
             )
+        if receipt["lock_sha256"] != lock.sha256:
+            raise PyenvError("Die Umgebung wurde aus einem anderen Lock angelegt.")
+        base = _env_python(env_dir)
+    elif receipt is not None and apply:
         if receipt["lock_sha256"] != lock.sha256:
             raise PyenvError("Die Umgebung wurde aus einem anderen Lock angelegt.")
         base = _env_python(env_dir)
@@ -848,7 +976,7 @@ def ensure_env(
         ],
     }
 
-    if verify:
+    if verify or (apply and receipt is not None):
         module_receipt = receipt.get("modules", [])
         allowed = {
             str(item.get("distribution")) for item in module_receipt
@@ -858,7 +986,8 @@ def ensure_env(
         problems += _module_receipt_problems(env_dir, base, modules, module_receipt, exact_set=True)
         if problems:
             raise PyenvError("Die Umgebung weicht vom Lock ab: " + "; ".join(problems), exit_code=4)
-        _write_receipt(env_dir, lock, base, version, created=receipt.get("created_at"), modules=module_receipt)
+        if verify:
+            _write_receipt(env_dir, lock, base, version, created=receipt.get("created_at"), modules=module_receipt)
         verified_modules = module_receipt if isinstance(module_receipt, list) else []
         return {
             **report,

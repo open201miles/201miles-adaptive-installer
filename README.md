@@ -399,11 +399,10 @@ the one you pass. `--apply` also builds wheels from resolved Python module check
 them offline into the same environment. It only shows the plan unless you add `--apply`; `--apply` is the one step that
 downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
-existing environment against the lock by names and versions, and also checks module placement commits, built-wheel hashes and
-installed distributions against their receipt. A missing, differing or unlocked distribution is a deviation, and
+existing environment against the lock by names and versions, module placement commits, built-wheel hashes, distribution metadata,
+and the installed bytes for files in each recorded wheel. A missing, differing or unlocked distribution is a deviation, and
 so is a name installed twice (pip, setuptools and wheel may be present without being locked; they are compared only if the lock
-lists them). It does not read the files
-of the installed packages or any `.pth` file, so it is no integrity check against tampering. Once the environment has a valid
+lists them). It does not check `.pth` files or extra files outside the recorded wheel payload. Once the environment has a valid
 receipt, `ocean up` and `ocean start` use its interpreter. They check only that receipt; the installed packages and the lock they
 came from are compared by `--verify` alone. The lock must use LF line endings, with no other line separator that pip would
 split on, and pip reads only a canonical copy built from its parsed entries.
@@ -439,8 +438,8 @@ For a running system, `ocean.py` wraps the same steps in a 17-command product li
 
 ```text
 python ocean.py plan <composition arguments>
-python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # Python environment for the host
 python ocean.py up <composition arguments> --apply
+python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # reads saved placements and installs their Python modules
 python ocean.py start --workspace <local-sandbox>
 python ocean.py status --workspace <local-sandbox>
 python ocean.py stack-status --json
@@ -452,6 +451,10 @@ python ocean.py agents list --workspace <local-sandbox>   # plus sessions, tasks
 python ocean.py user add --workspace <local-sandbox> --username <name> --email <address>
 python ocean.py down --workspace <local-sandbox>
 ```
+
+For a fresh `marker` workspace, the first `up --apply` records the verified component placements before its start check can report
+the one-command `ocean env --apply` hint. Run `env --apply` after that state exists, then use `ocean start`. Repeating `env --apply`
+with the same lock and composition verifies the existing environment without rewriting it.
 
 Run `python ocean.py --help` and the subcommand help for all arguments. Passwords are prompted
 without echo and never passed as process arguments (`--password-stdin` for automation).
