@@ -395,10 +395,12 @@ receipt verification).
 `ocean up` installs no Python packages. The mile201 host needs FastAPI, Pydantic and Uvicorn in the interpreter it starts with,
 so a fresh machine must create that environment first. `ocean env` builds `<workspace>/pyenv` from a hash-locked requirements
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
-the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
+the one you pass. `--apply` also builds wheels from resolved Python module checkouts with a `pyproject.toml` and installs
+them offline into the same environment. It only shows the plan unless you add `--apply`; `--apply` is the one step that
+downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
-existing environment against the lock, but only by names and versions: it confirms that the receipt belongs to this lock and that
-the names and versions of the installed distributions match it. A missing, differing or unlocked distribution is a deviation, and
+existing environment against the lock by names and versions, and also checks module placement commits, built-wheel hashes and
+installed distributions against their receipt. A missing, differing or unlocked distribution is a deviation, and
 so is a name installed twice (pip, setuptools and wheel may be present without being locked; they are compared only if the lock
 lists them). It does not read the files
 of the installed packages or any `.pth` file, so it is no integrity check against tampering. Once the environment has a valid

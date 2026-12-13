@@ -18,6 +18,8 @@ import pytest
 import ocean
 from tools import ocean_lifecycle as lifecycle
 from tools import ocean_pyenv as pyenv
+from tools.fetch_place import verify_fetched_workspace_module
+from tools.install_binding import INSTALL_SCHEMA, new_install_binding
 
 VERSION = f"{sys.version_info[0]}.{sys.version_info[1]}"
 # Stand-ins for the host's web stack: they only need to be importable.
@@ -49,6 +51,147 @@ def _lock(directory: Path, hashes: dict[str, str], header: str | None = f"# ocea
     path = directory / "lock.txt"
     path.write_bytes(("\n".join(lines) + "\n").encode())  # LF on every platform: CRLF is refused
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+_TINY_BUILD_BACKEND = r'''
+from __future__ import annotations
+
+import base64
+import hashlib
+import re
+import zipfile
+from pathlib import Path
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    text = Path("pyproject.toml").read_text(encoding="utf-8")
+    def field(name):
+        match = re.search(r"^" + name + r"\s*=\s*\"([^\"]+)\"", text, re.MULTILINE)
+        if match is None:
+            raise RuntimeError("missing project metadata: " + name)
+        return match.group(1)
+    name = field("name")
+    version = field("version")
+    stem = name.replace("-", "_")
+    dist = stem + "-" + version + ".dist-info"
+    files = {path.relative_to("src").as_posix(): path.read_bytes() for path in Path("src").rglob("*.py")}
+    files[dist + "/METADATA"] = ("Metadata-Version: 2.1\nName: " + name + "\nVersion: " + version + "\n").encode()
+    files[dist + "/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    record = []
+    for path, data in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        record.append(path + ",sha256=" + digest + "," + str(len(data)))
+    record.append(dist + "/RECORD,,")
+    files[dist + "/RECORD"] = ("\n".join(record) + "\n").encode()
+    filename = stem + "-" + version + "-py3-none-any.whl"
+    target = Path(wheel_directory) / filename
+    with zipfile.ZipFile(target, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+    return filename
+'''
+
+
+def _raw_wheel(directory: Path, filename: str, files: dict[str, bytes]) -> str:
+    record = [
+        f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}"
+        for path, data in files.items()
+    ] + ["tiny_build_backend-1.0.dist-info/RECORD,,"]
+    with zipfile.ZipFile(directory / filename, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+        archive.writestr("tiny_build_backend-1.0.dist-info/RECORD", "\n".join(record) + "\n")
+    return hashlib.sha256((directory / filename).read_bytes()).hexdigest()
+
+
+def _tiny_build_backend_wheel(directory: Path) -> str:
+    dist = "tiny_build_backend-1.0.dist-info"
+    return _raw_wheel(directory, "tiny_build_backend-1.0-py3-none-any.whl", {
+        "tiny_build_backend.py": _TINY_BUILD_BACKEND.encode(),
+        f"{dist}/METADATA": b"Metadata-Version: 2.1\nName: tiny-build-backend\nVersion: 1.0\n",
+        f"{dist}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    })
+
+
+@pytest.fixture(scope="module")
+def module_wheelhouse(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("module-wheelhouse")
+    hashes = {name: _wheel(directory, name) for name in PACKAGES}
+    hashes["tiny-build-backend"] = _tiny_build_backend_wheel(directory)
+    lock, lock_sha = _lock(directory, hashes)
+    return directory, lock, lock_sha
+
+
+def _make_module_checkout(workspace: Path):
+    workspace = workspace.resolve()
+    source = workspace / "modules" / "fixture-module"
+    package = source / "src" / "fixture_module"
+    package.mkdir(parents=True)
+    (source / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["tiny-build-backend==1.0"]\n'
+        'build-backend = "tiny_build_backend"\n\n'
+        '[project]\nname = "fixture-module"\nversion = "1.0"\n',
+        encoding="utf-8",
+    )
+    (package / "__init__.py").write_text("VALUE = 'from checkout'\n", encoding="utf-8")
+    commands = [
+        ["git", "-c", "init.defaultBranch=main", "init", str(source)],
+        ["git", "-C", str(source), "config", "user.name", "Test Fixture"],
+        ["git", "-C", str(source), "config", "user.email", "test@example.invalid"],
+        ["git", "-C", str(source), "remote", "add", "origin", "https://example.invalid/test/fixture-module.git"],
+        ["git", "-C", str(source), "add", "pyproject.toml", "src"],
+        ["git", "-C", str(source), "commit", "-m", "test fixture"],
+    ]
+    for command in commands:
+        subprocess.run(command, check=True, capture_output=True, text=True)
+    commit = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    repository = "https://example.invalid/test/fixture-module.git"
+    proof = verify_fetched_workspace_module(source, workspace, "fixture-module", repository, commit)
+    component = {
+        "kind": "module",
+        "ref": "module:fixture-module",
+        "status": "resolved",
+        "requirement": "required",
+        "from_bundles": ["bundle:marker"],
+        "detail": {
+            "catalog_id": "fixture-module",
+            "local_path": str(source),
+            "repository": repository,
+            "source_commit": commit,
+            "verification": proof,
+        },
+    }
+    install = {
+        "schema": INSTALL_SCHEMA,
+        "workspace": str(workspace),
+        "binding": new_install_binding(),
+        "plan": {"transaction": {"components": [component], "fetch": []}},
+    }
+    (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
+    return workspace, source, component, commit
+
+
+@pytest.fixture(scope="module")
+def module_checkout(tmp_path_factory):
+    return _make_module_checkout(tmp_path_factory.mktemp("module-source") / "ws")
+
+
+@pytest.fixture(scope="module")
+def module_built(module_wheelhouse, module_checkout):
+    directory, lock, lock_sha = module_wheelhouse
+    workspace, source, _component, commit = module_checkout
+    before = _tracked_tree(source)
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    return workspace, source, commit, before, report, lock, lock_sha, directory
+
+
+def _tracked_tree(source: Path) -> dict[str, str]:
+    return {
+        path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in source.rglob("*") if path.is_file() and ".git" not in path.relative_to(source).parts
+    }
 
 
 @pytest.fixture(scope="module")
@@ -553,3 +696,70 @@ def test_verify_confirms_then_detects_a_deviation(built):
     with pytest.raises(pyenv.PyenvError, match="fehlt: uvicorn==1.0") as raised:
         pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
     assert raised.value.exit_code == 4
+
+
+def test_env_apply_installs_a_verified_checkout_and_records_commit_and_wheel_hash(module_built):
+    workspace, source, commit, before, report, lock, lock_sha, directory = module_built
+    module = report["modules"][0]
+    installed = pyenv._installed(pyenv._env_python(workspace / "pyenv"))
+    component = json.loads((workspace / "ocean.install.json").read_text(encoding="utf-8"))[
+        "plan"]["transaction"]["components"][0]
+    assert report["status"] == "created"
+    assert module["catalog_id"] == "fixture-module"
+    assert module["source_commit"] == commit
+    assert len(module["wheel_sha256"]) == 64
+    assert module["placement_verification"] == "workspace-module-fetch"
+    assert installed["fixture-module"] == ["1.0"]
+    assert pyenv.required_module_install_problems(workspace, pyenv._env_python(workspace / "pyenv"), [component]) == []
+    verified = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    assert verified["status"] == "verified"
+    assert verified["modules"][0]["status"] == "verified"
+    assert verified["modules"][0]["wheel_sha256"] == module["wheel_sha256"]
+    assert _tracked_tree(source) == before
+
+
+def test_module_build_leaves_the_verified_checkout_unchanged(module_built):
+    workspace, source, _commit, before, _report, _lock, _lock_sha, _directory = module_built
+    after = _tracked_tree(source)
+    status = subprocess.run(
+        ["git", "-C", str(source), "status", "--porcelain=v1", "--untracked-files=all"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert after == before and not status
+    assert not list(source.glob("build"))
+    assert not list(source.glob("*.egg-info"))
+
+
+def test_env_apply_refuses_a_build_backend_missing_from_the_hashed_lock(wheelhouse, tmp_path):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    workspace, _source, _component, _commit = _make_module_checkout(tmp_path / "ws")
+    with pytest.raises(pyenv.PyenvError, match="tiny-build-backend"):
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert not (workspace / "pyenv").exists()
+
+
+def test_env_verify_rejects_a_module_receipt_for_another_source_commit(module_built):
+    workspace, _source, _commit, _before, _report, lock, lock_sha, directory = module_built
+    path = workspace / "ocean.install.json"
+    original = path.read_bytes()
+    try:
+        install = json.loads(original)
+        install["plan"]["transaction"]["components"][0]["detail"]["source_commit"] = "f" * 40
+        path.write_text(json.dumps(install), encoding="utf-8")
+        with pytest.raises(pyenv.PyenvError, match="commit"):
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    finally:
+        path.write_bytes(original)
+
+
+def test_env_dry_run_plans_modules_without_writing(module_wheelhouse, tmp_path):
+    directory, lock, lock_sha = module_wheelhouse
+    workspace, source, _component, commit = _make_module_checkout(tmp_path / "ws")
+    before = _tracked_tree(source)
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory)
+    assert report["status"] == "dry-run"
+    assert [(item["catalog_id"], item["source_commit"]) for item in report["modules"]] == [
+        ("fixture-module", commit),
+    ]
+    assert not (workspace / "pyenv").exists()
+    assert _tracked_tree(source) == before
