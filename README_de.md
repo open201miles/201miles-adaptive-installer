@@ -400,7 +400,8 @@ gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flac
 dessen SHA-256 nicht dem übergebenen entspricht. `--apply` baut außerdem Wheels aus aufgelösten Python-Modul-Checkouts mit
 `pyproject.toml` und installiert sie offline in dieselbe Umgebung; ein Pflichtmodul ohne installierbares `pyproject.toml` ist ein
 Fehler (ausgenommen sind nur Archiv-Komponenten wie die GUI-Distribution). Besteht schon eine Umgebung mit leerem oder veraltetem
-Modulbeleg, baut ein späteres `env --apply` diese eigene Umgebung aus Lock und Platzierungen neu auf. Ohne `--apply` zeigt der Befehl
+Modulbeleg, baut ein späteres `env --apply` diese eigene Umgebung aus Lock und Platzierungen neu auf. Wiederholst du den Befehl mit demselben Lock und derselben
+Zusammenstellung, prüft er die bestehende Umgebung, ohne sie neu zu schreiben. Ohne `--apply` zeigt der Befehl
 nur den Plan; `--apply` ist der einzige Schritt,
 der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
 einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock nach Namen und Versionen, Platzierungs-Commits der Module,

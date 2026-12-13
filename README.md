@@ -397,7 +397,8 @@ then create `<workspace>/pyenv` with `ocean env --apply`, and finally run `ocean
 Pydantic and Uvicorn in the interpreter it starts with. `ocean env` builds the environment from a hash-locked requirements
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
 the one you pass. `--apply` also builds wheels from resolved Python module checkouts with a `pyproject.toml` and installs
-them offline into the same environment. It only shows the plan unless you add `--apply`; `--apply` is the one step that
+them offline into the same environment; a required module without an installable `pyproject.toml` is an error (only archive
+components such as the GUI distribution are exempt). It only shows the plan unless you add `--apply`; `--apply` is the one step that
 downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
 existing environment against the lock by names and versions, module placement commits, built-wheel hashes, distribution metadata,
