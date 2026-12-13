@@ -18,7 +18,8 @@ import pytest
 import ocean
 from tools import ocean_lifecycle as lifecycle
 from tools import ocean_pyenv as pyenv
-from tools.fetch_place import verify_fetched_workspace_module
+from tools.fetch_place import place_gui_release, verify_fetched_workspace_module
+from tools.gui_consumer import MANIFEST as GUI_MANIFEST, verify_gui_archive
 from tools.install_binding import INSTALL_SCHEMA, new_install_binding
 
 VERSION = f"{sys.version_info[0]}.{sys.version_info[1]}"
@@ -201,6 +202,113 @@ def _make_unbound_module_checkout(workspace: Path):
     return workspace, source, installed_component, commit
 
 
+def _make_unbound_marker_component_without_pyproject(workspace: Path, catalog_id: str = "USMC"):
+    """Use Resolve's marker shape and Fetch's unbound transaction proof for a stale checkout."""
+    workspace = workspace.resolve()
+    source = workspace / "modules" / catalog_id
+    source.mkdir(parents=True)
+    (source / "README.md").write_text("old non-installable checkout\n", encoding="utf-8")
+    repository = f"https://example.invalid/test/{catalog_id}.git"
+    commands = [
+        ["git", "-c", "init.defaultBranch=main", "init", str(source)],
+        ["git", "-C", str(source), "config", "user.name", "Test Fixture"],
+        ["git", "-C", str(source), "config", "user.email", "test@example.invalid"],
+        ["git", "-C", str(source), "remote", "add", "origin", repository],
+        ["git", "-C", str(source), "add", "README.md"],
+        ["git", "-C", str(source), "commit", "-m", "test marker module"],
+    ]
+    for command in commands:
+        subprocess.run(command, check=True, capture_output=True, text=True)
+    commit = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    proof = verify_fetched_workspace_module(source, workspace, catalog_id, repository, commit)
+    ref = f"module:{catalog_id}"
+    component = {
+        "kind": "module",
+        "ref": ref,
+        "status": "resolved",
+        "requirement": "required",
+        "from_bundles": ["bundle:marker"],
+        "detail": {
+            "catalog_id": catalog_id,
+            "repository": repository,
+            "source_type": "git-repository",
+            "resolved_source": f"modules/{catalog_id}",
+            "local_path": str(source),
+            "present_locally": True,
+            "visibility": "public",
+            "kind": "module",
+            "provides": [],
+            "requires": [],
+            "entrypoints": {},
+            "boundaries": {},
+        },
+    }
+    install = {
+        "schema": INSTALL_SCHEMA,
+        "workspace": str(workspace),
+        "binding": new_install_binding(),
+        "plan": {"transaction": {"components": [component], "fetch": [{
+            "ref": ref,
+            "action": "fetched",
+            "detail": {
+                "dest": str(source),
+                "catalog_id": catalog_id,
+                "pin_source": "module-catalog",
+                "sha": commit,
+                "repository": repository,
+                "verification": proof,
+            },
+        }]}},
+    }
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
+    return workspace, source, component, commit
+
+
+def _make_gui_archive_component(workspace: Path):
+    workspace = workspace.resolve()
+    workspace.mkdir(parents=True, exist_ok=True)
+    commit = "a" * 40
+    content = b"<html>verified GUI archive</html>"
+    manifest = json.dumps({
+        "schema": "ellmos-system-gui.dist.v1",
+        "source_commit": commit,
+        "files": {"index.html": hashlib.sha256(content).hexdigest()},
+    }).encode("utf-8")
+    archive = workspace.parent / "gui-release.zip"
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("LICENSE", b"MIT")
+        file.writestr(GUI_MANIFEST, manifest)
+        file.writestr("dist/index.html", content)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    release = verify_gui_archive(archive, commit, digest)
+    outcome = place_gui_release(release, workspace, apply=True)
+    component = {
+        "kind": "module",
+        "ref": "module:ellmos-system-gui",
+        "status": "resolved",
+        "requirement": "optional",
+        "from_bundles": ["bundle:marker"],
+        "detail": {
+            "catalog_id": "ellmos-system-gui",
+            "local_path": outcome.detail["dest"],
+            "provides": ["shared-gui.host"],
+            "source_commit": commit,
+            "archive_sha256": digest,
+        },
+    }
+    install = {
+        "schema": INSTALL_SCHEMA,
+        "workspace": str(workspace),
+        "binding": new_install_binding(),
+        "plan": {"transaction": {"components": [component], "fetch": [outcome.as_dict()]}},
+    }
+    (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
+    return component
+
+
 @pytest.fixture(scope="module")
 def module_checkout(tmp_path_factory):
     return _make_module_checkout(tmp_path_factory.mktemp("module-source") / "ws")
@@ -235,6 +343,15 @@ def built(wheelhouse, tmp_path_factory):
     """One real environment, created once from the local wheelhouse (no network)."""
     directory, _hashes, lock, lock_sha = wheelhouse
     workspace = tmp_path_factory.mktemp("built") / "ws"
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    return workspace, report, lock, lock_sha, directory
+
+
+@pytest.fixture(scope="module")
+def module_base_built(module_wheelhouse, tmp_path_factory):
+    """Base environment created before `up` records the marker module placements."""
+    directory, lock, lock_sha = module_wheelhouse
+    workspace = tmp_path_factory.mktemp("module-base-built") / "ws"
     report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
     return workspace, report, lock, lock_sha, directory
 
@@ -760,54 +877,95 @@ def test_required_module_check_reads_unbound_origin_from_transaction_fetch(tmp_p
 
 def test_required_module_check_excludes_non_python_archive_component(tmp_path):
     workspace = (tmp_path / "ws").resolve()
-    archive_root = workspace / "modules" / "static-artifact"
-    dist = archive_root / "dist"
-    dist.mkdir(parents=True)
-    (dist / "dist-manifest.json").write_text(
-        json.dumps({"schema": "example.static-dist.v1", "files": {"index.html": "a" * 64}}),
-        encoding="utf-8",
-    )
-    (dist / "index.html").write_text("static UI", encoding="utf-8")
-    component = {
-        "kind": "module",
-        "ref": "module:static-artifact",
-        "status": "resolved",
-        "requirement": "required",
-        "from_bundles": ["bundle:marker"],
-        "detail": {
-            "catalog_id": "static-artifact",
-            "local_path": str(archive_root),
-            "source_commit": "a" * 40,
-            "archive_sha256": "b" * 64,
-        },
-    }
-    install = {
-        "schema": INSTALL_SCHEMA,
-        "workspace": str(workspace),
-        "binding": new_install_binding(),
-        "plan": {"transaction": {"components": [component], "fetch": []}},
-    }
-    workspace.mkdir(parents=True, exist_ok=True)
-    (workspace / "ocean.install.json").write_text(json.dumps(install), encoding="utf-8")
-    assert pyenv.required_module_install_problems(workspace, Path("python"), [component]) == []
+    component = _make_gui_archive_component(workspace)
+    assert pyenv.module_sources(workspace, [component]) == []
+    gui_root = Path(component["detail"]["local_path"])
+    assert (gui_root / ".ocean-gui-release.zip").is_file()
+    (gui_root / ".ocean-gui-release.zip").write_bytes(b"not the pinned GUI archive")
+    with pytest.raises(pyenv.PyenvError, match="GUI-Archiv|GUI-Installation|Nicht-Python-Archiv"):
+        pyenv.module_sources(workspace, [component])
+
+
+def test_required_marker_module_without_package_or_pyproject_is_an_error(tmp_path, monkeypatch):
+    workspace, _source, component, _commit = _make_unbound_marker_component_without_pyproject(tmp_path / "ws")
+    checked = []
+    verify = pyenv.verify_fetched_workspace_module
+
+    def observe_pin(*args):
+        checked.append(args[2:])
+        return verify(*args)
+
+    monkeypatch.setattr(pyenv, "verify_fetched_workspace_module", observe_pin)
+    problems = pyenv.required_module_install_problems(workspace, Path("python"), [component])
+    assert checked, "the pinned Fetch origin must be checked before rejecting the missing pyproject"
+    assert any("USMC" in problem and "pyproject.toml" in problem for problem in problems)
+
+
+def test_required_marker_module_without_package_or_checkout_is_an_error(tmp_path):
+    workspace, _source, component, _commit = _make_unbound_marker_component_without_pyproject(tmp_path / "ws")
+    component["detail"]["local_path"] = ""
+    problems = pyenv.required_module_install_problems(workspace, Path("python"), [component])
+    assert any("USMC" in problem and "Placement-Verzeichnis" in problem for problem in problems)
+
+
+def test_python_marker_module_without_package_declaration_is_installed(module_built):
+    workspace, _source, _commit, _before, report, _lock, _lock_sha, _directory = module_built
+    install = json.loads((workspace / "ocean.install.json").read_text(encoding="utf-8"))
+    component = install["plan"]["transaction"]["components"][0]
+    assert component["from_bundles"] == ["bundle:marker"]
+    assert "package" not in component["detail"]
+    assert [item["catalog_id"] for item in report["modules"]] == ["fixture-module"]
+    assert pyenv.required_module_install_problems(workspace, pyenv._env_python(workspace / "pyenv"), [component]) == []
+
+
+def test_module_build_environment_isolates_xdg_directories(tmp_path):
+    env_dir = tmp_path / "pyenv"
+    env_dir.mkdir()
+    isolation, environment = pyenv._module_build_environment(env_dir)
+    try:
+        for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+            assert Path(environment[key]).is_relative_to(env_dir)
+    finally:
+        shutil.rmtree(isolation)
+
+
+def test_apply_rebuilds_an_empty_module_environment_after_up(module_base_built):
+    workspace, _base_report, lock, lock_sha, directory = module_base_built
+    original_receipt = (workspace / "pyenv" / pyenv.RECEIPT).read_bytes()
+    _workspace, _source, _component, _commit = _make_module_checkout(workspace)
+    assert pyenv._base_python(workspace / "pyenv").resolve() == Path(sys.executable).resolve()
+
+    preview = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory)
+    assert preview["status"] == "dry-run"
+    assert preview["rebuilds_previous_module_state"] is True
+    assert (workspace / "pyenv" / pyenv.RECEIPT).read_bytes() == original_receipt
+
+    rebuilt = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert rebuilt["status"] == "created"
+    assert rebuilt["rebuilds_previous_module_state"] is True
+    assert [item["catalog_id"] for item in rebuilt["modules"]] == ["fixture-module"]
+    assert list(workspace.glob(".pyenv-rebuild-*")) == []
+
+    receipt_path = workspace / "pyenv" / pyenv.RECEIPT
+    stale_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    stale_receipt["modules"][0]["source_commit"] = "f" * 40
+    receipt_path.write_text(json.dumps(stale_receipt), encoding="utf-8")
+    refreshed = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert refreshed["status"] == "created"
+    assert refreshed["modules"][0]["source_commit"] == _commit
+    assert list(workspace.glob(".pyenv-rebuild-*")) == []
+
+    receipt_bytes = receipt_path.read_bytes()
+    repeated = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert repeated["status"] == "verified"
+    assert receipt_path.read_bytes() == receipt_bytes
 
 
 def test_python_package_manifest_without_pyproject_is_an_error(tmp_path):
-    workspace = (tmp_path / "ws").resolve()
-    source = workspace / "modules" / "declared-python"
-    source.mkdir(parents=True)
-    component = {
-        "kind": "module",
-        "ref": "module:declared-python",
-        "status": "resolved",
-        "requirement": "required",
-        "detail": {
-            "catalog_id": "declared-python",
-            "local_path": str(source),
-            "repository": "https://example.invalid/test/declared-python.git",
-            "package": "declared-python",
-        },
-    }
+    workspace, _source, component, _commit = _make_unbound_marker_component_without_pyproject(
+        tmp_path / "ws", "declared-python",
+    )
+    component["detail"]["package"] = "declared-python"
     with pytest.raises(pyenv.PyenvError, match="declared-python.*pyproject"):
         pyenv.module_sources(workspace, [component])
 

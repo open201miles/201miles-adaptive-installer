@@ -392,8 +392,9 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 open-ocean requires Python 3.10+ and `cryptography>=41` (used by `ocean inspect` for Ed25519
 receipt verification).
 
-`ocean up` installs no Python packages. The mile201 host needs FastAPI, Pydantic and Uvicorn in the interpreter it starts with,
-so a fresh machine must create that environment first. `ocean env` builds `<workspace>/pyenv` from a hash-locked requirements
+`ocean up` records component placements but installs no Python packages. On a fresh machine, run `ocean up --apply` first,
+then create `<workspace>/pyenv` with `ocean env --apply`, and finally run `ocean start`. The mile201 host needs FastAPI,
+Pydantic and Uvicorn in the interpreter it starts with. `ocean env` builds the environment from a hash-locked requirements
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
 the one you pass. `--apply` also builds wheels from resolved Python module checkouts with a `pyproject.toml` and installs
 them offline into the same environment. It only shows the plan unless you add `--apply`; `--apply` is the one step that
@@ -402,7 +403,7 @@ every file checked against the lock; `--wheelhouse <dir>` installs from a local 
 existing environment against the lock by names and versions, module placement commits, built-wheel hashes, distribution metadata,
 and the installed bytes for files in each recorded wheel. A missing, differing or unlocked distribution is a deviation, and
 so is a name installed twice (pip, setuptools and wheel may be present without being locked; they are compared only if the lock
-lists them). It does not check `.pth` files or extra files outside the recorded wheel payload. Once the environment has a valid
+lists them). It does not check `.pth` files, extra files outside the recorded wheel payload, or the `RECORD` file itself (a change to `RECORD` alone goes unnoticed). Once the environment has a valid
 receipt, `ocean up` and `ocean start` use its interpreter. They check only that receipt; the installed packages and the lock they
 came from are compared by `--verify` alone. The lock must use LF line endings, with no other line separator that pip would
 split on, and pip reads only a canonical copy built from its parsed entries.
@@ -452,9 +453,10 @@ python ocean.py user add --workspace <local-sandbox> --username <name> --email <
 python ocean.py down --workspace <local-sandbox>
 ```
 
-For a fresh `marker` workspace, the first `up --apply` records the verified component placements before its start check can report
-the one-command `ocean env --apply` hint. Run `env --apply` after that state exists, then use `ocean start`. Repeating `env --apply`
-with the same lock and composition verifies the existing environment without rewriting it.
+For a fresh `marker` workspace, `up --apply` records the verified component placements. Run `env --apply` after that state exists,
+then use `ocean start`. If an earlier `env --apply` created an environment with an empty or stale module receipt, the later
+`env --apply` rebuilds that owned environment from the current lock and placements. Repeating it with the same lock and composition
+verifies the existing environment without rewriting it.
 
 Run `python ocean.py --help` and the subcommand help for all arguments. Passwords are prompted
 without echo and never passed as process arguments (`--password-stdin` for automation).

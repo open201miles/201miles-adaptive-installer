@@ -49,6 +49,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
+from tools.gui_release import GuiReleaseError, verify_installed_gui
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
 from tools.module_binding import bound_module_dir
 
@@ -201,11 +202,16 @@ def module_sources(
     sources: list[ModuleSource] = []
     seen: set[str] = set()
     for component in components:
-        if not isinstance(component, dict) or component.get("kind") != "module" or component.get("status") != "resolved":
+        if not isinstance(component, dict) or component.get("kind") != "module":
+            continue
+        if component.get("status") != "resolved":
+            if component.get("requirement") != "optional":
+                ref = component.get("ref") or "unbekannt"
+                raise PyenvError(f"Pflichtmodul {ref} ist nicht aufgelöst.")
             continue
         detail = component.get("detail")
         if not isinstance(detail, dict):
-            continue
+            raise PyenvError("Ein aufgelöstes Modul hat keine Komponentenbelege.")
         ref = component.get("ref")
         catalog_id = detail.get("catalog_id")
         if not isinstance(catalog_id, str) or not catalog_id:
@@ -214,20 +220,42 @@ def module_sources(
             raise PyenvError("Der installierte Komponentenstand enthält eine fehlende oder doppelte Modul-ID.")
         seen.add(catalog_id)
         raw_path = detail.get("local_path")
-        if not isinstance(raw_path, str) or not raw_path:
-            if isinstance(detail.get("package"), str) and detail["package"].strip():
-                raise PyenvError(f"Das Python-Modul {catalog_id} hat kein verifiziertes Placement-Verzeichnis.")
-            continue
-        candidate = Path(raw_path)
-        if not (candidate / "pyproject.toml").is_file():
-            if isinstance(detail.get("package"), str) and detail["package"].strip():
-                raise PyenvError(f"Das Python-Modul {catalog_id} hat kein installierbares pyproject.toml.")
-            continue
+        archive_component = "archive_sha256" in detail
         binding = detail.get("binding")
         fetch_detail = next((
             item.get("detail") for item in fetches
             if isinstance(item, dict) and item.get("ref") == ref and isinstance(item.get("detail"), dict)
         ), {})
+        if archive_component:
+            source_commit = detail.get("source_commit")
+            archive_sha256 = detail.get("archive_sha256")
+            if not isinstance(raw_path, str) or not raw_path:
+                raise PyenvError(f"Das Nicht-Python-Archiv {catalog_id} hat kein verifiziertes Placement-Verzeichnis.")
+            if (
+                not isinstance(source_commit, str) or not _is_sha(source_commit)
+                or not isinstance(archive_sha256, str) or not _SHA256.fullmatch(archive_sha256)
+            ):
+                raise PyenvError(f"Das Nicht-Python-Archiv {catalog_id} hat keinen gültigen Commit- und Archiv-Pin.")
+            if (
+                not isinstance(fetch_detail, dict)
+                or fetch_detail.get("dest") != raw_path
+                or fetch_detail.get("source_commit") != source_commit
+                or fetch_detail.get("archive_sha256") != archive_sha256
+            ):
+                raise PyenvError(f"Das Nicht-Python-Archiv {catalog_id} weicht vom Fetch-Placement-Beleg ab.")
+            try:
+                verify_installed_gui(Path(raw_path), source_commit, archive_sha256)
+            except (GuiReleaseError, OSError, TypeError, ValueError) as exc:
+                raise PyenvError(
+                    f"Das Nicht-Python-Archiv {catalog_id} ist nicht mehr am verifizierten Placement-Pin: {exc}"
+                ) from exc
+            continue
+
+        if binding is not None and not isinstance(binding, dict):
+            raise PyenvError(f"Das Modul {catalog_id} hat einen ungültigen Provider-Beleg.")
+        if not isinstance(raw_path, str) or not raw_path:
+            raise PyenvError(f"Das aufgelöste Modul {catalog_id} hat kein verifiziertes Placement-Verzeichnis.")
+        candidate = Path(raw_path)
         try:
             if isinstance(binding, dict):
                 placement_method = "bound-provider-v2"
@@ -250,7 +278,13 @@ def module_sources(
                     raise FetchError("the placement proof differs from the installed component record")
             if not isinstance(commit, str) or not _is_sha(commit):
                 raise FetchError("the placement source commit is not a full SHA")
+            if not (path / "pyproject.toml").is_file():
+                raise PyenvError(
+                    f"Das Modul {catalog_id} hat kein installierbares pyproject.toml und keinen verifizierten Archivbeleg."
+                )
             requirements = _build_requirements(path / "pyproject.toml")
+        except PyenvError:
+            raise
         except (FetchError, OSError, ValueError, TypeError) as exc:
             raise PyenvError(f"Das Python-Modul {catalog_id} ist nicht mehr am verifizierten Placement-Pin: {exc}") from exc
         sources.append(ModuleSource(catalog_id, path, commit, str(repository), placement_method, requirements))
@@ -382,6 +416,32 @@ def _canonical_lock(entries: list[tuple[str, str, tuple[str, ...]]]) -> bytes:
 
 def _env_python(env_dir: Path) -> Path:
     return env_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _base_python(env_dir: Path) -> Path:
+    """Recover the original interpreter from this owned venv before a safe rebuild."""
+    try:
+        values = {}
+        for line in (env_dir / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition("=")
+            if separator:
+                values[key.strip().lower()] = value.strip()
+    except OSError as exc:
+        raise PyenvError(f"Die Basis-Python-Version von {env_dir} ist nicht lesbar: {exc}", exit_code=4) from exc
+    executable = values.get("executable")
+    if executable:
+        candidate = Path(executable)
+        if candidate.is_file():
+            return candidate
+    home = values.get("home")
+    if home:
+        directory = Path(home)
+        names = ("python.exe", "python", "python3") if os.name == "nt" else ("python3", "python")
+        for name in names:
+            candidate = directory / name
+            if candidate.is_file():
+                return candidate
+    raise PyenvError(f"Die Basis-Python-Version von {env_dir} ist nicht mehr ausführbar.", exit_code=4)
 
 
 def _probe_version(python: Path) -> str:
@@ -608,7 +668,12 @@ def _module_build_environment(env_dir: Path) -> tuple[Path, dict[str, str]]:
         "TEMP": str(temporary),
         "TMP": str(temporary),
         "TMPDIR": str(temporary),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
     })
+    for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        Path(environment[key]).mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         (home / "AppData" / "Roaming").mkdir(parents=True)
         (home / "AppData" / "Local").mkdir(parents=True)
@@ -768,20 +833,52 @@ def _module_receipt_problems(
     return problems
 
 
+def _module_receipt_matches_sources(expected: list[ModuleSource], recorded: Any) -> bool:
+    """Whether an existing receipt names exactly the current module pins and placement methods."""
+    if not isinstance(recorded, list):
+        return not expected
+    if not expected:
+        return not recorded
+    by_id = {item.get("catalog_id"): item for item in recorded if isinstance(item, dict)}
+    if len(by_id) != len(recorded) or set(by_id) != {item.catalog_id for item in expected}:
+        return False
+    return all(
+        by_id[module.catalog_id].get("source_commit") == module.source_commit
+        and by_id[module.catalog_id].get("repository") == _repository_id(module.repository)
+        and by_id[module.catalog_id].get("placement_verification") == module.placement_method
+        for module in expected
+    )
+
+
 def required_module_install_problems(
     workspace: Path, python: Path, components: list[dict[str, Any]],
 ) -> list[str]:
     """Check receipt, source pin, wheel hash, and installed distribution for required profile modules."""
     if not components:
         return []
+    required_components = [
+        item for item in components if isinstance(item, dict) and item.get("kind") == "module"
+        and item.get("requirement") != "optional"
+    ]
+    unresolved = [
+        str(item.get("ref") or (
+            item.get("detail", {}).get("catalog_id") if isinstance(item.get("detail"), dict) else None
+        ) or "unbekannt")
+        for item in required_components if item.get("status") != "resolved"
+    ]
+    if unresolved:
+        return [f"Pflichtmodul {catalog_id} ist nicht aufgelöst." for catalog_id in unresolved]
     try:
         expected = module_sources(workspace, components)
     except PyenvError as exc:
         return [str(exc)]
     required_component_ids = {
-        str((item.get("detail") or {}).get("catalog_id") or item.get("ref", "").split(":", 1)[-1])
-        for item in components if isinstance(item, dict) and item.get("kind") == "module"
-        and item.get("status") == "resolved" and item.get("requirement") != "optional"
+        str(
+            (item.get("detail", {}).get("catalog_id") if isinstance(item.get("detail"), dict) else None)
+            or item.get("ref", "").split(":", 1)[-1]
+        )
+        for item in required_components if item.get("status") == "resolved"
+        and "archive_sha256" not in (item.get("detail") if isinstance(item.get("detail"), dict) else {})
     }
     required_ids = required_component_ids & {item.catalog_id for item in expected}
     if not required_ids:
@@ -921,10 +1018,19 @@ def ensure_env(
     workspace = Path(workspace).resolve()  # the start resolves the workspace too
     env_dir = workspace / ENV_DIR
     receipt = _read_receipt(env_dir)
-    marker_python = _env_python(env_dir) if receipt is not None else (
-        Path(python) if python is not None else Path(sys.executable)
-    )
     modules = module_sources(workspace)
+    rebuild_stale_modules = bool(
+        receipt is not None and not verify and not _module_receipt_matches_sources(modules, receipt.get("modules"))
+    )
+    if rebuild_stale_modules and receipt["lock_sha256"] != lock.sha256:
+        raise PyenvError("Die veraltete Modul-Umgebung wurde aus einem anderen Lock angelegt.")
+    if python is not None:
+        base_python = Path(python)
+    elif rebuild_stale_modules:
+        base_python = _base_python(env_dir)
+    else:
+        base_python = Path(sys.executable)
+    marker_python = _env_python(env_dir) if receipt is not None and (verify or not rebuild_stale_modules) else base_python
     missing_backends = _missing_build_requirements(lock, modules, marker_python)
     if missing_backends:
         raise PyenvError(
@@ -947,12 +1053,12 @@ def ensure_env(
         if receipt["lock_sha256"] != lock.sha256:
             raise PyenvError("Die Umgebung wurde aus einem anderen Lock angelegt.")
         base = _env_python(env_dir)
-    elif receipt is not None and apply:
+    elif receipt is not None and apply and not rebuild_stale_modules:
         if receipt["lock_sha256"] != lock.sha256:
             raise PyenvError("Die Umgebung wurde aus einem anderen Lock angelegt.")
         base = _env_python(env_dir)
     else:
-        base = Path(python) if python is not None else Path(sys.executable)
+        base = base_python
     version = _probe_version(base)
     if lock.python is not None and lock.python != version:
         raise PyenvError(f"Der Lock gilt für Python {lock.python}, der Interpreter ist Python {version}.")
@@ -975,8 +1081,10 @@ def ensure_env(
             for item in modules
         ],
     }
+    if rebuild_stale_modules:
+        report["rebuilds_previous_module_state"] = True
 
-    if verify or (apply and receipt is not None):
+    if verify or (apply and receipt is not None and not rebuild_stale_modules):
         module_receipt = receipt.get("modules", [])
         allowed = {
             str(item.get("distribution")) for item in module_receipt
@@ -995,7 +1103,7 @@ def ensure_env(
             "status": "verified",
         }
 
-    if receipt is not None:
+    if receipt is not None and not rebuild_stale_modules:
         raise PyenvError(
             f"{env_dir} ist bereits angelegt; mit --verify prüfen. Eine bestehende Umgebung wird nie überschrieben."
         )
@@ -1005,15 +1113,32 @@ def ensure_env(
         return {**report, "status": "dry-run"}
 
     workspace.mkdir(parents=True, exist_ok=True)
+    backup_root: Path | None = None
+    backup_dir: Path | None = None
+    created_env = False
     try:
+        if rebuild_stale_modules:
+            try:
+                backup_root = Path(tempfile.mkdtemp(prefix=".pyenv-rebuild-", dir=workspace))
+            except OSError as exc:
+                raise PyenvError(f"Die alte Modul-Umgebung konnte nicht gesichert werden: {exc}", exit_code=4) from exc
+            backup_dir = backup_root / "previous"
+            try:
+                os.replace(env_dir, backup_dir)
+            except OSError as exc:
+                raise PyenvError(f"Die alte Modul-Umgebung konnte nicht sicher verschoben werden: {exc}", exit_code=4) from exc
         if leftover:
-            shutil.rmtree(env_dir)  # only our own marked, receipt-less build
-        env_dir.mkdir()  # fails if it appeared meanwhile: we only ever remove what we made
-    except FileExistsError as exc:
-        raise PyenvError(f"{env_dir} ist inzwischen entstanden; nichts verändert.") from exc
-    except OSError as exc:
-        raise PyenvError(f"Der abgebrochene Aufbau unter {env_dir} ist nicht entfernbar: {exc}", exit_code=4) from exc
-    try:
+            try:
+                shutil.rmtree(env_dir)  # only our own marked, receipt-less build
+            except OSError as exc:
+                raise PyenvError(f"Der abgebrochene Aufbau unter {env_dir} ist nicht entfernbar: {exc}", exit_code=4) from exc
+        try:
+            env_dir.mkdir()  # fails if it appeared meanwhile: we only ever remove what we made
+        except FileExistsError as exc:
+            raise PyenvError(f"{env_dir} ist inzwischen entstanden; nichts verändert.") from exc
+        except OSError as exc:
+            raise PyenvError(f"Die Umgebung unter {env_dir} lässt sich nicht neu anlegen: {exc}", exit_code=4) from exc
+        created_env = True
         marker = env_dir / BUILDING
         marker.write_text(json.dumps({"schema": BUILDING_SCHEMA, "started_at": _now()}) + "\n", encoding="utf-8")
         # -I: the caller's folder is first on sys.path for -m; a venv.py there must not replace the stdlib module.
@@ -1032,9 +1157,31 @@ def ensure_env(
             raise PyenvError("Die Umgebung weicht nach der Installation vom Lock ab: " + "; ".join(problems), exit_code=4)
         _write_receipt(env_dir, lock, inner, version, modules=module_receipt)
         marker.unlink(missing_ok=True)
-    except BaseException:
-        shutil.rmtree(env_dir, ignore_errors=True)
+    except BaseException as exc:
+        if created_env:
+            shutil.rmtree(env_dir, ignore_errors=True)
+        if backup_dir is not None and backup_dir.exists():
+            if os.path.lexists(env_dir):
+                raise PyenvError(
+                    f"Der Neuaufbau schlug fehl; die bisherige Umgebung bleibt erhalten unter {backup_dir}."
+                ) from exc
+            try:
+                os.replace(backup_dir, env_dir)
+            except OSError as restore_exc:
+                raise PyenvError(
+                    f"Der Neuaufbau schlug fehl; die bisherige Umgebung bleibt erhalten unter {backup_dir}: {restore_exc}"
+                ) from exc
+        if backup_root is not None and backup_root.exists():
+            shutil.rmtree(backup_root, ignore_errors=True)
         raise
+    if backup_root is not None:
+        try:
+            shutil.rmtree(backup_root)
+        except OSError as exc:
+            raise PyenvError(
+                f"Die neue Umgebung ist bereit; die alte Umgebung konnte unter {backup_dir} nicht entfernt werden: {exc}",
+                exit_code=4,
+            ) from exc
     return {
         **report,
         "modules": [
