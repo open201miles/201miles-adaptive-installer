@@ -485,6 +485,24 @@ def test_verify_reports_two_distributions_of_the_same_name(built):
     assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_verify_counts_a_folder_once_when_a_link_puts_it_on_sys_path_twice(built):
+    """Linux with platlibdir=lib64 lists the same site-packages twice (lib64 is a link to lib); that is no duplicate."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    alias, pth = site.parent / "site-packages-alias", site / "zz_alias.pth"
+    alias.symlink_to(site, target_is_directory=True)
+    pth.write_text(f"{alias}\n", encoding="utf-8")  # a .pth is read under -I; PYTHONPATH is not
+    try:
+        python = pyenv._env_python(workspace.resolve() / "pyenv")
+        on_path = subprocess.run([str(python), "-I", "-c", "import sys; print(*sys.path, sep='\\n')"], capture_output=True, text=True)
+        assert str(alias) in on_path.stdout.splitlines()  # the setup really puts the folder on sys.path twice
+        assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+    finally:
+        pth.unlink()
+        alias.unlink()
+
+
 def test_deviations_name_a_duplicate_once_and_keep_the_other_findings():
     lock = pyenv.Lock("0" * 64, b"", {"fastapi": "1.0", "pydantic": "1.0"}, None)
     installed = {"fastapi": ["0.9", "1.0"], "pydantic": ["2.0"], "pip": ["24.0", "25.0"], "extra": ["1.0"]}

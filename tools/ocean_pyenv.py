@@ -209,8 +209,10 @@ def _probe_version(python: Path) -> str:
 def _installed(python: Path) -> dict[str, list[str]]:
     """Normalized name -> every installed version of it (two dist-info of one name are two entries)."""
     code = (
-        "import importlib.metadata as m, json; "
-        "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions()]))"
+        "import importlib.metadata as m, json, os, sys; "
+        # A link can put one folder on sys.path twice (platlibdir=lib64: lib64 -> lib); that is no duplicate.
+        "folders = list(dict.fromkeys(os.path.realpath(p) for p in sys.path)); "
+        "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions(path=folders)]))"
     )
     try:
         done = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60)
