@@ -485,6 +485,25 @@ def test_verify_reports_two_distributions_of_the_same_name(built):
     assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
 
 
+def test_verify_treats_differently_spelled_names_as_one_distribution(built):
+    """Foo_Bar, foo-bar and foo.bar are one name (PEP 503); three dist-info of it are a duplicate, not three packages."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    made = []
+    for dirname, name, version in (("Foo_Bar-1.0.dist-info", "Foo_Bar", "1.0"), ("foo.bar-2.0.dist-info", "foo.bar", "2.0")):
+        made.append(site / dirname)
+        made[-1].mkdir()
+        (made[-1] / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+    try:
+        with pytest.raises(pyenv.PyenvError, match="mehrfach installiert: foo-bar 1.0, 2.0") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+        assert raised.value.exit_code == 4
+    finally:
+        for folder in made:
+            shutil.rmtree(folder)
+    assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
 def test_verify_counts_a_folder_once_when_a_link_puts_it_on_sys_path_twice(built):
     """Linux with platlibdir=lib64 lists the same site-packages twice (lib64 is a link to lib); that is no duplicate."""
