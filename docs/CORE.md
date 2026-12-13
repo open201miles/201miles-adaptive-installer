@@ -5,7 +5,7 @@
 `open-ocean` ist der lokale, verifizierbare Installer- und Laufzeitkern des ellmos-Ökosystems.
 Aus deklarativen Rezepten (`bundles`, `catalog`) löst er Abhängigkeiten auf, prüft SHA-256-Pins,
 platziert Komponenten isoliert, stellt die gepinnte System-GUI-Brücke sowie die 3-Stufen-Autoritätsprüfung bereit
-und startet überwachte Laufzeiten über `ocean.py` (vollständige Referenz aller `16` Haupt- und `16` Unterbefehle: [`api/cli-reference.md`](api/cli-reference.md)).
+und startet überwachte Laufzeiten über `ocean.py` (vollständige Referenz aller `17` Haupt- und `16` Unterbefehle: [`api/cli-reference.md`](api/cli-reference.md)).
 
 ## 2. Installation & Lebenszyklus
 

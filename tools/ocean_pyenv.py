@@ -20,8 +20,9 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
 
 ``up``/``start`` use the environment only when its receipt is present and consistent
 (:func:`workspace_python`); otherwise they keep using the interpreter that runs the installer.
-They check the receipt only: installed packages, the lock and later changes are checked by
-``--verify``.
+They check the receipt only: ``--verify`` alone compares the installed distributions (names and versions,
+not their files) and the lock; a name installed twice is a deviation, and pip, setuptools and wheel are
+compared only if the lock lists them.
 """
 
 from __future__ import annotations
@@ -57,6 +58,8 @@ _REQUIREMENT = re.compile(
 )
 _HASH = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 _PYTHON_HEADER = re.compile(r"#\s*ocean-python:\s*(\d+\.\d+)\s*")
+# What str.splitlines() splits on besides LF/CR (CR is refused earlier): VT, FF, FS, GS, RS, NEL, LS, PS.
+_FOREIGN_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
 class PyenvError(RuntimeError):
@@ -92,12 +95,18 @@ def read_lock(path: Path, expected_sha256: str) -> Lock:
     except OSError as exc:
         raise PyenvError(f"Die Lock-Datei ist nicht lesbar: {path}", exit_code=2) from exc
     actual = hashlib.sha256(data).hexdigest()
-    crlf = b"\r" in data
+    crlf = b"\r\n" in data
     if actual != expected:
         hint = " Die Datei hat CRLF-Zeilenenden; ein Checkout mit Zeilenend-Umwandlung ändert die Bytes." if crlf else ""
         raise PyenvError(f"Der SHA-256 der Lock-Datei stimmt nicht (erwartet {expected}, gefunden {actual}).{hint}")
-    if crlf:
-        raise PyenvError("Die Lock-Datei hat CRLF-Zeilenenden; erlaubt sind nur LF-Zeilenenden.", exit_code=2)
+    if b"\r" in data:
+        first = data.index(b"\r")
+        number = data.count(b"\n", 0, first) + 1
+        what = "CRLF-Zeilenenden" if data[first + 1 : first + 2] == b"\n" else "einen einzelnen Wagenrücklauf (CR) ohne LF"
+        raise PyenvError(
+            f"Die Lock-Datei hat {what}; erlaubt sind nur LF-Zeilenenden (erster Wagenrücklauf in Zeile {number}).",
+            exit_code=2,
+        )
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -112,8 +121,9 @@ def _lock_error(number: int, reason: str, line: str) -> PyenvError:
 
 
 def _parse_lock(text: str) -> tuple[list[tuple[str, str, tuple[str, ...]]], str | None]:
-    """Strict: blank lines, comments, and `name==version --hash=sha256:<hex>...`; a trailing
-    backslash may continue a requirement only. Options, URLs, -r/-c and markers are errors."""
+    """Strict: blank lines, comments, and `name==version --hash=sha256:<hex>...`; a backslash as the
+    last character of a line may continue a requirement only. Options, URLs, -r/-c, markers, foreign
+    line separators and a backslash followed by white space are errors."""
     entries: list[tuple[str, str, tuple[str, ...]]] = []
     seen: set[str] = set()
     python = None
@@ -123,8 +133,15 @@ def _parse_lock(text: str) -> tuple[list[tuple[str, str, tuple[str, ...]]], str 
     if lines[-1] == "":
         lines.pop()
     for number, raw in enumerate(lines, start=1):
+        # pip splits lines with str.splitlines(): these characters would end a line for pip but not for us.
+        if _FOREIGN_BREAKS.search(raw):
+            raise _lock_error(number, "unzulässiges Zeilentrennzeichen (nur LF trennt Zeilen)", raw)
         line = raw.strip()
-        continued = line.endswith("\\")
+        # A continuation is a backslash as the very last character, as in pip; a backslash followed by
+        # white space is not one for pip, so it is refused instead of being read as one.
+        if raw != raw.rstrip() and raw.rstrip().endswith("\\"):
+            raise _lock_error(number, "Backslash gefolgt von Leerraum am Zeilenende", raw)
+        continued = raw.endswith("\\")
         if pending:
             if not line or line.startswith("#"):
                 raise _lock_error(number, "die Fortsetzungszeile setzt die Anforderung nicht fort", raw)
@@ -189,32 +206,41 @@ def _probe_version(python: Path) -> str:
     return done.stdout.strip()
 
 
-def _installed(python: Path) -> dict[str, str]:
+def _installed(python: Path) -> dict[str, list[str]]:
+    """Normalized name -> every installed version of it (two dist-info of one name are two entries)."""
     code = (
-        "import importlib.metadata as m, json; "
-        "print(json.dumps({d.metadata['Name']: d.version for d in m.distributions()}))"
+        "import importlib.metadata as m, json, os, sys; "
+        # A link can put one folder on sys.path twice (platlibdir=lib64: lib64 -> lib); that is no duplicate.
+        "folders = list(dict.fromkeys(os.path.realpath(p) for p in sys.path)); "
+        "print(json.dumps([[str(d.metadata['Name']), d.version] for d in m.distributions(path=folders)]))"
     )
+    installed: dict[str, list[str]] = {}
     try:
         done = subprocess.run([str(python), "-I", "-c", code], capture_output=True, text=True, timeout=60)
         found = json.loads(done.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        if done.returncode != 0 or not isinstance(found, list):
+            raise ValueError("unexpected output")
+        for name, version in found:  # a malformed pair ends in the message below, not in a traceback
+            installed.setdefault(_normalize(name), []).append(version)
+        return {name: sorted(versions) for name, versions in installed.items()}
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError) as exc:
         raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4) from exc
-    if done.returncode != 0 or not isinstance(found, dict):
-        raise PyenvError("Die installierten Pakete der Umgebung sind nicht lesbar.", exit_code=4)
-    return {_normalize(name): version for name, version in found.items()}
 
 
-def _deviations(lock: Lock, installed: dict[str, str]) -> list[str]:
+def _deviations(lock: Lock, installed: dict[str, list[str]]) -> list[str]:
     problems = [f"fehlt: {name}=={version}" for name, version in lock.requirements.items() if name not in installed]
     problems += [
-        f"Version abweichend: {name} {installed[name]} statt {version}"
+        f"Version abweichend: {name} {installed[name][0]} statt {version}"
         for name, version in lock.requirements.items()
-        if name in installed and installed[name] != version
+        if name in installed and len(installed[name]) == 1 and installed[name] != [version]
     ]
     problems += [
-        f"nicht im Lock: {name}=={version}"
-        for name, version in installed.items()
-        if name not in lock.requirements and name not in _TOOLING
+        f"nicht im Lock: {name}=={versions[0]}"
+        for name, versions in installed.items()
+        if name not in lock.requirements and name not in _TOOLING and len(versions) == 1
+    ]
+    problems += [
+        f"mehrfach installiert: {name} {', '.join(versions)}" for name, versions in installed.items() if len(versions) > 1
     ]
     return problems
 
@@ -264,8 +290,18 @@ def workspace_python(workspace: Path) -> Path | None:
     return python if python.is_file() else None
 
 
+def _quote(text: str, windows: bool = os.name == "nt") -> str:
+    """Always quoted: cmd would run what follows an unquoted `&`. A Windows path has no double quote.
+    Backslashes right before the closing quote are doubled, else they would escape it (`D:\\` -> `"D:\\\\"`).
+    Not covered: `%name%` expansion inside quotes (cmd) and `$`/backtick (PowerShell)."""
+    if not windows:
+        return shlex.quote(text)
+    trailing = "\\" * (len(text) - len(text.rstrip("\\")))
+    return f'"{text}{trailing}"'
+
+
 def env_command(workspace: Path) -> str:
-    path = subprocess.list2cmdline([str(workspace)]) if os.name == "nt" else shlex.quote(str(workspace))
+    path = _quote(str(workspace))
     return f"ocean env --workspace {path} --lock <lock-datei> --lock-sha256 <sha256> --apply"
 
 
@@ -388,7 +424,8 @@ def ensure_env(
     try:
         marker = env_dir / BUILDING
         marker.write_text(json.dumps({"schema": BUILDING_SCHEMA, "started_at": _now()}) + "\n", encoding="utf-8")
-        _run([str(base), "-m", "venv", str(env_dir)], 300, "venv")
+        # -I: the caller's folder is first on sys.path for -m; a venv.py there must not replace the stdlib module.
+        _run([str(base), "-I", "-m", "venv", str(env_dir)], 300, "venv")
         lock_copy = env_dir / LOCK_COPY
         lock_copy.write_bytes(lock.canonical)  # pip reads only the parsed requirements, never the raw file
         inner = _env_python(env_dir)

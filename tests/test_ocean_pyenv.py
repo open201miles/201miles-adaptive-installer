@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -104,6 +105,47 @@ def test_lock_lines_must_be_pinned_hashed_flat_data(tmp_path, line):
     assert not (tmp_path / "ws").exists()
 
 
+HASH = "a" * 64
+
+
+@pytest.mark.parametrize(
+    "text, number",
+    [
+        # pip splits lines on more than LF: these hide a requirement in a comment from this parser.
+        *[(f"# note{char}fastapi==1.0 --hash=sha256:{HASH}\n", 1) for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"],
+        (f"# fine\nfastapi==1.0 --hash=sha256:{HASH}\n\x0c\n", 3),
+        # A backslash that is not the last character does not continue the line (pip refuses it).
+        (f"fastapi==1.0 \\ \n    --hash=sha256:{HASH}\n", 1),
+        (f"fastapi==1.0 \\\t\n    --hash=sha256:{HASH}\n", 1),
+        ("# comment \\ \nfastapi==1.0 --hash=sha256:" + HASH + "\n", 1),
+    ],
+)
+def test_lock_with_foreign_line_breaks_or_a_stray_backslash_is_refused(tmp_path, text, number):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(text.encode())
+    with pytest.raises(pyenv.PyenvError, match=rf"Zeile {number}:") as raised:
+        pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
+def test_lock_with_a_lone_carriage_return_is_refused_as_such_with_its_line(tmp_path):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(f"# a\n# b\n# note\rfastapi==1.0 --hash=sha256:{HASH}\n".encode())
+    with pytest.raises(pyenv.PyenvError, match=r"einzelnen Wagenrücklauf \(CR\) ohne LF.*Zeile 3\)") as raised:
+        pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert "CRLF" not in str(raised.value) and raised.value.exit_code == 2
+
+
+def test_a_package_listed_twice_is_refused_with_its_line(tmp_path):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(
+        f"fastapi==1.0 --hash=sha256:{HASH}\nuvicorn==1.0 --hash=sha256:{HASH}\nFastAPI==1.0 --hash=sha256:{HASH}\n".encode()
+    )
+    with pytest.raises(pyenv.PyenvError, match="Zeile 3: Paket doppelt") as raised:
+        pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
 def test_pip_reads_only_a_canonical_lock_without_options(tmp_path):
     digest, other = "a" * 64, "b" * 64
     lock = tmp_path / "lock.txt"
@@ -132,9 +174,31 @@ def test_lock_with_crlf_line_endings_is_refused_and_says_so(wheelhouse, tmp_path
     with pytest.raises(pyenv.PyenvError, match="CRLF") as raised:
         pyenv.read_lock(crlf, lock_sha)  # the published LF hash: what a converting checkout breaks
     assert raised.value.exit_code == 3
-    with pytest.raises(pyenv.PyenvError, match="CRLF-Zeilenenden; erlaubt sind nur LF") as raised:
+    with pytest.raises(pyenv.PyenvError, match=r"CRLF-Zeilenenden; erlaubt sind nur LF.*Zeile 1\)") as raised:
         pyenv.read_lock(crlf, hashlib.sha256(crlf.read_bytes()).hexdigest())
     assert raised.value.exit_code == 2
+
+
+def test_the_build_runs_every_interpreter_isolated_from_the_callers_folder(wheelhouse, tmp_path, monkeypatch):
+    """`python -m venv` starts in the caller's folder: a `venv.py` there must not replace the stdlib module."""
+    directory, _hashes, lock, lock_sha = wheelhouse
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    marker = tmp_path / "shadow-ran.txt"
+    (caller / "venv.py").write_text(f"import sys\nopen({str(marker)!r}, 'w').close()\nsys.exit(1)\n", encoding="utf-8")
+    real_run, commands = subprocess.run, []
+
+    def spy(command, *args, **kwargs):
+        commands.append(list(command))
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(pyenv.subprocess, "run", spy)
+    monkeypatch.chdir(caller)
+    report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
+    assert report["status"] == "created" and not marker.exists()
+    interpreter_calls = [command for command in commands if "-m" in command or "-c" in command]
+    assert len(interpreter_calls) == 4  # probe, venv, pip, package listing
+    assert all(command[1] == "-I" for command in interpreter_calls), interpreter_calls
 
 
 def test_pip_runs_without_the_callers_pip_configuration(monkeypatch):
@@ -171,7 +235,7 @@ def test_interrupted_own_build_is_rebuilt_and_a_foreign_directory_is_not(wheelho
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(pyenv, "_run", fake_run)
-    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: "1.0" for name in PACKAGES})
+    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: ["1.0"] for name in PACKAGES})
     with pytest.raises(pyenv.PyenvError, match="keine Kennzeichnung"):  # no marker: foreign
         pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
     assert seen == [] and (env_dir / "half-built.txt").exists()
@@ -194,6 +258,52 @@ def test_environment_command_quotes_the_workspace():
     assert pyenv.env_command(workspace) == (
         f"ocean env --workspace {quoted} --lock <lock-datei> --lock-sha256 <sha256> --apply"
     )
+
+
+def test_windows_quoting_covers_every_path_not_only_those_with_spaces():
+    # cmd would run the part after an unquoted `&`; a Windows path cannot contain a double quote.
+    for text in ("C:/a&b/ws", "C:/a b/ws", "C:/plain/ws", "C:/a^b|c/ws"):
+        assert pyenv._quote(text, windows=True) == f'"{text}"'
+    assert pyenv._quote("/a&b/it's", windows=False) == shlex.quote("/a&b/it's")
+
+
+def _windows_argv(line: str) -> list[str]:
+    """Split a command line the way Windows programs do (the shell32 routine, not our own idea of the rules)."""
+    import ctypes
+    from ctypes import wintypes
+
+    shell32 = ctypes.windll.shell32
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    shell32.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    count = ctypes.c_int()
+    pointer = shell32.CommandLineToArgvW(line, ctypes.byref(count))
+    try:
+        return [pointer[index] for index in range(count.value)]
+    finally:
+        ctypes.windll.kernel32.LocalFree(pointer)
+
+
+# (path, quoted): a backslash right before the closing quote would escape it, so each one is doubled.
+WINDOWS_QUOTING = [
+    ("D:\\", '"D:\\\\"'),  # a drive root keeps its backslash after resolve()
+    ("\\\\server\\share\\", '"\\\\server\\share\\\\"'),  # so does a share root
+    ("C:\\my ws\\", '"C:\\my ws\\\\"'),
+    ("C:\\a\\\\", '"C:\\a\\\\\\\\"'),  # every trailing backslash, not only one
+    ("C:\\my ws\\sub", '"C:\\my ws\\sub"'),  # no trailing backslash: unchanged
+    ("C:\\plain", '"C:\\plain"'),
+]
+
+
+@pytest.mark.parametrize("path, quoted", WINDOWS_QUOTING)
+def test_windows_quoting_does_not_let_a_trailing_backslash_eat_the_closing_quote(path, quoted):
+    assert pyenv._quote(path, windows=True) == quoted
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs the Windows command-line splitter")
+@pytest.mark.parametrize("path, _quoted", WINDOWS_QUOTING)
+def test_windows_quoted_path_is_split_back_into_one_argument(path, _quoted):
+    line = f"ocean env --workspace {pyenv._quote(path, windows=True)} --lock L.txt --lock-sha256 S --apply"
+    assert _windows_argv(line) == ["ocean", "env", "--workspace", path, "--lock", "L.txt", "--lock-sha256", "S", "--apply"]
 
 
 def test_lock_for_another_python_version_is_refused(wheelhouse, tmp_path):
@@ -338,6 +448,99 @@ def test_verify_against_another_lock_is_refused(built, tmp_path):
     other, other_sha = _lock(tmp_path, {"fastapi": "c" * 64})
     with pytest.raises(pyenv.PyenvError, match="anderen Lock"):
         pyenv.ensure_env(workspace, other, other_sha, wheelhouse=directory, verify=True)
+
+
+def test_verify_measures_the_version_at_the_environments_own_interpreter(built, monkeypatch):
+    """The lock's Python version is checked against the environment, not against the interpreter that runs the tool."""
+    workspace, _report, lock, lock_sha, directory = built
+    env_python = pyenv._env_python(workspace.resolve() / "pyenv")
+    real_probe, probed = pyenv._probe_version, []
+
+    def probe(python):
+        probed.append(Path(python))
+        return "9.9" if Path(python) == env_python else real_probe(python)
+
+    monkeypatch.setattr(pyenv, "_probe_version", probe)
+    with pytest.raises(pyenv.PyenvError, match="Python 9.9") as raised:
+        pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    assert raised.value.exit_code == 3 and probed == [env_python]
+    monkeypatch.undo()
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+    assert Path(report["interpreter"]) == env_python and report["python_version"] == VERSION
+
+
+def test_verify_reports_two_distributions_of_the_same_name(built):
+    """A second dist-info of a locked name (0.9 next to 1.0) used to hide behind the one that was listed last."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    extra = site / "fastapi-0.9.dist-info"
+    extra.mkdir()
+    (extra / "METADATA").write_text("Metadata-Version: 2.1\nName: fastapi\nVersion: 0.9\n", encoding="utf-8")
+    try:
+        with pytest.raises(pyenv.PyenvError, match="mehrfach installiert: fastapi 0.9, 1.0") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+        assert raised.value.exit_code == 4
+    finally:
+        shutil.rmtree(extra)
+    assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+
+
+def test_verify_treats_differently_spelled_names_as_one_distribution(built):
+    """Foo_Bar, foo-bar and foo.bar are one name (PEP 503); three dist-info of it are a duplicate, not three packages."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    made = []
+    for dirname, name, version in (("Foo_Bar-1.0.dist-info", "Foo_Bar", "1.0"), ("foo.bar-2.0.dist-info", "foo.bar", "2.0")):
+        made.append(site / dirname)
+        made[-1].mkdir()
+        (made[-1] / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
+    try:
+        with pytest.raises(pyenv.PyenvError, match="mehrfach installiert: foo-bar 1.0, 2.0") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)
+        assert raised.value.exit_code == 4
+    finally:
+        for folder in made:
+            shutil.rmtree(folder)
+    assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_verify_counts_a_folder_once_when_a_link_puts_it_on_sys_path_twice(built):
+    """Linux with platlibdir=lib64 lists the same site-packages twice (lib64 is a link to lib); that is no duplicate."""
+    workspace, _report, lock, lock_sha, directory = built
+    site = next((workspace / "pyenv").glob("**/site-packages"))
+    alias, pth = site.parent / "site-packages-alias", site / "zz_alias.pth"
+    alias.symlink_to(site, target_is_directory=True)
+    pth.write_text(f"{alias}\n", encoding="utf-8")  # a .pth is read under -I; PYTHONPATH is not
+    try:
+        python = pyenv._env_python(workspace.resolve() / "pyenv")
+        on_path = subprocess.run([str(python), "-I", "-c", "import sys; print(*sys.path, sep='\\n')"], capture_output=True, text=True)
+        assert str(alias) in on_path.stdout.splitlines()  # the setup really puts the folder on sys.path twice
+        assert pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, verify=True)["status"] == "verified"
+    finally:
+        pth.unlink()
+        alias.unlink()
+
+
+@pytest.mark.parametrize("output", ['[["fastapi"]]', '[["fastapi", "1.0", "x"]]', '[[1, "1.0"]]', '["fastapi"]', '{"fastapi": "1.0"}', "not json"])
+def test_unreadable_package_listing_ends_in_the_message_not_in_a_traceback(monkeypatch, output):
+    """A broken answer of the interpreter is refused with the intended message and exit code, whatever shape it has."""
+    done = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
+    monkeypatch.setattr(pyenv.subprocess, "run", lambda *args, **kwargs: done)
+    with pytest.raises(pyenv.PyenvError, match="Die installierten Pakete der Umgebung sind nicht lesbar") as raised:
+        pyenv._installed(Path("python"))
+    assert raised.value.exit_code == 4
+
+
+def test_deviations_name_a_duplicate_once_and_keep_the_other_findings():
+    lock = pyenv.Lock("0" * 64, b"", {"fastapi": "1.0", "pydantic": "1.0"}, None)
+    installed = {"fastapi": ["0.9", "1.0"], "pydantic": ["2.0"], "pip": ["24.0", "25.0"], "extra": ["1.0"]}
+    assert pyenv._deviations(lock, installed) == [
+        "Version abweichend: pydantic 2.0 statt 1.0",
+        "nicht im Lock: extra==1.0",
+        "mehrfach installiert: fastapi 0.9, 1.0",
+        "mehrfach installiert: pip 24.0, 25.0",
+    ]
 
 
 def test_verify_confirms_then_detects_a_deviation(built):
