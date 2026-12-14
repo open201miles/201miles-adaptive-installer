@@ -321,7 +321,7 @@ def test_llms_txt_contract():
     )
     assert "target contract with an implemented supported path" in normalized_target
     assert "This file was written before the installer existed." in normalized_target
-    assert "BACH setup parity" in normalized_target
+    assert "mile200 setup parity" in normalized_target
 
 
 def test_gitignore_hygiene():

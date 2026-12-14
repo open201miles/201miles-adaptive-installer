@@ -160,7 +160,7 @@ def gui_showcase_and_competitor_matrix() -> Dict[str, Any]:
         ],
         "competitors": [
             {
-                "name": "open-ocean + BACH + ellmos-universal-gui",
+                "name": "open-ocean + mile200 + ellmos-universal-gui",
                 "local_first": True,
                 "sha256_pinned_modules": True,
                 "hardware_ram_arbiter": True,

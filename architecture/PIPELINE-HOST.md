@@ -65,7 +65,7 @@ and invalid values are rejected. The CLI never scans production queues or writes
 5. Add media, builds and services through the same port. Model-backed translation is one user.
 
 Schedules and ongoing jobs are not migrated by this change. Authenticated user override,
-production restart reconciliation, accepted real adapters and native BACH service wiring remain
+production restart reconciliation, accepted real adapters and native mile200 service wiring remain
 explicit deployment work. No model, publication, store submission or service start is implied.
 
 The POSIX writer regression is covered by a real fork: closing an inherited child descriptor

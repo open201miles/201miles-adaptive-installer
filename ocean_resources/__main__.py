@@ -74,7 +74,7 @@ def fixture_demo() -> dict:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Ocean resource coordination: manifest, explicit fixture or read-only host/pipeline observation")
+    parser = argparse.ArgumentParser(description="mile201 resource coordination: manifest, explicit fixture or read-only host/pipeline observation")
     parser.add_argument("command", nargs="?", choices=("manifest", "fixture-demo", "host", "catalog", "shadow", "capacity", "profiles"), default="manifest")
     parser.add_argument("--jobs", type=Path, help="Explicit job projection JSON; no queue discovery")
     parser.add_argument("--catalog", type=Path, help="Optional explicit reference-only catalogue JSON")

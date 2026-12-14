@@ -145,11 +145,11 @@ def validate_specs(contract: dict[str, Any], repo_root: Path) -> list[str]:
     dbsync_source = dbsync.get("sources", {}).get("bach", {})
     expected_dbsync = expected_bach["handler_files"]["dbsync"]
     if dbsync_source.get("commit") != expected_bach["commit"]:
-        problems.append("dbsync adapter BACH commit differs from the K9 data contract")
+        problems.append("dbsync adapter mile200 commit differs from the K9 data contract")
     if dbsync_source.get("handler") != expected_dbsync["path"]:
-        problems.append("dbsync adapter BACH handler differs from the K9 data contract")
+        problems.append("dbsync adapter mile200 handler differs from the K9 data contract")
     if dbsync_source.get("sha256") != expected_dbsync["sha256"]:
-        problems.append("dbsync adapter BACH hash differs from the K9 data contract")
+        problems.append("dbsync adapter mile200 hash differs from the K9 data contract")
     payload_fields = checkpoint.get("application_adapter", {}).get("payload_fields", {})
     expected_payload_fields = {
         "session_id",
@@ -165,7 +165,7 @@ def validate_specs(contract: dict[str, Any], repo_root: Path) -> list[str]:
         (item for item in checkpoint.get("operation_mapping", []) if item.get("bach_operation") == "load"),
         {},
     )
-    if "No Ocean restore adapter is implemented." not in load_mapping.get("adapter_work", ""):
+    if "No mile201 restore adapter is implemented." not in load_mapping.get("adapter_work", ""):
         problems.append("session-checkpoint load mapping must retain the missing-adapter boundary")
     return problems
 
@@ -175,7 +175,7 @@ def inspect_bach(contract: dict[str, Any], bach_root: Path) -> dict[str, Any]:
     result: dict[str, Any] = {"head": git_head(bach_root), "profiles": {}, "problems": []}
     if result["head"] != expected["commit"]:
         result["problems"].append(
-            f"BACH commit drift: expected {expected['commit']}, got {result['head']}"
+            f"mile200 commit drift: expected {expected['commit']}, got {result['head']}"
         )
     for profile, relative in expected["handler_files"].items():
         path = bach_root / relative["path"]

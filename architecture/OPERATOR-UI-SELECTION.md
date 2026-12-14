@@ -15,7 +15,7 @@ Headless operation binds none. An enabled UI requires exactly one binding. The r
 global minimum remains zero; this helper does not change the composition catalogue.
 
 Partial installation selects `ellmos-unified-gui`. Its real module manifest must retain
-`requires=[]`, so selection does not require BACH or the optional neutral shell.
+`requires=[]`, so selection does not require mile200 or the optional neutral shell.
 Full installation requires the independently accepted Full module ID supplied by the
 caller. No Full ID is registered or invented here. Missing Full identity, an Activity-only
 contract, or missing Full surfaces refuses the choice without switching to Lite.
@@ -68,7 +68,7 @@ as a catalogue provider.
 
 Die Auswahl benötigt eine ausdrücklich gespeicherte Installationsentscheidung und
 geprüfte Quellenbindungen. Ohne angeforderte Oberfläche bleibt die Komposition ohne GUI.
-Eine Teilinstallation wählt Lite ohne BACH-Pflicht. Eine Vollinstallation verweigert bei
+Eine Teilinstallation wählt Lite ohne mile200-Pflicht. Eine Vollinstallation verweigert bei
 fehlender echter Full-Identität oder fehlenden Fähigkeiten; ein stiller Wechsel zu Lite
 ist ausgeschlossen. Die Funktion startet und importiert keinen Provider. Die tatsächliche
 Full-Oberfläche, Katalogintegration und Laufzeitabnahme bleiben offen.

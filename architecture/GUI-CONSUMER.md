@@ -120,8 +120,8 @@ auch für die Slashvarianten und `Cache-Control: no-store`. Branding und
 unverifizierter Herkunftsvertrag stammen gemeinsam aus `tools/gui_metadata.py`
 (`resolve_entry_point_brand(entry_point)`).
 
-- **Einstieg über `open-ocean` (`DEFAULT_BRAND`, `edition="ocean"`):** Reines **mile201-Branding**, im Wire-Format noch (`label="Ocean"`, `product="Open Ocean"`, `foreground_product="Open Ocean"`, `subtitle=None`) — das BACH-Branding entfällt vollständig.
-- **Einstieg über `bach` (`BACH_ON_OCEAN_BRAND`, `edition="bach"`):** **mile200-Branding auf mile201**, bei dem **mile201 weiterhin im Vordergrund der GUI steht** (`foreground_product="Open Ocean"`) und mile200 (früher BACH) als kuratierte Edition von mile201 dargestellt wird (`label="Ocean · BACH"`, `subtitle="BACH — a curated edition of Ocean"`).
+- **Einstieg über `open-ocean` (`DEFAULT_BRAND`, `edition="ocean"`):** Reines **mile201-Branding** (`label="mile201"`, `product="mile201"`, `foreground_product="mile201"`, `subtitle=None`; `edition`, `theme` und `entry_point` bleiben Wire-Werte) — das mile200-Branding entfällt vollständig.
+- **Einstieg über `bach` (`BACH_ON_OCEAN_BRAND`, `edition="bach"`):** **mile200-Branding auf mile201**, bei dem **mile201 weiterhin im Vordergrund der GUI steht** (`foreground_product="mile201"`) und mile200 (früher BACH) als kuratierte Edition von mile201 dargestellt wird (`label="mile201 · mile200"`, `subtitle="mile200 — a curated edition of mile201"`).
 
 Die Capability-Auskunft beschreibt diese Metadatenrouten als verfügbare Adapter;
 `runtime_verified` bleibt `false`.
@@ -145,7 +145,7 @@ Die Bereitstellung dieser Routen ist noch keine Geräte- oder Laufzeitabnahme.
 | `endpoints` | Methode, Pfad, `kind`, `available`, Provideridentität, Auth, Prüfstatus, Grund |
 
 `kind` unterscheidet `read`, `write` und `action`. `auth` ist `none`,
-`provider-session` oder `device-token` (BACH). Die Lifecycle-Brücke verwendet provider-session; der eigenständige, lesende
+`provider-session` oder `device-token` (mile200). Die Lifecycle-Brücke verwendet provider-session; der eigenständige, lesende
 mile201-GUI-Verbraucher stellt ausschließlich die drei GUI-Metadatenrouten öffentlich
 bereit (auth=none, public_metadata=true). Seine übrigen API-Routen bleiben 503.
 Die Capability-Auskunft benötigt eine Providersession; alle Installer- und

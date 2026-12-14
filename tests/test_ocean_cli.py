@@ -78,7 +78,7 @@ def test_plan_help_exposes_the_exact_component_binding_overlay():
     assert proc.returncode == 0, proc.stderr
     assert "--component-bindings" in proc.stdout
     assert "--source-pins" in proc.stdout
-    assert "exaktes OCEAN-Integrations-Overlay" in proc.stdout
+    assert "exaktes mile201-Integrations-Overlay" in proc.stdout
     assert "\ufffd" not in proc.stdout
     assert "\ufffd" not in proc.stderr
 
@@ -413,7 +413,7 @@ def test_runtime_spec_exposes_resolved_operator_ui_as_the_ocean_surface(tmp_path
     assert Path(spec["cwd"]) == (tmp_path / "workspace").resolve(strict=False)
     assert json.loads(
         (tmp_path / "workspace" / "unified-gui.config.json").read_text(encoding="utf-8")
-    ) == {"title": "OCEAN Full Dev"}
+    ) == {"title": "mile201 Full Dev"}
 
 
 def test_write_json_private_sets_owner_only_permissions_at_creation(tmp_path):
@@ -935,7 +935,7 @@ def test_start_lock_is_exclusive_per_workspace(tmp_path):
     """Two starters on one workspace: the second fails closed instead of racing the
     empty-state preflight; once the first releases, a later start proceeds."""
     with _start_lock(tmp_path):
-        with pytest.raises(LifecycleError, match="läuft bereits ein OCEAN-Start"):
+        with pytest.raises(LifecycleError, match="läuft bereits ein mile201-Start"):
             with _start_lock(tmp_path):
                 pass
     with _start_lock(tmp_path):
@@ -1126,7 +1126,7 @@ def test_start_fails_closed_while_another_process_holds_the_workspace_lock(tmp_p
         with _start_lock(fixture["workspace"]):
             blocked = _run_ocean("start", "--workspace", str(fixture["workspace"]), "--json")
         assert blocked.returncode != 0
-        assert "läuft bereits ein OCEAN-Start" in blocked.stderr
+        assert "läuft bereits ein mile201-Start" in blocked.stderr
         state = json.loads((fixture["workspace"] / "ocean.runtime.json").read_text(encoding="utf-8"))
         assert state["status"] == "stopped"
 

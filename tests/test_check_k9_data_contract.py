@@ -131,7 +131,7 @@ class ExampleHandler:
             all(item["parity"] == "not-accepted" for item in checkpoint["operation_mapping"])
         )
         self.assertIn(
-            "No Ocean restore adapter is implemented.",
+            "No mile201 restore adapter is implemented.",
             next(
                 item["adapter_work"]
                 for item in checkpoint["operation_mapping"]

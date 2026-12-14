@@ -758,7 +758,7 @@ def mount_gui_bridge(app: Any, bridge: GuiBridge, require_auth: Callable, requir
             except (OSError, ValueError, RuntimeError):
                 return JSONResponse({"detail": unreadable}, status_code=503, headers={"Cache-Control": "no-store"})
         return route
-    add_guarded("/api/capabilities/ocean", inventory_route("ocean", "Ocean-Quellen nicht lesbar"))
+    add_guarded("/api/capabilities/ocean", inventory_route("ocean", "mile201-Quellen nicht lesbar"))
     add_guarded("/api/capabilities/skills/library", inventory_route("skills", "Aktuelle Skill-Bibliothek nicht lesbar"))
 
     def software_route(request):

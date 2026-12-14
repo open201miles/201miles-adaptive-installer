@@ -204,7 +204,7 @@ no longer part of the public guarantees.
 
 ---
 
-## 📦 Download, Guided Installation & Scaling (`Rinnsal ↔ BACH ↔ Meer`)
+## 📦 Download, Guided Installation & Scaling (`Rinnsal ↔ mile200 ↔ Meer`)
 
 The **201miles adaptive installer** is available as source. Its
 [GitHub Releases page](https://github.com/open201miles/201miles-adaptive-installer/releases)
@@ -227,15 +227,15 @@ The following package formats, distribution channels and onboarding stages are d
    - **Stage 1 — Models, Subscriptions & API Keys:** Connect local models (**Ollama**) and store subscriptions/API keys (**Claude**, **OpenAI/Codex**, **Gemini**, **OpenRouter**, **Ollama Cloud**, **Kimi**) in your local secret store.
    - **Stage 2 — Core System MCPs, Permissions & Authority:** Configure essential system MCPs (**`ellmos-filecommander`**, **`ellmos-controlcenter-mcp`**, `codecommander`, `homebase`) alongside workspace write-scopes (`sandbox | ocean | free`), review policy, and the 5-tier escalation ladder.
    - **Stage 3 — Connectors:** Link messaging channels such as **Telegram**, **WhatsApp**, **Discord**, and **Email**.
-   - **Stage 4 — Extent (`Rinnsal ↔ BACH ↔ Meer`), Plugins, Additional MCPs & Skills:** Choose your module extent and optional plugins, MCPs, and skills.
+   - **Stage 4 — Extent (`Rinnsal ↔ mile200 ↔ Meer`), Plugins, Additional MCPs & Skills:** Choose your module extent and optional plugins, MCPs, and skills.
 2. **Component management:** The design calls for adding or removing modules, bundles and skills from the installer or the system GUI.
-3. **Historical entry-point branding (`open-ocean` and `bach`):** The entry points keep their old names, and the brand resolver still emits the old wire labels (`Ocean`, `Ocean · BACH`) until human text and wire values are split.
+3. **Historical entry-point branding (`open-ocean` and `bach`):** The entry points keep their old names (wire values `open-ocean` and `bach`, as do the `edition` and `theme` fields), while the brand resolver emits the visible labels `mile201` and `mile201 · mile200`.
    - **Entering via `open-ocean`:** You receive pure **mile201 branding** in the System GUI (`resolve_entry_point_brand("open-ocean")`) — the mile200 branding is completely omitted.
-   - **Entering via `bach`:** You receive **mile200 branding**, where **mile201 still stands in the foreground of the GUI**, and mile200 is presented as a curated edition of mile201 (wire subtitle `BACH — a curated edition of Ocean`, `resolve_entry_point_brand("bach")`).
+   - **Entering via `bach`:** You receive **mile200 branding**, where **mile201 still stands in the foreground of the GUI**, and mile200 is presented as a curated edition of mile201 (subtitle `mile200 — a curated edition of mile201`, `resolve_entry_point_brand("bach")`).
 
 ### Two-Axis mile201 Architecture: Individual Extent vs. Authorization Tiers
 
-- **Axis 1 — Individual Extent (`Rinnsal ↔ BACH ↔ Meer`):** Public mile201 ships with a balanced standard extent of modules. By deselecting or adding modules and bundles, every user shapes their own mile201:
+- **Axis 1 — Individual Extent (`Rinnsal ↔ mile200 ↔ Meer`):** Public mile201 ships with a balanced standard extent of modules. By deselecting or adding modules and bundles, every user shapes their own mile201:
   - **Rinnsal:** Lightweight minimal extent (e.g., core memory + task kernel).
   - **mile200:** Curated everyday desktop & personal cognitive OS edition with the unified GUI (`ellmos-system-gui`) for local and non-local models.
   - **Meer:** Broadly expanded multi-domain and multi-agent extent with additional specialist bundles.

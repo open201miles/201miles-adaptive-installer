@@ -1,4 +1,4 @@
-# OCEAN-Doku-Regelkreis-Vertrag
+# mile201-Doku-Regelkreis-Vertrag
 
 `architecture/ocean-doc-loop.v1.json` legt Zustände und Pflichtbelege eines empirischen
 Doku-Regelkreises fest. Es ist ein Vertrag mit fixturegeprüftem Schema. Er startet keinen Workflow,

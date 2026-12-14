@@ -18,7 +18,7 @@ accepts HTTP independently of one explicitly managed poll worker, so a native
 callback can read the same service without blocking its own HTTP acceptance.
 Construction
 binds only `127.0.0.1`; port 0 requests an OS-assigned port. Nothing installs a
-daemon, changes launchd/tasks, discovers jobs, scans configuration or opens BACH
+daemon, changes launchd/tasks, discovers jobs, scans configuration or opens mile200
 databases. The service polls the existing controller at an explicit .05–1 second
 interval; native lifecycle latency can be longer.
 

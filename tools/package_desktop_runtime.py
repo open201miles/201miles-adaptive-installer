@@ -317,17 +317,17 @@ def prepare_resources(
     output = resources / "desktop_backend.py"
     index_path = composition / "desktop-runtime.json"
     if any(path.resolve(strict=False) != path for path in (output, index_path)):
-        raise DesktopRuntimeError("Die Ausgabe des Ocean-Pakets darf nicht umgeleitet sein.")
+        raise DesktopRuntimeError("Die Ausgabe des mile201-Pakets darf nicht umgeleitet sein.")
 
     input_hashes = {name: _sha256(_package_path(composition, name)) for name in INPUT_FILES}
     kit = _read_json(_package_path(bach, "system/gui/kit_manifest.json"))
     gui_commit = kit["pinned_source_commit"]
     if not _COMMIT_RE.fullmatch(gui_commit) or input_hashes["gui.zip"] != kit["release_archive_sha256"]:
-        raise DesktopRuntimeError("Das gemeinsame GUI-Archiv stimmt nicht mit dem BACH-Pin überein.")
+        raise DesktopRuntimeError("Das gemeinsame GUI-Archiv stimmt nicht mit dem mile200-Pin überein.")
 
     bach_commit = _git(git, bach, "rev-parse", "HEAD")
     if bach_commit != rows["bach"]["commit_sha"] or bach_commit != bindings["bindings"]["module:bach"]["commit"]:
-        raise DesktopRuntimeError("Die BACH-Quelle stimmt nicht mit Katalog und Bindung überein.")
+        raise DesktopRuntimeError("Die mile200-Quelle stimmt nicht mit Katalog und Bindung überein.")
     ocean_commit = _git(git, ocean_source, "rev-parse", "HEAD")
     recipe_commit = _git(git, recipe, "rev-parse", "HEAD")
     packaged_repos = [(ocean_source, ocean_commit), (recipe, recipe_commit), (bach, bach_commit)]
@@ -342,7 +342,7 @@ def prepare_resources(
         mirrors[entry.name] = commit
         packaged_repos.append((mirror, commit))
     if not mirrors:
-        raise DesktopRuntimeError("Das Ocean-Paket enthält keine lokalen Modulquellen.")
+        raise DesktopRuntimeError("Das mile201-Paket enthält keine lokalen Modulquellen.")
 
     source_targets = (
         ("ocean", ocean_commit, resolved_ref_repos["ocean"], ocean_source),
@@ -381,7 +381,7 @@ def prepare_resources(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Bereitet die mitgelieferte Ocean-Desktop-Laufzeit vor.")
+    parser = argparse.ArgumentParser(description="Bereitet die mitgelieferte mile201-Desktop-Laufzeit vor.")
     parser.add_argument("--resources", required=True, type=Path)
     parser.add_argument(
         "--main-ref",
@@ -398,13 +398,13 @@ def main() -> int:
         "--bach-reference-repo",
         type=Path,
         default=None,
-        help="Optionales BACH-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
+        help="Optionales mile200-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
     )
     parser.add_argument(
         "--ocean-reference-repo",
         type=Path,
         default=None,
-        help="Optionales Ocean-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
+        help="Optionales mile201-Referenz-Repository, falls origin im Staging-Klon entfernt wurde.",
     )
     parser.add_argument(
         "--gui-reference-repo",
@@ -423,7 +423,7 @@ def main() -> int:
             gui_reference_repo=args.gui_reference_repo,
         )
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f"Ocean-Desktop-Paket: {error}", file=sys.stderr)
+        print(f"mile201-Desktop-Paket: {error}", file=sys.stderr)
         return 1
     print(
         json.dumps(

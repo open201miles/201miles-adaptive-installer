@@ -30,7 +30,7 @@ mount_gui_bridge(provider_app, bridge, require_auth, require_admin)
 app = OceanOriginApp(
     provider_app,
     prefix=os.environ.get("ELLMOS_CORE_CONSOLE_PREFIX", "/control"),
-    title=os.environ.get("OCEAN_OPERATOR_TITLE", "OCEAN Full Dev"),
+    title=os.environ.get("OCEAN_OPERATOR_TITLE", "mile201 Full Dev"),
     gui=bridge.gui,
 )
 

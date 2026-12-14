@@ -1,14 +1,14 @@
-# Ocean als Verbraucher der System GUI
+# mile201 als Verbraucher der System GUI
 
 Der Pin in `architecture/gui-consumer.v1.json` bindet den gemeinsamen Stand 0.2.44 an einen Quellcommit und den SHA-256 des ZIP-Archivs. `python ocean.py gui --archive <release.zip> --json` prüft das ZIP, dessen `dist-manifest.json`, alle Dist-Dateien und die Lizenz rein lesend. Der Befehl installiert nichts. Ein falscher Hash oder ein unsicherer ZIP-Pfad wird abgewiesen.
 
-`python ocean.py gui --archive <release.zip> --serve` stellt das geprüfte Kit ausschließlich auf 127.0.0.1 bereit (Standardport 8811). Für diesen ausdrücklichen lokalen Start ist das optionale Paket `uvicorn` erforderlich; es wird nicht automatisch installiert. Statische Antworten kommen nur aus Dateien, die das geprüfte Dist-Manifest nennt. Jede Datei wird beim Abruf erneut gegen ihren Hash geprüft. Das Backend liefert `/api/gui/brand`, `/api/gui/backend-origin` und `/api/gui/capabilities`. Die Marke ist Ocean; ein Backend ohne gebundenen Ocean-Adapter bleibt `mode=unknown`. Ungebundene Fach-APIs antworten mit 503 und `ocean_api_adapter_unbound`; es gibt weder eine BACH-Datenbank noch erfundene Ocean-Daten.
+`python ocean.py gui --archive <release.zip> --serve` stellt das geprüfte Kit ausschließlich auf 127.0.0.1 bereit (Standardport 8811). Für diesen ausdrücklichen lokalen Start ist das optionale Paket `uvicorn` erforderlich; es wird nicht automatisch installiert. Statische Antworten kommen nur aus Dateien, die das geprüfte Dist-Manifest nennt. Jede Datei wird beim Abruf erneut gegen ihren Hash geprüft. Das Backend liefert `/api/gui/brand`, `/api/gui/backend-origin` und `/api/gui/capabilities`. Die Marke ist mile201; ein Backend ohne gebundenen mile201-Adapter bleibt `mode=unknown`. Ungebundene Fach-APIs antworten mit 503 und `ocean_api_adapter_unbound`; es gibt weder eine mile200-Datenbank noch erfundene mile201-Daten.
 
 Ein Archiv belegt keine Installation. `--dist-root` zusammen mit `--receipt` ermöglicht einen rein lesenden Abgleich eines vorhandenen Installationsbelegs (`ellmos.open-ocean.gui-install-receipt.v1`) und aller lokalen Dist-Dateien mit dem geprüften Archiv. Ohne beide Angaben ist `kit.installed=false`; mit abweichenden Hashes ebenso. Dieser Patch erzeugt keinen Installationsbeleg und führt keinen Installationsschritt aus. Ein späterer Installer muss den Beleg nach einer autorisierten, atomaren Installation schreiben. Der Beleg enthält `schema`, `kit_id`, `version`, `source_commit`, `archive_sha256`, `manifest_sha256` und `file_count`.
 
-Die Fähigkeitenantwort hat `schema_version=1`, `kit`, `brand`, `modules` und `observed_at`. Für das statische Kit ist nur `ellmos-system-gui` als geprüfte Oberfläche eingetragen. Eine Ocean-Fachfunktion erscheint erst nach einer registrierten Route und einer tatsächlichen Providerprobe. Fehlende Adapter bleiben `unavailable`; eine aufgelöste Bundle-Referenz oder ein Dateiname gelten nicht als laufende Funktion.
+Die Fähigkeitenantwort hat `schema_version=1`, `kit`, `brand`, `modules` und `observed_at`. Für das statische Kit ist nur `ellmos-system-gui` als geprüfte Oberfläche eingetragen. Eine mile201-Fachfunktion erscheint erst nach einer registrierten Route und einer tatsächlichen Providerprobe. Fehlende Adapter bleiben `unavailable`; eine aufgelöste Bundle-Referenz oder ein Dateiname gelten nicht als laufende Funktion.
 
-Offene Integration: Geräteauthentisierung und Berechtigung der Fach-APIs, genaue Ocean-Modulrouten, Laufzeitproben pro Modul, Installationsschritt mit CapabilityGrant und ApprovalReceipt. Bis dahin dient der Serve-Befehl der lokalen Ansicht und einem nachprüfbaren Integrationspunkt, nicht einer vollständigen Ocean-Oberfläche.
+Offene Integration: Geräteauthentisierung und Berechtigung der Fach-APIs, genaue mile201-Modulrouten, Laufzeitproben pro Modul, Installationsschritt mit CapabilityGrant und ApprovalReceipt. Bis dahin dient der Serve-Befehl der lokalen Ansicht und einem nachprüfbaren Integrationspunkt, nicht einer vollständigen mile201-Oberfläche.
 
 ## Gemeinsame Installer- und Laufzeitintegration
 
@@ -39,7 +39,7 @@ git -C gui-reference fetch origin main
 python -m tools.package_desktop_runtime --resources "path/to/resources" --gui-reference-repo gui-reference
 ```
 
-Der Referenzklon bleibt außerhalb der Paketressourcen. Falls die BACH- oder
+Der Referenzklon bleibt außerhalb der Paketressourcen. Falls die mile200- oder
 Installer-Staging-Klone ihre Remote-Referenzen entfernt haben, ergänze
 `--bach-reference-repo` bzw. `--ocean-reference-repo` mit einem aktuellen Klon der
 jeweiligen Quelle. Erfolgreich geprüfte Commits erscheinen im Feld

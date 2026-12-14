@@ -61,7 +61,7 @@ def _request(app, path: str) -> tuple[int, dict[str, str], bytes]:
 
 
 def test_ocean_owns_root_manifest_worker_and_offline_shell():
-    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="OCEAN Full Dev")
+    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="mile201 Full Dev")
 
     root_status, root_headers, _ = _request(app, "/")
     assert root_status == 307
@@ -72,8 +72,8 @@ def test_ocean_owns_root_manifest_worker_and_offline_shell():
     manifest = json.loads(manifest_body)
     assert manifest_status == 200
     assert manifest_headers["content-type"] == "application/manifest+json; charset=utf-8"
-    assert manifest["name"] == "OCEAN Full Dev"
-    assert manifest["short_name"] == "OCEAN"
+    assert manifest["name"] == "mile201 Full Dev"
+    assert manifest["short_name"] == "mile201"
     assert manifest["start_url"] == "/control/"
     assert manifest["scope"] == "/control/"
 
@@ -88,12 +88,12 @@ def test_ocean_owns_root_manifest_worker_and_offline_shell():
     offline_status, _, offline_body = _request(app, "/offline")
     offline = offline_body.decode("utf-8")
     assert offline_status == 200
-    assert "OCEAN Full Dev ist gerade offline" in offline
+    assert "mile201 Full Dev ist gerade offline" in offline
     assert "TerminPilot" not in offline
 
 
 def test_ocean_control_html_evicts_the_legacy_root_worker_and_cache():
-    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="OCEAN Full Dev")
+    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="mile201 Full Dev")
 
     status, headers, body = _request(app, "/control/")
     html = body.decode("utf-8")
@@ -110,7 +110,7 @@ def test_ocean_control_html_evicts_the_legacy_root_worker_and_cache():
 
 
 def test_non_ocean_provider_pages_remain_delegated_without_injection():
-    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="OCEAN Full Dev")
+    app = OceanOriginApp(_ProviderApp(), prefix="/control", title="mile201 Full Dev")
 
     status, _, body = _request(app, "/api/health")
 

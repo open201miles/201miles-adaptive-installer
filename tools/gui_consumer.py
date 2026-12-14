@@ -297,7 +297,7 @@ def verify_installed_gui(root: Path, source_commit: str | None = None, archive_s
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Inspect the pinned Ocean GUI archive without installing it")
+    parser = argparse.ArgumentParser(description="Inspect the pinned mile201 GUI archive without installing it")
     parser.add_argument("command", choices=["inspect"])
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--json", action="store_true")

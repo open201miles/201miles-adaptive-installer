@@ -1,4 +1,4 @@
-# OCEAN documentation loop contract
+# mile201 documentation loop contract
 
 `architecture/ocean-doc-loop.v1.json` fixes the states and mandatory evidence of an empirical
 documentation loop. It is a contract and a fixture-checked schema. It starts no workflow, owns no

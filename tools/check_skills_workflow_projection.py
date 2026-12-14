@@ -406,7 +406,7 @@ def main() -> int:
 
     print(
         "skills-workflow-projection check: PASSED "
-        "(schema+fixture conformance, not equivalence with a live BACH ControlCenter registry)"
+        "(schema+fixture conformance, not equivalence with a live mile200 ControlCenter registry)"
     )
     return 0
 

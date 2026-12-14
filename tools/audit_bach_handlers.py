@@ -135,9 +135,9 @@ def audit(bach_root: Path, module_catalog: Path | None = None) -> dict[str, Any]
     hub = bach_root / "system" / "hub"
     aliases_path = bach_root / "system" / "core" / "aliases.py"
     if not hub.is_dir():
-        raise FileNotFoundError(f"BACH hub not found: {hub}")
+        raise FileNotFoundError(f"mile200 hub not found: {hub}")
     if not aliases_path.is_file():
-        raise FileNotFoundError(f"BACH alias table not found: {aliases_path}")
+        raise FileNotFoundError(f"mile200 alias table not found: {aliases_path}")
 
     parsed: list[tuple[Path, ast.ClassDef, list[str]]] = []
     known_bases: dict[str, list[str]] = {}
@@ -286,7 +286,7 @@ def compare_baseline(result: dict[str, Any], baseline: dict[str, Any]) -> list[s
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bach-root", type=Path, required=True, help="Path to the BACH repository")
+    parser.add_argument("--bach-root", type=Path, required=True, help="Path to the mile200 repository")
     parser.add_argument("--module-catalog", type=Path, help="Optional modules.catalog.json to fingerprint")
     parser.add_argument("--baseline", type=Path, help="Optional parity baseline to compare")
     parser.add_argument("--expect-registered", type=int, help="Fail if the registered-name count differs")

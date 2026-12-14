@@ -47,7 +47,7 @@ CANONICAL_INTERFACE_SYSTEM_SLOTS: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "buddha_talk",
-        "label": "🎙️ ELLMOS-Talk · Live-Funkgerät",
+        "label": "🎙️ mile201-Talk · Live-Funkgerät",
         "surface": "talk",
         "default_integrated_roles": list(PRIMARY_INTERFACE_INTEGRATED_ROLES),
         "allow_unassigned": True,

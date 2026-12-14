@@ -209,16 +209,16 @@ def test_cli_api_reference_parity_and_15_pipeline_acceptance():
 def test_resolve_entry_point_brand_ocean_vs_bach():
     ocean_brand = resolve_entry_point_brand("open-ocean")
     assert ocean_brand["edition"] == "ocean"
-    assert ocean_brand["label"] == "Ocean"
-    assert ocean_brand["foreground_product"] == "Open Ocean"
+    assert ocean_brand["label"] == "mile201"
+    assert ocean_brand["foreground_product"] == "mile201"
     assert ocean_brand["subtitle"] is None
 
     bach_brand = resolve_entry_point_brand("bach")
     assert bach_brand["edition"] == "bach"
-    assert bach_brand["label"] == "Ocean · BACH"
-    assert bach_brand["foreground_product"] == "Open Ocean"
-    assert "BACH" in bach_brand["subtitle"]
-    assert "Ocean" in bach_brand["subtitle"]
+    assert bach_brand["label"] == "mile201 · mile200"
+    assert bach_brand["foreground_product"] == "mile201"
+    assert "mile200" in bach_brand["subtitle"]
+    assert "mile201" in bach_brand["subtitle"]
 
     wizard = build_onboarding_wizard_contract("bach")
     assert wizard["schema"] == "ellmos-system-gui.onboarding-wizard.v1"

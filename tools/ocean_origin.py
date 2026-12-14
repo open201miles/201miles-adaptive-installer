@@ -81,10 +81,10 @@ async def _respond(
 class OceanOriginApp:
     """Own root/PWA identity and delegate the remaining provider API."""
 
-    def __init__(self, provider: AsgiApp, *, prefix: str = "/control", title: str = "OCEAN Full Dev", gui=None) -> None:
+    def __init__(self, provider: AsgiApp, *, prefix: str = "/control", title: str = "mile201 Full Dev", gui=None) -> None:
         normalized = "/" + prefix.strip("/")
         if normalized == "/":
-            raise ValueError("OCEAN operator prefix must not be the origin root")
+            raise ValueError("mile201 operator prefix must not be the origin root")
         self.provider = provider
         self.prefix = normalized
         self.title = title
@@ -139,8 +139,8 @@ class OceanOriginApp:
         if path == "/manifest.webmanifest":
             manifest = {
                 "name": self.title,
-                "short_name": "OCEAN",
-                "description": "Lokale OCEAN-Operatoroberfläche.",
+                "short_name": "mile201",
+                "description": "Lokale mile201-Operatoroberfläche.",
                 "start_url": self.prefix + "/",
                 "scope": self.prefix + "/",
                 "display": "standalone",
@@ -174,7 +174,7 @@ class OceanOriginApp:
             body = f"""<!DOCTYPE html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{self.title} offline</title></head><body><main><h1>{self.title} ist gerade offline.</h1>
-<p>Bitte stelle die lokale Verbindung wieder her und öffne OCEAN danach erneut.</p></main></body></html>
+<p>Bitte stelle die lokale Verbindung wieder her und öffne mile201 danach erneut.</p></main></body></html>
 """.encode("utf-8")
             await _respond(
                 send,

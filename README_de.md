@@ -205,7 +205,7 @@ und gehören nicht mehr zu den öffentlichen Garantien.
 
 ---
 
-## 📦 Download, Geführte Installation & Skalierung (`Rinnsal ↔ BACH ↔ Meer`)
+## 📦 Download, Geführte Installation & Skalierung (`Rinnsal ↔ mile200 ↔ Meer`)
 
 Der **201miles Adaptive Installer** ist als Quellcode verfügbar. Auf seiner
 [GitHub-Releases-Seite](https://github.com/open201miles/201miles-adaptive-installer/releases)
@@ -229,15 +229,15 @@ Die folgenden Paketformate, Vertriebswege und Einrichtungsschritte beschreiben d
    - **Stufe 1 — Modelle, Subscriptions & API-Zugänge:** Lokale Modelle (**Ollama**) erkennen sowie Subscriptions und API-Keys (**Claude**, **Codex/OpenAI**, **Gemini**, **OpenRouter**, **Ollama Cloud**, **Kimi**) sicher im lokalen Keyring hinterlegen.
    - **Stufe 2 — Wichtige System-MCPs, Berechtigungs- & Autoritätseinstellungen:** Zentrale System-MCPs (**`ellmos-filecommander`**, **`ellmos-controlcenter-mcp`**, `codecommander`, `homebase`) sowie Arbeitsbaum-Zugriffsbereich (`sandbox | ocean | free`), Review-Modus und 5-stufige Eskalationsleiter einstellen.
    - **Stufe 3 — Connectoren:** **Telegram**, **WhatsApp**, **Discord** und **E-Mail-Bridge** direkt verbinden.
-   - **Stufe 4 — Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`), Plugins, weitere MCPs & Skills:** Individuelle Modul-Ausdehnung sowie optionale Plugins, MCPs und Skills auswählen.
+   - **Stufe 4 — Ausdehnung (`Rinnsal ↔ mile200 ↔ Meer`), Plugins, weitere MCPs & Skills:** Individuelle Modul-Ausdehnung sowie optionale Plugins, MCPs und Skills auswählen.
 2. **Komponentenverwaltung:** Das Konzept sieht vor, Module, Bundles und Skills über den Installer oder die System-GUI hinzuzufügen oder zu entfernen.
-3. **Historisches Branding nach Einstiegspunkt (`open-ocean` und `bach`):** Die Einstiege behalten ihre alten Namen, und der Branding-Auflöser liefert die alten Wire-Bezeichnungen (`Ocean`, `Ocean · BACH`), bis Menschentext und Wire-Werte getrennt sind.
+3. **Historisches Branding nach Einstiegspunkt (`open-ocean` und `bach`):** Die Einstiege behalten ihre alten Namen (Wire-Werte `open-ocean` und `bach`, ebenso die Felder `edition` und `theme`); der Branding-Auflöser liefert die sichtbaren Bezeichnungen `mile201` und `mile201 · mile200`.
    - **Einstieg über `open-ocean`:** Du erhältst das reine **mile201-Branding** in der System-GUI (`resolve_entry_point_brand("open-ocean")`) — das mile200-Branding entfällt vollständig.
-   - **Einstieg über `bach`:** Du erhältst das **mile200-Branding**, bei dem **mile201 ebenfalls im Vordergrund der GUI steht**, mile200 jedoch als kuratierte Edition von mile201 dargestellt wird (Wire-Untertitel `BACH — a curated edition of Ocean`, `resolve_entry_point_brand("bach")`).
+   - **Einstieg über `bach`:** Du erhältst das **mile200-Branding**, bei dem **mile201 ebenfalls im Vordergrund der GUI steht**, mile200 jedoch als kuratierte Edition von mile201 dargestellt wird (Untertitel `mile200 — a curated edition of mile201`, `resolve_entry_point_brand("bach")`).
 
 ### Zwei-Achsen-Modell: Individuelle Ausdehnung vs. Berechtigungs- & Systemstufen
 
-- **Achse 1 — Individuelle Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`):** Das öffentliche mile201 besitzt eine ausgewogene Standard-Ausdehnung an Modulen. Indem Module und Bundles abgewählt oder hinzugenommen werden, erhält jeder Nutzer sein individuelles mile201:
+- **Achse 1 — Individuelle Ausdehnung (`Rinnsal ↔ mile200 ↔ Meer`):** Das öffentliche mile201 besitzt eine ausgewogene Standard-Ausdehnung an Modulen. Indem Module und Bundles abgewählt oder hinzugenommen werden, erhält jeder Nutzer sein individuelles mile201:
   - **Rinnsal:** Schlanker Minimal-Ausbau (z. B. nur Gedächtnis- und Taskkern).
   - **mile200:** Kuratierter Alltags- und Desktop-Ausbau mit gemeinsamer GUI (`ellmos-system-gui`) für lokale und nicht-lokale Modelle.
   - **Meer:** Breit ausgebautes Mehrdomänen- und Multi-Agenten-System mit zahlreichen Fachbundles.

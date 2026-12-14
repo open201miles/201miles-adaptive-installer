@@ -1,8 +1,8 @@
-# Open-Ocean — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
+# 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
 - **Hauptbefehle:** `17`
 - **Unterbefehle:** `16`
-- **Manifest-SHA256:** `ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd`
+- **Manifest-SHA256:** `b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -10,19 +10,19 @@
 | `authority` | `ocean authority` | Autoritätsprüfung (Folgeschritt-Regel / 3-Stufen-Tunneling) und Feedback auswerten | — |
 | `chat` | `ocean chat` | Interaktive Terminal-Konsole oder Single-Shot-Chat mit einem Agenten | `--agent`, `--session`, `--once`, `--tools`, `--stream`, `--json`, `--url`, `--token`, `--workspace` |
 | `console` | `ocean console` | Alias für 'ocean chat' | `--agent`, `--session`, `--once`, `--tools`, `--stream`, `--json`, `--url`, `--token`, `--workspace` |
-| `down` | `ocean down` | Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden | `--workspace`, `--json` |
+| `down` | `ocean down` | Nur die zugehörige mile201-Laufzeit kontrolliert beenden | `--workspace`, `--json` |
 | `env` | `ocean env` | Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen | `--workspace`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--apply`, `--verify`, `--json` |
 | `gui` | `ocean gui` | gepinntes System-GUI-Kit prüfen oder lokal bereitstellen | `--archive`, `--dist-root`, `--receipt`, `--brand-config`, `--workspace`, `--universal-fallback`, `--host`, `--port`, `--serve`, `--json` |
 | `inspect` | `ocean inspect` | installierte Komponenten mit nativer System-Explorer-Evidenz rein lesend prüfen | `--workspace`, `--resolution`, `--receipt`, `--trust-store`, `--trust-store-sha256`, `--expected-instance-id`, `--expected-host-id`, `--root-only-resolution`, `--evaluated-at`, `--expected-provider-version`, `--component-bindings`, `--json` |
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |
 | `sessions` | `ocean sessions` | Session-Snapshots und Transkripte einsehen und übergeben | — |
-| `stack-status` | `ocean stack-status` | Status aller 11 kanonischen Ocean-Module im Plattformkern anzeigen | `--json` |
-| `start` | `ocean start` | installierten OCEAN-Stand oder eine deklarierte Modulrolle starten | `--workspace`, `--host`, `--port`, `--health-timeout`, `--json`, `--manifest`, `--provider`, `--model`, `--effort`, `--request`, `--cwd`, `--name`, `--dry-run` |
+| `stack-status` | `ocean stack-status` | Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen | `--json` |
+| `start` | `ocean start` | installierten mile201-Stand oder eine deklarierte Modulrolle starten | `--workspace`, `--host`, `--port`, `--health-timeout`, `--json`, `--manifest`, `--provider`, `--model`, `--effort`, `--request`, `--cwd`, `--name`, `--dry-run` |
 | `status` | `ocean status` | Installations- und Laufzeitstatus live prüfen | `--workspace`, `--json` |
 | `task` | `ocean task` | Einheitliches Task-Lifecycle-Werkzeug über den Taskkern taskplan (list\|take\|renew\|submit\|return\|block\|reclaim) | — |
 | `tasks` | `ocean tasks` | Tasks über die Runtime-API verwalten und zuweisen | — |
-| `up` | `ocean up` | OCEAN in einer lokalen Sandbox installieren und starten | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache`, `--health-timeout` |
-| `user` | `ocean user` | Benutzer der aktiven OCEAN-Laufzeit verwalten | — |
+| `up` | `ocean up` | mile201 in einer lokalen Sandbox installieren und starten | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache`, `--health-timeout` |
+| `user` | `ocean user` | Benutzer der aktiven mile201-Laufzeit verwalten | — |
 
 ## Unterbefehle
 

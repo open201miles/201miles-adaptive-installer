@@ -118,11 +118,11 @@ def build_reference_artifacts() -> dict[str, Any]:
     manifest = {**manifest_core, "sha256": digest}
 
     api_lines = [
-        "# Open-Ocean — HTTP-API & Modul-Referenz (automatisch generiert, #2556)",
+        "# 201miles-adaptive-installer — HTTP-API & Modul-Referenz (automatisch generiert, #2556)",
         "",
         f"- **Schema:** `{manifest['schema']}`",
         f"- **HTTP-Routen:** `{len(http_routes)}`",
-        f"- **Gebundene Ocean-Module:** `{len(modules)}`",
+        f"- **Gebundene mile201-Module:** `{len(modules)}`",
         f"- **Manifest-SHA256:** `{digest}`",
         "",
         "## 1. HTTP-API-Routen (`tools/gui_bridge.py` & `tools/gui_server.py`)",
@@ -135,7 +135,7 @@ def build_reference_artifacts() -> dict[str, Any]:
 
     api_lines.extend([
         "",
-        "## 2. Kanonische 11 Ocean-Modul-Bindungen (`tools/ocean_stack_bridge.py`)",
+        "## 2. Kanonische 11 mile201-Modul-Bindungen (`tools/ocean_stack_bridge.py`)",
         "",
         "| Modul-ID | Python-Modul | Gebunden |",
         "|---|---|---|",
@@ -145,7 +145,7 @@ def build_reference_artifacts() -> dict[str, Any]:
     api_md = "\n".join(api_lines) + "\n"
 
     cli_lines = [
-        "# Open-Ocean — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)",
+        "# 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)",
         "",
         f"- **Hauptbefehle:** `{len(cli_commands)}`",
         f"- **Unterbefehle:** `{len(cli_subcommands)}`",

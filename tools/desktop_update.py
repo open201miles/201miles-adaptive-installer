@@ -150,7 +150,7 @@ def _assert_runtime_stopped(
             raise DesktopUpdateError("Eine nicht gebundene Runtime ist aktiv; Generation bleibt unangetastet.")
         stopped = lifecycle.down_for_workspace(workspace)
         if not isinstance(stopped, dict) or stopped.get("stopped") is not True:
-            raise DesktopUpdateError("Ocean bestätigte den Runtime-Stop nicht; Generation bleibt erhalten.")
+            raise DesktopUpdateError("mile201 bestätigte den Runtime-Stop nicht; Generation bleibt erhalten.")
         runtime = lifecycle._read_json(workspace / lifecycle.RUNTIME_STATE, missing={})
     if runtime and runtime.get("status") != "stopped":
         raise DesktopUpdateError("Runtime-Status ist nach Stop nicht nachweislich gestoppt.")
@@ -230,7 +230,7 @@ def _restore_state_snapshot(active_state: Path, snapshot: Path, *, was_present: 
     if not was_present:
         if active_state.exists():
             if active_state.is_symlink():
-                raise DesktopUpdateError("Der BACH-state-Pfad wurde während des Updates umgeleitet.")
+                raise DesktopUpdateError("Der mile200-state-Pfad wurde während des Updates umgeleitet.")
             shutil.rmtree(active_state)
         return
     _safe_tree(snapshot)
@@ -455,7 +455,7 @@ def promote_staged_generation(
     if not _same_volume(workspace.parent, candidate_workspace.parent):
         raise DesktopUpdateError("Kandidat und Workspace liegen nicht auf demselben Volume.")
     if candidate_workspace.parent == workspace.parent and not candidate_workspace.name.startswith(".ocean-update-"):
-        raise DesktopUpdateError("Kandidat liegt nicht in einem eigenen Ocean-Update-Stagingordner.")
+        raise DesktopUpdateError("Kandidat liegt nicht in einem eigenen mile201-Update-Stagingordner.")
     if candidate_workspace.is_relative_to(workspace) or workspace.is_relative_to(candidate_workspace):
         raise DesktopUpdateError("Kandidat und aktiver Workspace dürfen einander nicht enthalten.")
     stage_root = candidate_workspace.parent

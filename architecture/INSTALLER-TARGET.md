@@ -15,7 +15,7 @@ for exporting skills). The initial decision on *when* deferred the build. User d
 build plan.
 
 The implemented v0.x path is still deliberately narrow: a recipe is consumed through the `ocean`
-CLI of mile201 and its host-adapter boundary. This is not a claim of universal host support, BACH setup
+CLI of mile201 and its host-adapter boundary. This is not a claim of universal host support, mile200 setup
 parity, or an adaptive-installer release.
 
 ## What the installer has to do

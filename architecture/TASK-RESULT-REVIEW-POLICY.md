@@ -1,7 +1,7 @@
 # Task result review policy contract
 
 This module is a pure, versioned decision contract. It does not read a database,
-authenticate a token, write an audit row, or accept a result. BACH remains the
+authenticate a token, write an audit row, or accept a result. mile200 remains the
 only owner of service credentials, producer provenance, transaction boundaries,
 revocation revisions, task/result snapshots, and audit.
 
@@ -28,8 +28,8 @@ The inputs are server-derived projections:
   one target: a positive task ID or a nonempty category.
 - task uses bach.task-result-review-target.v1. Its task ID, category, current
   result ID, digest, generation, fence, and content version come from the
-  canonical BACH snapshot.
-- producer_binding uses bach.task-result-producer-binding.v1; BACH creates
+  canonical mile200 snapshot.
+- producer_binding uses bach.task-result-producer-binding.v1; mile200 creates
   and stores it in the native submission transaction from the verified lease
   row. The policy never accepts producer metadata from a result body.
 - reviewer_subject uses bach.task-result-service-principal.v1 and is derived
@@ -50,8 +50,8 @@ paged when explicitly scoped; it cannot be accepted or corrected.
 
 ## Activation boundary
 
-The policy package does not create service identities or credentials. BACH must
+The policy package does not create service identities or credentials. mile200 must
 authenticate the service on the exact result routes, check scope revision and
 revocation under the same transaction as a correction or acceptance, and write
 an audit record without credential material. Missing or unverified installed
-policy source is unavailable; it must not fall back to a second BACH policy.
+policy source is unavailable; it must not fall back to a second mile200 policy.

@@ -63,7 +63,7 @@ RUNTIME_STATE = "ocean.runtime.json"
 RUNTIME_SPEC = "ocean.runtime-spec.json"
 START_LOCK = "ocean.start.lock"
 OCEAN_OPERATOR_PREFIX = "/control"
-OCEAN_OPERATOR_TITLE = "OCEAN Full Dev"
+OCEAN_OPERATOR_TITLE = "mile201 Full Dev"
 OCEAN_OPERATOR_CONFIG = "unified-gui.config.json"
 JSON_READ_ATTEMPTS = 20
 JSON_READ_RETRY_SECONDS = 0.05
@@ -144,15 +144,15 @@ def run_transaction(
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
         raise LifecycleError(
-            f"Open-Ocean-Transaktion fehlgeschlagen (Exit {proc.returncode}): {detail}",
+            f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {detail}",
             exit_code=proc.returncode,
         )
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        raise LifecycleError(f"Open-Ocean-Transaktion lieferte kein gültiges JSON: {exc}") from exc
+        raise LifecycleError(f"Installer-Transaktion lieferte kein gültiges JSON: {exc}") from exc
     if not isinstance(report, dict):
-        raise LifecycleError("Open-Ocean-Transaktion lieferte kein JSON-Objekt")
+        raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
     return report
 
 
@@ -196,7 +196,7 @@ def select_runtime_provider(components: list[dict[str, Any]]) -> RuntimeProvider
             or "runtime.host" not in (proof.get("verified_provides") or [])
             or proof.get("manifest") != str(Path(detail.get("local_path", "")) / "ellmos-module.v2.json")
         ):
-            label = "BACH" if provider_id == "bach" else "mile201"
+            label = "mile200" if provider_id == "bach" else "mile201"
             raise LifecycleError(f"{label} runtime.host benötigt einen verifizierten v2-Provider-Pin.")
     raw_path = detail.get("local_path")
     if not isinstance(raw_path, str) or not raw_path:
@@ -297,7 +297,7 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
     binding = detail.get("binding")
     entrypoints = detail.get("entrypoints")
     provider_id = detail.get("catalog_id")
-    label = "BACH" if provider_id == "bach" else "mile201" if provider_id == "mile201" else "Runtime"
+    label = "mile200" if provider_id == "bach" else "mile201" if provider_id == "mile201" else "Runtime"
     expected_service = "gui.server" if provider_id == "bach" else "mile201 serve"
     if (
         provider_id not in ("bach", "mile201")
@@ -557,7 +557,7 @@ def _ellmos_core_runtime_spec(
 ) -> dict[str, Any]:
     if provider.id != "ellmos-core":
         raise LifecycleError(
-            f"Für runtime.host {provider.id!r} ist noch kein OCEAN-Laufzeitadapter registriert."
+            f"Für runtime.host {provider.id!r} ist noch kein mile201-Laufzeitadapter registriert."
         )
     package_root = provider.local_path / "src" / "ellmos_core"
     if not package_root.is_dir():
@@ -604,11 +604,11 @@ def _ellmos_core_runtime_spec(
         operator_detail = operator_components[0].get("detail") or {}
         raw_operator_path = operator_detail.get("local_path")
         if not isinstance(raw_operator_path, str) or not raw_operator_path:
-            raise LifecycleError("Die deklarierte OCEAN-Operator-Oberfläche hat keinen lokalen Quellpfad.")
+            raise LifecycleError("Die deklarierte mile201-Operator-Oberfläche hat keinen lokalen Quellpfad.")
         operator_path = Path(raw_operator_path) / "src" / "unified_gui"
         if not operator_path.is_dir():
             raise LifecycleError(
-                f"Die deklarierte OCEAN-Operator-Oberfläche fehlt unter {operator_path}."
+                f"Die deklarierte mile201-Operator-Oberfläche fehlt unter {operator_path}."
             )
     runtime_url = f"{base_url}{OCEAN_OPERATOR_PREFIX}/" if operator_enabled else base_url
     runtime_env = {
@@ -666,7 +666,7 @@ def _bach_import_roots(
                and item.get("action") == "fetched"]
     if selected and fetched:
         if len(selected) != 1 or len(fetched) != 1:
-            raise LifecycleError("Task-Master ist nicht eindeutig an diese BACH-Komposition gebunden.")
+            raise LifecycleError("Task-Master ist nicht eindeutig an diese mile200-Komposition gebunden.")
         try:
             source = bound_module_dir(selected[0], "task-master", workspace / "modules")
             detail = fetched[0]["detail"]
@@ -691,7 +691,7 @@ def _bach_import_roots(
         for ref, *_ in hook_modules
     }
     if any(len(items) > 1 for items in selected.values()):
-        raise LifecycleError("WorkflowHooker und hook-master sind nicht eindeutig an diese BACH-Komposition gebunden.")
+        raise LifecycleError("WorkflowHooker und hook-master sind nicht eindeutig an diese mile200-Komposition gebunden.")
     if not all(selected.values()):
         # A lone WorkflowHooker is a supported legacy composition. A lone
         # hook-master is inert; neither half adds an import root.
@@ -760,7 +760,7 @@ def _bach_lock_scanner_path(
     if not selected or not fetched:
         return None
     if len(selected) != 1 or len(fetched) != 1:
-        raise LifecycleError("Lock-Master ist nicht eindeutig an diese BACH-Komposition gebunden.")
+        raise LifecycleError("Lock-Master ist nicht eindeutig an diese mile200-Komposition gebunden.")
     try:
         source = bound_module_dir(selected[0], "lock-master", workspace / "modules")
         detail = fetched[0]["detail"]
@@ -791,8 +791,8 @@ def _ensure_bach_lock_roots_file(
 ) -> Path:
     """Publish the workspace-bounded Lock-Master configuration without replacing it."""
     workspace_root = Path(workspace).resolve(strict=True)
-    state_root = _workspace_owned_path(workspace_root, state_root, "BACH lock root")
-    runtime_root = _workspace_owned_path(workspace_root, runtime_root, "BACH lock configuration")
+    state_root = _workspace_owned_path(workspace_root, state_root, "mile200 lock root")
+    runtime_root = _workspace_owned_path(workspace_root, runtime_root, "mile200 lock configuration")
     scanner = _workspace_owned_path(workspace_root, Path(lock_scanner), "Lock-Master scanner")
     example_path = scanner.parent / "pure-locking" / "lock_roots.example.json"
     example_path = _workspace_owned_path(workspace_root, example_path, "Lock-Master root schema")
@@ -814,7 +814,7 @@ def _ensure_bach_lock_roots_file(
         raise LifecycleError("Das Lock-Master-Root-Schema enthält ungültige Scan-Grenzen.")
 
     value = {
-        "_comment": "Ocean-managed BACH runtime roots. State only; do not edit.",
+        "_comment": "mile201-managed mile200 runtime roots. State only; do not edit.",
         "default_max_depth": default_max_depth,
         "shallow_depth": shallow_depth,
         "skip_dirs": skip_dirs,
@@ -822,19 +822,19 @@ def _ensure_bach_lock_roots_file(
         "caches": [],
     }
     target = _workspace_owned_path(workspace_root, runtime_root / "lock-roots.json",
-                                   "BACH lock configuration")
+                                   "mile200 lock configuration")
     payload = (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
     def verify_existing() -> Path:
         if target.is_symlink() or not target.is_file():
-            raise LifecycleError("Die vorhandene BACH-Lock-Root-Konfiguration ist keine reguläre Datei.")
+            raise LifecycleError("Die vorhandene mile200-Lock-Root-Konfiguration ist keine reguläre Datei.")
         try:
             info = target.stat()
             current = target.read_bytes()
         except OSError as exc:
-            raise LifecycleError("Die vorhandene BACH-Lock-Root-Konfiguration ist nicht lesbar.") from exc
+            raise LifecycleError("Die vorhandene mile200-Lock-Root-Konfiguration ist nicht lesbar.") from exc
         if info.st_nlink != 1 or current != payload:
-            raise LifecycleError("Die vorhandene BACH-Lock-Root-Konfiguration weicht vom verifizierten Workspace ab.")
+            raise LifecycleError("Die vorhandene mile200-Lock-Root-Konfiguration weicht vom verifizierten Workspace ab.")
         return target
 
     if target.exists() or target.is_symlink():
@@ -843,7 +843,7 @@ def _ensure_bach_lock_roots_file(
     staging = _workspace_owned_path(
         workspace_root,
         runtime_root / f".lock-roots.{uuid.uuid4().hex}.tmp",
-        "BACH lock configuration staging",
+        "mile200 lock configuration staging",
     )
     fd = None
     try:
@@ -858,7 +858,7 @@ def _ensure_bach_lock_roots_file(
         except FileExistsError:
             return verify_existing()
         except OSError as exc:
-            raise LifecycleError("Die BACH-Lock-Root-Konfiguration konnte nicht ohne Überschreiben angelegt werden.") from exc
+            raise LifecycleError("Die mile200-Lock-Root-Konfiguration konnte nicht ohne Überschreiben angelegt werden.") from exc
         try:
             staging.unlink()
         except OSError as exc:
@@ -866,11 +866,11 @@ def _ensure_bach_lock_roots_file(
             # the published file fail the single-link integrity check.
             with contextlib.suppress(OSError):
                 target.unlink()
-            raise LifecycleError("Die temporäre BACH-Lock-Root-Datei konnte nicht entfernt werden.") from exc
-        _workspace_owned_path(workspace_root, target, "BACH lock configuration")
+            raise LifecycleError("Die temporäre mile200-Lock-Root-Datei konnte nicht entfernt werden.") from exc
+        _workspace_owned_path(workspace_root, target, "mile200 lock configuration")
         return verify_existing()
     except OSError as exc:
-        raise LifecycleError("Die BACH-Lock-Root-Konfiguration konnte nicht erstellt werden.") from exc
+        raise LifecycleError("Die mile200-Lock-Root-Konfiguration konnte nicht erstellt werden.") from exc
     finally:
         if fd is not None:
             with contextlib.suppress(OSError):
@@ -931,40 +931,40 @@ def _bach_runtime_spec(
         "gui.server", "python -m gui.server",
     }:
         raise LifecycleError(
-            "Der BACH-Laufzeitanbieter muss `bach` sein und den Service `gui.server` deklarieren."
+            "Der mile200-Laufzeitanbieter muss `bach` sein und den Service `gui.server` deklarieren."
         )
     if host != "127.0.0.1":
-        raise LifecycleError("Der BACH-OCEAN-Adapter bindet ausschließlich an 127.0.0.1.")
+        raise LifecycleError("Der mile200-Adapter von mile201 bindet ausschließlich an 127.0.0.1.")
     provider_components = [item for item in components if item.get("ref") == "module:bach"]
     if len(provider_components) != 1:
-        raise LifecycleError("Der BACH-Laufzeitanbieter ist nicht eindeutig an die Komposition gebunden.")
+        raise LifecycleError("Der mile200-Laufzeitanbieter ist nicht eindeutig an die Komposition gebunden.")
     try:
         bound_provider = bound_module_dir(provider_components[0], "bach", workspace / "modules")
     except ValueError as exc:
-        raise LifecycleError("Der BACH-Laufzeitanbieter liegt nicht gebunden im Workspace.") from exc
+        raise LifecycleError("Der mile200-Laufzeitanbieter liegt nicht gebunden im Workspace.") from exc
     if bound_provider != provider.local_path:
-        raise LifecycleError("Der BACH-Laufzeitpfad weicht vom gebundenen Modulpfad ab.")
+        raise LifecycleError("Der mile200-Laufzeitpfad weicht vom gebundenen Modulpfad ab.")
     binding = (provider_components[0].get("detail") or {}).get("binding")
     if not isinstance(binding, dict):
-        raise LifecycleError("Der BACH-Laufzeitanbieter besitzt keine v2-Provider-Bindung.")
+        raise LifecycleError("Der mile200-Laufzeitanbieter besitzt keine v2-Provider-Bindung.")
     try:
         proof = verify_bound_provider(bound_provider, binding)
     except FetchError as exc:
-        raise LifecycleError("Der BACH-Provider-Pin ist lokal nicht mehr verifizierbar.") from exc
+        raise LifecycleError("Der mile200-Provider-Pin ist lokal nicht mehr verifizierbar.") from exc
     if proof != binding.get("verification") or binding.get("provider_verified") is not True:
-        raise LifecycleError("Der BACH-Provider stimmt nicht mit seinem gespeicherten Verifikationsbeleg überein.")
+        raise LifecycleError("Der mile200-Provider stimmt nicht mit seinem gespeicherten Verifikationsbeleg überein.")
     with_control = "bach.control.local" in (proof.get("verified_provides") or [])
     system_root = bound_provider / "system"
     server_module = system_root / "gui" / "server.py"
     if not server_module.is_file():
-        raise LifecycleError(f"BACH-GUI-Service fehlt unter {server_module}.")
+        raise LifecycleError(f"mile200-GUI-Service fehlt unter {server_module}.")
     kit_manifest_path = system_root / "gui" / "kit_manifest.json"
     try:
         kit_manifest = json.loads(kit_manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise LifecycleError("BACH hat keinen lesbaren Pin für sein gemeinsames GUI-Kit.") from exc
+        raise LifecycleError("mile200 hat keinen lesbaren Pin für sein gemeinsames GUI-Kit.") from exc
     if not isinstance(kit_manifest, dict):
-        raise LifecycleError("BACH-GUI-Kit-Pin ist kein JSON-Objekt.")
+        raise LifecycleError("mile200-GUI-Kit-Pin ist kein JSON-Objekt.")
     kit_commit = kit_manifest.get("pinned_source_commit")
     kit_archive_sha256 = kit_manifest.get("release_archive_sha256")
     kit_version = kit_manifest.get("version")
@@ -981,7 +981,7 @@ def _bach_runtime_spec(
         or isinstance(kit_page_count, bool) or not isinstance(kit_page_count, int) or kit_page_count < 1
         or not isinstance(kit_archive, str) or Path(kit_archive).name != kit_archive or not kit_archive.endswith(".zip")
     ):
-        raise LifecycleError("BACH-GUI-Kit-Pin ist unvollständig oder ungültig.")
+        raise LifecycleError("mile200-GUI-Kit-Pin ist unvollständig oder ungültig.")
 
     gui_components = [
         item for item in components
@@ -990,13 +990,13 @@ def _bach_runtime_spec(
         and "shared-gui.host" in ((item.get("detail") or {}).get("provides") or [])
     ]
     if len(gui_components) != 1:
-        raise LifecycleError("BACH benötigt genau eine deklarierte gemeinsame GUI-Installation.")
+        raise LifecycleError("mile200 benötigt genau eine deklarierte gemeinsame GUI-Installation.")
     gui_detail = gui_components[0].get("detail") or {}
     if (
         kit_commit != gui_detail.get("source_commit")
         or kit_archive_sha256 != gui_detail.get("archive_sha256")
     ):
-        raise LifecycleError("BACH-GUI-Kit-Pin und OCEAN-GUI-Archiv-Pin stimmen nicht überein.")
+        raise LifecycleError("mile200-GUI-Kit-Pin und mile201-GUI-Archiv-Pin stimmen nicht überein.")
     try:
         if gui_components[0].get("ref") != "module:ellmos-system-gui":
             raise ValueError("unexpected shared GUI module ref")
@@ -1016,14 +1016,14 @@ def _bach_runtime_spec(
     try:
         workspace_root = workspace.resolve(strict=True)
     except OSError as exc:
-        raise LifecycleError("BACH benötigt einen vorhandenen Workspace.") from exc
+        raise LifecycleError("mile200 benötigt einen vorhandenen Workspace.") from exc
     if not workspace_root.is_dir():
-        raise LifecycleError("BACH benötigt einen vorhandenen Workspace-Ordner.")
+        raise LifecycleError("mile200 benötigt einen vorhandenen Workspace-Ordner.")
     # Activated OCEAN skills are workspace-owned sources. Keep the existing
     # BACH user-skill root (under isolated HOME) and add only this canonical,
     # non-redirected workspace directory as a read source.
     workspace_skills_root = _workspace_owned_path(
-        workspace_root, workspace_root / "skills", "BACH workspace skills",
+        workspace_root, workspace_root / "skills", "mile200 workspace skills",
     )
     import_roots = _bach_import_roots(system_root, workspace_root, components, fetch_receipts)
     lock_scanner = _bach_lock_scanner_path(workspace_root, components, fetch_receipts)
@@ -1046,11 +1046,11 @@ def _bach_runtime_spec(
         "XDG data": home_root / ".local" / "share",
         "XDG cache": home_root / ".cache",
         "local data": local_root,
-        "BACH data": data_root,
-        "BACH database": data_root / "bach.db",
-        "BACH backups": data_root / "backups",
-        "BACH slots": data_root / "slots_config.json",
-        "BACH catalog": catalog_root,
+        "mile200 data": data_root,
+        "mile200 database": data_root / "bach.db",
+        "mile200 backups": data_root / "backups",
+        "mile200 slots": data_root / "slots_config.json",
+        "mile200 catalog": catalog_root,
         "module catalog": modules_root,
         "skill catalog": skills_repo_root / "registry" / "components.json",
         "GitHubbot catalog": catalog_root / "githubbot" / "config",
@@ -1119,16 +1119,16 @@ def _bach_runtime_spec(
     # the link target directly loses the environment and its dependencies.
     python_executable = Path(sys.executable).absolute()
     if not python_executable.is_file():
-        raise LifecycleError("Der deklarierte BACH-Python-Interpreter ist keine erreichbare Datei.")
+        raise LifecycleError("Der deklarierte mile200-Python-Interpreter ist keine erreichbare Datei.")
     _validate_bach_dependencies(python_executable, workspace, runtime_env)
     for path in (
         home_root, local_root, data_root, data_root / "backups", catalog_root,
         catalog_root / "skills" / "registry", catalog_root / "githubbot", catalog_root / "sync",
         runtime_root, modules_root, repos_root, temp_root, state_root / "onedrive-empty",
     ):
-        _workspace_owned_path(workspace_root, path, "BACH runtime directory")
+        _workspace_owned_path(workspace_root, path, "mile200 runtime directory")
         path.mkdir(parents=True, exist_ok=True)
-        _workspace_owned_path(workspace_root, path, "BACH runtime directory")
+        _workspace_owned_path(workspace_root, path, "mile200 runtime directory")
     if lock_scanner is not None:
         lock_roots_file = _ensure_bach_lock_roots_file(
             workspace_root, state_root, runtime_root, lock_scanner,
@@ -1184,14 +1184,14 @@ def _bootstrap_bach_database(
     explicit result-only tasks can use BACH's existing admission checks.
     Existing databases and repository registries are never overwritten.
     """
-    final_path = _workspace_owned_path(workspace_root, data_root / "bach.db", "BACH database")
+    final_path = _workspace_owned_path(workspace_root, data_root / "bach.db", "mile200 database")
     try:
         existing_mode = final_path.lstat().st_mode
     except FileNotFoundError:
         pass
     else:
         if not stat.S_ISREG(existing_mode):
-            raise LifecycleError("Der vorhandene BACH-Datenbankpfad ist keine reguläre Datei.")
+            raise LifecycleError("Der vorhandene mile200-Datenbankpfad ist keine reguläre Datei.")
         return False
 
     staging_dir: Path | None = None
@@ -1199,9 +1199,9 @@ def _bootstrap_bach_database(
     new_registry: tuple[Path, Path] | None = None
     try:
         staging_dir = Path(tempfile.mkdtemp(prefix=".bach-db-bootstrap-", dir=data_root))
-        _workspace_owned_path(workspace_root, staging_dir, "BACH-Datenbank-Staging")
+        _workspace_owned_path(workspace_root, staging_dir, "mile200-Datenbank-Staging")
         staged_path = staging_dir / "bach.db"
-        _workspace_owned_path(workspace_root, staged_path, "BACH-Datenbank-Staging")
+        _workspace_owned_path(workspace_root, staged_path, "mile200-Datenbank-Staging")
         bootstrap_env = dict(runtime_env)
         bootstrap_env["PYTHONPATH"] = str(system_root.resolve(strict=True))
         bootstrap_env["BACH_DB"] = str(staged_path)
@@ -1253,7 +1253,7 @@ with sqlite3.connect(uri, uri=True) as conn:
             )
         except subprocess.TimeoutExpired as exc:
             raise LifecycleError(
-                f"Die isolierte BACH-Erstinitialisierung hat das Zeitlimit von {bootstrap_timeout} Sekunden überschritten."
+                f"Die isolierte mile200-Erstinitialisierung hat das Zeitlimit von {bootstrap_timeout} Sekunden überschritten."
             ) from exc
         except OSError as exc:
             detail = ""
@@ -1263,29 +1263,29 @@ with sqlite3.connect(uri, uri=True) as conn:
             elif isinstance(exc.errno, int):
                 detail = f" (Systemfehler {exc.errno})"
             raise LifecycleError(
-                f"Bei der isolierten BACH-Erstinitialisierung ist ein Betriebssystemfehler aufgetreten{detail}."
+                f"Bei der isolierten mile200-Erstinitialisierung ist ein Betriebssystemfehler aufgetreten{detail}."
             ) from exc
         if proc.returncode != 0:
             diagnostic = (proc.stderr.strip() or proc.stdout.strip() or "Initialisierung fehlgeschlagen")[:1000]
-            raise LifecycleError(f"Die isolierte BACH-Erstinitialisierung ist fehlgeschlagen ({diagnostic}).")
+            raise LifecycleError(f"Die isolierte mile200-Erstinitialisierung ist fehlgeschlagen ({diagnostic}).")
         if not staged_path.is_file() or staged_path.stat().st_size == 0:
-            raise LifecycleError("Die isolierte BACH-Erstinitialisierung hat keine vollständige Datenbank erzeugt.")
-        _workspace_owned_path(workspace_root, staging_dir, "BACH-Datenbank-Staging")
-        _workspace_owned_path(workspace_root, staged_path, "BACH-Datenbank-Staging")
+            raise LifecycleError("Die isolierte mile200-Erstinitialisierung hat keine vollständige Datenbank erzeugt.")
+        _workspace_owned_path(workspace_root, staging_dir, "mile200-Datenbank-Staging")
+        _workspace_owned_path(workspace_root, staged_path, "mile200-Datenbank-Staging")
         for sidecar in (Path(f"{staged_path}-wal"), Path(f"{staged_path}-shm"), Path(f"{staged_path}-journal")):
             if sidecar.exists():
-                raise LifecycleError("Die isolierte BACH-Datenbank besitzt noch offene SQLite-Seitendateien.")
-        _workspace_owned_path(workspace_root, final_path, "BACH database")
+                raise LifecycleError("Die isolierte mile200-Datenbank besitzt noch offene SQLite-Seitendateien.")
+        _workspace_owned_path(workspace_root, final_path, "mile200 database")
         if runtime_env.get("BACH_MODE") == "isolated":
             if final_path.exists():
-                raise LifecycleError("Die BACH-Datenbank wurde während der Erstinitialisierung anderweitig angelegt.")
+                raise LifecycleError("Die mile200-Datenbank wurde während der Erstinitialisierung anderweitig angelegt.")
             new_registry = _publish_empty_bach_worker_registry(workspace_root, staging_dir, runtime_env)
         try:
             os.link(staged_path, final_path)
         except FileExistsError:
-            raise LifecycleError("Die BACH-Datenbank wurde während der Erstinitialisierung anderweitig angelegt.")
+            raise LifecycleError("Die mile200-Datenbank wurde während der Erstinitialisierung anderweitig angelegt.")
         except OSError as exc:
-            raise LifecycleError("Die neue BACH-Datenbank konnte nicht atomar ohne Überschreiben veröffentlicht werden.") from exc
+            raise LifecycleError("Die neue mile200-Datenbank konnte nicht atomar ohne Überschreiben veröffentlicht werden.") from exc
         published = True
     except BaseException:
         if new_registry is not None and not published:
@@ -1300,7 +1300,7 @@ with sqlite3.connect(uri, uri=True) as conn:
                 pass
             except OSError:
                 warnings.warn(
-                    "Die neue leere BACH-Repo-Registry konnte nach fehlgeschlagenem Erststart nicht bereinigt werden.",
+                    "Die neue leere mile200-Repo-Registry konnte nach fehlgeschlagenem Erststart nicht bereinigt werden.",
                     RuntimeWarning,
                     stacklevel=2,
                 )
@@ -1309,7 +1309,7 @@ with sqlite3.connect(uri, uri=True) as conn:
                 shutil.rmtree(staging_dir)
             except OSError:
                 warnings.warn(
-                    "Der fehlgeschlagene BACH-Erststart konnte sein temporäres Staging-Verzeichnis nicht vollständig bereinigen; der ursprüngliche Fehler bleibt maßgeblich.",
+                    "Der fehlgeschlagene mile200-Erststart konnte sein temporäres Staging-Verzeichnis nicht vollständig bereinigen; der ursprüngliche Fehler bleibt maßgeblich.",
                     RuntimeWarning,
                     stacklevel=2,
                 )
@@ -1320,9 +1320,9 @@ with sqlite3.connect(uri, uri=True) as conn:
         except OSError as exc:
             if published:
                 raise LifecycleError(
-                    "Die BACH-Datenbank wurde vollständig veröffentlicht, aber ihr temporäres Staging-Verzeichnis konnte nicht bereinigt werden."
+                    "Die mile200-Datenbank wurde vollständig veröffentlicht, aber ihr temporäres Staging-Verzeichnis konnte nicht bereinigt werden."
                 ) from exc
-            raise LifecycleError("Das temporäre BACH-Datenbank-Staging konnte nicht bereinigt werden.") from exc
+            raise LifecycleError("Das temporäre mile200-Datenbank-Staging konnte nicht bereinigt werden.") from exc
     return published
 
 
@@ -1330,11 +1330,11 @@ def _publish_empty_bach_worker_registry(
     workspace: Path, staging_dir: Path, runtime_env: dict[str, str],
 ) -> tuple[Path, Path] | None:
     """Prepare BACH's private registry without enrolling repositories or tasks."""
-    home = _workspace_owned_path(workspace, workspace / "state" / "home", "BACH-Profil")
+    home = _workspace_owned_path(workspace, workspace / "state" / "home", "mile200-Profil")
     if any(runtime_env.get(key) != str(home) for key in ("HOME", "USERPROFILE")):
-        raise LifecycleError("Die BACH-Repo-Registry ist nicht an das isolierte Profil gebunden.")
-    directory = _workspace_owned_path(workspace, home / ".bach", "BACH-Repo-Registry")
-    registry = _workspace_owned_path(workspace, directory / "worker_repo_registry.v1.json", "BACH-Repo-Registry")
+        raise LifecycleError("Die mile200-Repo-Registry ist nicht an das isolierte Profil gebunden.")
+    directory = _workspace_owned_path(workspace, home / ".bach", "mile200-Repo-Registry")
+    registry = _workspace_owned_path(workspace, directory / "worker_repo_registry.v1.json", "mile200-Repo-Registry")
     if registry.exists():
         return None
     try:
@@ -1345,12 +1345,12 @@ def _publish_empty_bach_worker_registry(
         else:
             if os.name == "nt":
                 _restrict_to_current_user_windows(directory)
-        _workspace_owned_path(workspace, registry, "BACH-Repo-Registry")
+        _workspace_owned_path(workspace, registry, "mile200-Repo-Registry")
         info = directory.stat()
         if not stat.S_ISDIR(info.st_mode) or (
             os.name != "nt" and (info.st_mode & 0o077 or info.st_uid != os.getuid())
         ):
-            raise LifecycleError("Das lokale Verzeichnis der BACH-Repo-Registry ist nicht eigentümergeschützt.")
+            raise LifecycleError("Das lokale Verzeichnis der mile200-Repo-Registry ist nicht eigentümergeschützt.")
         staged = staging_dir / registry.name
         _write_json_private(staged, {"schema": "bach.worker-repo-registry.v1", "repositories": {}, "tasks": {}})
         try:
@@ -1358,7 +1358,7 @@ def _publish_empty_bach_worker_registry(
         except FileExistsError:
             return None
     except OSError as exc:
-        raise LifecycleError("Die leere BACH-Repo-Registry konnte nicht ohne Überschreiben angelegt werden.") from exc
+        raise LifecycleError("Die leere mile200-Repo-Registry konnte nicht ohne Überschreiben angelegt werden.") from exc
     return staged, registry
 
 
@@ -1384,19 +1384,19 @@ def _publish_bach_module_catalog(workspace: Path, catalog: dict[str, Any]) -> Pa
     try:
         workspace_root = workspace_path.resolve(strict=True)
     except OSError as exc:
-        raise LifecycleError("Der ausdrücklich angegebene OCEAN-Workspace fehlt.") from exc
+        raise LifecycleError("Der ausdrücklich angegebene mile201-Workspace fehlt.") from exc
     if not workspace_root.is_dir():
-        raise LifecycleError("Der ausdrücklich angegebene OCEAN-Workspace ist kein Verzeichnis.")
-    state_root = _workspace_owned_path(workspace_root, workspace_root / "state", "BACH state")
-    catalog_root = _workspace_owned_path(workspace_root, state_root / "data" / "catalog", "BACH catalog")
-    module_root = _workspace_owned_path(workspace_root, catalog_root / ".MODULES", "BACH module catalog")
+        raise LifecycleError("Der ausdrücklich angegebene mile201-Workspace ist kein Verzeichnis.")
+    state_root = _workspace_owned_path(workspace_root, workspace_root / "state", "mile200 state")
+    catalog_root = _workspace_owned_path(workspace_root, state_root / "data" / "catalog", "mile200 catalog")
+    module_root = _workspace_owned_path(workspace_root, catalog_root / ".MODULES", "mile200 module catalog")
     module_root.mkdir(parents=True, exist_ok=True)
-    _workspace_owned_path(workspace_root, module_root, "BACH module catalog")
+    _workspace_owned_path(workspace_root, module_root, "mile200 module catalog")
     destination = _workspace_owned_path(
-        workspace_root, module_root / "modules.catalog.json", "BACH module catalog file",
+        workspace_root, module_root / "modules.catalog.json", "mile200 module catalog file",
     )
     _write_json_atomic(destination, catalog)
-    _workspace_owned_path(workspace_root, destination, "BACH module catalog file")
+    _workspace_owned_path(workspace_root, destination, "mile200 module catalog file")
     return destination
 
 
@@ -1445,11 +1445,11 @@ def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtim
             timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise LifecycleError("Der isolierte BACH-Python-Interpreter ist nicht ausführbar.") from exc
+        raise LifecycleError("Der isolierte mile200-Python-Interpreter ist nicht ausführbar.") from exc
     if proc.returncode != 0:
         diagnostic = (proc.stderr.strip() or proc.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
         raise LifecycleError(
-            "BACH kann nicht starten: der deklarierte Workspace-Python benötigt installierte, "
+            "mile200 kann nicht starten: der deklarierte Workspace-Python benötigt installierte, "
             f"geprüfte FastAPI-/HTTPX-/Uvicorn-Abhängigkeiten ({diagnostic})."
         )
 
@@ -1715,7 +1715,7 @@ def _runtime_spec_for_provider(
         )
     if provider.id == "mile201":
         return _mile201_runtime_spec(provider, components, workspace, host, port)
-    raise LifecycleError(f"Für runtime.host {provider.id!r} ist noch kein OCEAN-Laufzeitadapter registriert.")
+    raise LifecycleError(f"Für runtime.host {provider.id!r} ist noch kein mile201-Laufzeitadapter registriert.")
 
 
 def _read_json(path: Path, *, missing: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1726,7 +1726,7 @@ def _read_json(path: Path, *, missing: dict[str, Any] | None = None) -> dict[str
         except PermissionError as exc:
             if attempt == JSON_READ_ATTEMPTS - 1:
                 raise LifecycleError(
-                    f"Lokaler OCEAN-Status ist nicht lesbar: {path}: {exc}", exit_code=3
+                    f"Lokaler mile201-Status ist nicht lesbar: {path}: {exc}", exit_code=3
                 ) from exc
             # Atomic state replacement can briefly deny a concurrent reader on Windows.
             # Retry only that transient condition; all other read/JSON failures stay closed.
@@ -1735,10 +1735,10 @@ def _read_json(path: Path, *, missing: dict[str, Any] | None = None) -> dict[str
             if missing is not None and isinstance(exc, FileNotFoundError):
                 return missing
             raise LifecycleError(
-                f"Lokaler OCEAN-Status ist nicht lesbar: {path}: {exc}", exit_code=3
+                f"Lokaler mile201-Status ist nicht lesbar: {path}: {exc}", exit_code=3
             ) from exc
     if not isinstance(value, dict):
-        raise LifecycleError(f"Lokaler OCEAN-Status ist kein JSON-Objekt: {path}", exit_code=3)
+        raise LifecycleError(f"Lokaler mile201-Status ist kein JSON-Objekt: {path}", exit_code=3)
     return value
 
 
@@ -1752,15 +1752,15 @@ def _read_json_snapshot(path: Path) -> tuple[dict[str, Any], bytes]:
         except PermissionError as exc:
             if attempt == JSON_READ_ATTEMPTS - 1:
                 raise LifecycleError(
-                    f"Lokaler OCEAN-Status ist nicht lesbar: {path}: {exc}", exit_code=3
+                    f"Lokaler mile201-Status ist nicht lesbar: {path}: {exc}", exit_code=3
                 ) from exc
             time.sleep(JSON_READ_RETRY_SECONDS)
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise LifecycleError(
-                f"Lokaler OCEAN-Status ist nicht lesbar: {path}: {exc}", exit_code=3
+                f"Lokaler mile201-Status ist nicht lesbar: {path}: {exc}", exit_code=3
             ) from exc
     if not isinstance(value, dict):
-        raise LifecycleError(f"Lokaler OCEAN-Status ist kein JSON-Objekt: {path}", exit_code=3)
+        raise LifecycleError(f"Lokaler mile201-Status ist kein JSON-Objekt: {path}", exit_code=3)
     return value, raw
 
 
@@ -1779,7 +1779,7 @@ def _control_request(state: dict[str, Any], action: str, timeout: float = 2.0) -
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except (OSError, urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as exc:
-        raise LifecycleError(f"Authentifizierter OCEAN-Kontrollkanal nicht erreichbar: {exc}", exit_code=3) from exc
+        raise LifecycleError(f"Authentifizierter mile201-Kontrollkanal nicht erreichbar: {exc}", exit_code=3) from exc
 
 
 def _health(health_url: str, timeout: float = 1.0) -> bool:
@@ -1817,9 +1817,9 @@ def _assert_runtime_start_available(workspace: Path, *, host: str, port: int) ->
     becomes occupied while Resolve/Verify/Fetch/Activate is running.
     """
     if host not in {"127.0.0.1", "localhost"}:
-        raise LifecycleError("OCEAN Full Dev bindet in diesem Bauabschnitt ausschließlich an Loopback.")
+        raise LifecycleError("mile201 Full Dev bindet in diesem Bauabschnitt ausschließlich an Loopback.")
     if not isinstance(port, int) or not 1 <= port <= 65535:
-        raise LifecycleError(f"Ungültiger OCEAN-Port: {port}", exit_code=2)
+        raise LifecycleError(f"Ungültiger mile201-Port: {port}", exit_code=2)
 
     state_path = workspace / RUNTIME_STATE
     if state_path.exists():
@@ -1827,7 +1827,7 @@ def _assert_runtime_start_available(workspace: Path, *, host: str, port: int) ->
         if existing.get("status") == "running":
             try:
                 if _control_request(existing, "status").get("status") == "running":
-                    raise LifecycleError("In dieser Sandbox läuft bereits eine OCEAN-Laufzeit.")
+                    raise LifecycleError("In dieser Sandbox läuft bereits eine mile201-Laufzeit.")
             except LifecycleError as exc:
                 if "läuft bereits" in str(exc):
                     raise
@@ -1856,7 +1856,7 @@ def _assert_runtime_start_available(workspace: Path, *, host: str, port: int) ->
                     ) from exc
     if _tcp_endpoint_open(host, port):
         raise LifecycleError(
-            f"Der angeforderte OCEAN-Port {host}:{port} ist bereits belegt; Start abgebrochen."
+            f"Der angeforderte mile201-Port {host}:{port} ist bereits belegt; Start abgebrochen."
         )
 
 
@@ -1886,7 +1886,7 @@ def _start_lock(workspace: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise LifecycleError(
-                "In dieser Sandbox läuft bereits ein OCEAN-Start; kein zweiter Prozess wird gestartet."
+                "In dieser Sandbox läuft bereits ein mile201-Start; kein zweiter Prozess wird gestartet."
             ) from exc
         yield
     finally:
@@ -2101,7 +2101,7 @@ def _start_runtime_locked(
         else f"siehe {runtime_log}"
     )
     raise LifecycleError(
-        f"OCEAN-Laufzeit erreichte innerhalb von {startup_timeout:g}s keinen grünen Health-Status; "
+        f"mile201-Laufzeit erreichte innerhalb von {startup_timeout:g}s keinen grünen Health-Status; "
         f"{child_diagnosis}; Supervisor-Log: {supervisor_log}."
     )
 
@@ -2228,7 +2228,7 @@ def up_from_paths(
             desktop_package_identity.get("schema") != "ellmos.ocean-desktop-package.v1"
             or not re.fullmatch(r"[0-9a-f]{64}", desktop_package_identity.get("fingerprint", ""))
         ):
-            raise LifecycleError("Die Ocean-Desktop-Paketidentität ist ungültig.", exit_code=3)
+            raise LifecycleError("Die mile201-Desktop-Paketidentität ist ungültig.", exit_code=3)
         install["desktop_package"] = dict(desktop_package_identity)
     _write_json_atomic(workspace / INSTALL_STATE, install)
     install_bytes = (workspace / INSTALL_STATE).read_bytes()
@@ -2313,12 +2313,12 @@ def _start_installed_runtime_impl(
     install_path = workspace / INSTALL_STATE
     install, install_bytes = _read_json_snapshot(install_path)
     if install.get("schema") != "ellmos.open-ocean-install-state.v1":
-        raise LifecycleError("Die Sandbox enthält keinen unterstützten OCEAN-Installationsstand.", exit_code=3)
+        raise LifecycleError("Die Sandbox enthält keinen unterstützten mile201-Installationsstand.", exit_code=3)
     plan = install.get("plan") or {}
     transaction = plan.get("transaction") or {}
     components = transaction.get("components")
     if not isinstance(components, list):
-        raise LifecycleError("Der installierte OCEAN-Stand enthält keine Komponentenauflösung.", exit_code=3)
+        raise LifecycleError("Der installierte mile201-Stand enthält keine Komponentenauflösung.", exit_code=3)
 
     install_binding = binding_for_runtime(install, install_bytes, workspace)
     runtime_launch = install.get("runtime_launch")
@@ -2343,7 +2343,7 @@ def _start_installed_runtime_impl(
     except (TypeError, ValueError) as exc:
         raise LifecycleError("Die installierte Runtime enthält keinen gültigen Port.", exit_code=3) from exc
     if not 1 <= selected_port <= 65535:
-        raise LifecycleError(f"Ungültiger OCEAN-Port: {selected_port}", exit_code=2)
+        raise LifecycleError(f"Ungültiger mile201-Port: {selected_port}", exit_code=2)
 
     live = status_for_workspace(workspace)
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
@@ -2351,7 +2351,7 @@ def _start_installed_runtime_impl(
         expected_base = f"http://{selected_host}:{selected_port}"
         if not current_url.startswith(expected_base):
             raise LifecycleError(
-                "OCEAN läuft bereits an einem anderen Endpunkt; vor einem Portwechsel zuerst 'ocean down' ausführen."
+                "mile201 läuft bereits an einem anderen Endpunkt; vor einem Portwechsel zuerst 'ocean down' ausführen."
             )
         return {
             "schema": "ellmos.open-ocean-lifecycle-start.v1",
@@ -2479,7 +2479,7 @@ def user_add_for_workspace(
 
     live = status_for_workspace(workspace)
     if live["runtime"]["control"] != "running" or live["runtime"]["health"] != "ok":
-        raise LifecycleError("Benutzer können nur für eine aktive, gesunde OCEAN-Laufzeit angelegt werden.")
+        raise LifecycleError("Benutzer können nur für eine aktive, gesunde mile201-Laufzeit angelegt werden.")
     spec = _read_json(workspace / RUNTIME_SPEC)
     runtime_id = str(spec.get("runtime_id") or "")
     runtime_env = spec.get("env") or {}

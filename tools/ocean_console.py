@@ -82,7 +82,7 @@ def handle_agents(client: OceanApiClient, args: argparse.Namespace) -> int:
             "error": "❌ ERROR · FEHLER",
         }
 
-        print(f"\nOCEAN Agenten ({len(agents)} gesamt):")
+        print(f"\nmile201 Agenten ({len(agents)} gesamt):")
         print("=" * 78)
         for grp_key in ("running", "ready", "paused", "error"):
             items = groups.get(grp_key, [])
@@ -164,7 +164,7 @@ def handle_sessions(client: OceanApiClient, args: argparse.Namespace) -> int:
             return 0
 
         sessions = data.get("sessions", []) if isinstance(data, dict) else data
-        print(f"\nOCEAN Sessions ({len(sessions)} von {data.get('total', len(sessions))}):")
+        print(f"\nmile201 Sessions ({len(sessions)} von {data.get('total', len(sessions))}):")
         print("=" * 84)
         print(f"{'ID':<8} {'ERSTELLT':<20} {'QUELLE':<10} {'MSGS':<6} {'NAME / CHAT-ID'}")
         print("-" * 84)
@@ -250,7 +250,7 @@ def handle_tasks(client: OceanApiClient, args: argparse.Namespace) -> int:
             return 0
 
         tasks = data.get("tasks", []) if isinstance(data, dict) else data
-        print(f"\nOCEAN Tasks ({len(tasks)} Einträge):")
+        print(f"\nmile201 Tasks ({len(tasks)} Einträge):")
         print("=" * 80)
         print(f"{'ID':<6} {'STATUS':<12} {'PRIO':<6} {'TITEL':<38} {'ZUGEWIESEN'}")
         print("-" * 80)
@@ -339,7 +339,7 @@ def handle_tasks(client: OceanApiClient, args: argparse.Namespace) -> int:
 # =============================================================================
 
 HELP_TEXT = """
-Verfügbare Slash-Befehle in der OCEAN-Konsole:
+Verfügbare Slash-Befehle in der mile201-Konsole:
   /agent <id>         Wechselt den aktiven Agenten oder Worker
   /sessions [limit]   Listet gespeicherte Sessions des aktuellen Agenten
   /load <snapshot_id> Lädt ein gespeichertes Session-Transkript in die Konsole
@@ -348,7 +348,7 @@ Verfügbare Slash-Befehle in der OCEAN-Konsole:
   /tools [on|off]     Schaltet die Anzeige von Tool-Aufrufen ein oder aus
   /status             Zeigt Detailstatus und Modellbindung des aktuellen Agenten
   /new                Startet einen frischen Direkt-Chat-Strang
-  /exit | /quit       Beendet die OCEAN-Konsole
+  /exit | /quit       Beendet die mile201-Konsole
   /help               Zeigt diese Hilfe an
 """
 
@@ -415,7 +415,7 @@ def handle_chat(client: OceanApiClient, args: argparse.Namespace) -> int:
     # 2. Interactive REPL Mode
     hist_file = _init_history()
     print("\n" + "=" * 65)
-    print("🌊 OCEAN Interactive Console")
+    print("🌊 mile201 Interactive Console")
     print(f"Host:    {client.base_url}")
     print(f"Agent:   {agent_id}")
     print(f"Chat-ID: {chat_id}")

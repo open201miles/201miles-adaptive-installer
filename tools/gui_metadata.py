@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Shared, non-secret GUI metadata for both Ocean consumer entry points.
+"""Shared, non-secret GUI metadata for both mile201 consumer entry points.
 
 Serving metadata is not proof of a native task backend, its storage, or its
 authority. Until that binding has a verified observer, report it as unknown.
@@ -11,17 +11,17 @@ from datetime import datetime, timezone
 BRAND_SCHEMA = "ellmos-system-gui.brand.v1"
 ORIGIN_SCHEMA = "ellmos-system-gui.backend-origin.v1"
 DEFAULT_BRAND = {
-    "schema": BRAND_SCHEMA, "label": "Ocean", "product": "Open Ocean",
-    "logo_text": "OCEAN", "logo_path": None, "theme": "ocean",
+    "schema": BRAND_SCHEMA, "label": "mile201", "product": "mile201",
+    "logo_text": "MILE201", "logo_path": None, "theme": "ocean",
     "entry_point": "open-ocean", "edition": "ocean",
-    "subtitle": None, "foreground_product": "Open Ocean",
+    "subtitle": None, "foreground_product": "mile201",
 }
 BACH_ON_OCEAN_BRAND = {
-    "schema": BRAND_SCHEMA, "label": "Ocean · BACH", "product": "Open Ocean",
-    "logo_text": "OCEAN · BACH", "logo_path": None, "theme": "ocean-bach",
+    "schema": BRAND_SCHEMA, "label": "mile201 · mile200", "product": "mile201",
+    "logo_text": "MILE201 · MILE200", "logo_path": None, "theme": "ocean-bach",
     "entry_point": "bach", "edition": "bach",
-    "subtitle": "BACH — a curated edition of Ocean",
-    "foreground_product": "Open Ocean",
+    "subtitle": "mile200 — a curated edition of mile201",
+    "foreground_product": "mile201",
 }
 
 
@@ -67,8 +67,8 @@ ONBOARDING_PRIORITY_STAGES = (
     {
         "priority": 4,
         "stage_id": "extensions_plugins_mcps_skills",
-        "title_de": "4. Ausdehnung (Rinnsal ↔ BACH ↔ Meer), Plugins, weitere MCPs & Skills",
-        "title_en": "4. Extent (Rinnsal ↔ BACH ↔ Meer), Plugins, Additional MCPs & Skills",
+        "title_de": "4. Ausdehnung (Rinnsal ↔ mile200 ↔ Meer), Plugins, weitere MCPs & Skills",
+        "title_en": "4. Extent (Rinnsal ↔ mile200 ↔ Meer), Plugins, Additional MCPs & Skills",
         "items": ("extent_profile", "plugins", "additional_mcps", "skills", "domain_bundles"),
     },
 )
@@ -77,9 +77,10 @@ ONBOARDING_PRIORITY_STAGES = (
 def resolve_entry_point_brand(entry_point: str = "open-ocean") -> dict:
     """Resolve GUI brand contract based on user installation/entry point.
 
-    - 'open-ocean' (or 'ocean'): Pure Ocean branding without BACH branding.
-    - 'bach': BACH branding where Ocean stands in the foreground of the GUI
-      and BACH is presented as a curated version/form of Ocean.
+    - 'open-ocean' (or 'ocean'): Pure mile201 branding without mile200 branding.
+    - 'bach': mile200 branding where mile201 stands in the foreground of the GUI
+      and mile200 is presented as a curated version/form of mile201.
+    The entry-point names and the theme/edition values stay as wire identifiers.
     """
     normalized = (entry_point or "open-ocean").strip().lower()
     if normalized in ("bach", "ellmos-ai/bach", "bach-edition"):

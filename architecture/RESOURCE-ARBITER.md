@@ -2,13 +2,13 @@
 
 *[Deutsch](STECKPLATZVERTEILER.md)*
 
-Status: offline core and injected adapter contracts. This is not live BACH-IN, production resource admission, a new queue, task migration or a release. The hybrid architecture was chosen by the owner on 2026-10-13; configuration and rollout are separate steps.
+Status: offline core and injected adapter contracts. This is not live mile200-IN, production resource admission, a new queue, task migration or a release. The hybrid architecture was chosen by the owner on 2026-10-13; configuration and rollout are separate steps.
 
 ## Contracts and ownership
 
 A **ResourceSocket** is a large RAM/CPU consumer. A **SlotRequest** is a user/job attached to that socket. The **torch** is exactly one active socket and its active slot per host. Other small work and operating-system processes remain outside this first seam. No hard-coded large-resource threshold is inferred.
 
-`ocean_resources.HostLocalArbiter` owns the admission state. Every cooperating client on a host must use the same configured host identity and local state directory. `HostWriterAuthority` requires an explicit existing absolute directory, refuses OneDrive/UNC and linked paths, and uses a nonblocking OS lock. This is a cooperative writer boundary, not a security sandbox against another process that can replace the directory or choose a different configuration. Its writer journal is separate from BACH's Polarstern task writer lease (`resource_lease.py` / migration 053); that lease and BACH databases are untouched.
+`ocean_resources.HostLocalArbiter` owns the admission state. Every cooperating client on a host must use the same configured host identity and local state directory. `HostWriterAuthority` requires an explicit existing absolute directory, refuses OneDrive/UNC and linked paths, and uses a nonblocking OS lock. This is a cooperative writer boundary, not a security sandbox against another process that can replace the directory or choose a different configuration. Its writer journal is separate from mile200's Polarstern task writer lease (`resource_lease.py` / migration 053); that lease and mile200 databases are untouched.
 
 Grant generation plus a fresh writer-session identity fence callbacks. An active reservation is recorded in a checksummed, fsynced journal on the locked inode. An unresolved or malformed journal refuses a new arbiter after restart. There is no automated recovery or TTL-based release. In-session requests, events and checkpoint references are held in memory; the application owns durable job/checkpoint storage. Production restart recovery remains a gate.
 
@@ -26,9 +26,9 @@ Grant generation plus a fresh writer-session identity fence callbacks. An active
 
 Fairness permits at most three consecutive interactive grants while background work waits, then serves a background slot; priority and FIFO apply within each class. This bounds grant order, **not wall-clock chat latency**, because an active executor must reach a safe checkpoint. Policy durations are configurable; the core installs no polling service. A user override selects a waiting request with a reason and bounded expiry, and is recorded. Production override authentication/UI and automatic idle-time scheduling remain separate gates.
 
-`BACHFacade` is an immutable injected executor map, not a BACH runtime import. `request_from_task` preserves `required_model` and `assigned_slot`, checks an exact `HybridPlannerPointer` and never claims/edits a real task. `ComputeExecutorAdapter` exposes start/checkpoint/stop/readback callbacks without discovering queues. No existing jobs are copied.
+`BACHFacade` is an immutable injected executor map, not a mile200 runtime import. `request_from_task` preserves `required_model` and `assigned_slot`, checks an exact `HybridPlannerPointer` and never claims/edits a real task. `ComputeExecutorAdapter` exposes start/checkpoint/stop/readback callbacks without discovering queues. No existing jobs are copied.
 
-`ModelSocketInferenceAdapter` preserves the existing `model_target` fields (`socket_id`, `binding_id`, `agent_id`, `backend`, `model`) and async `HostInferenceGate.turn` API. It checks the current resource grant before and within the native gate. It neither replaces the inference gate nor loads/unloads a model. Model residency, same-model reuse and native BACH wiring are unaccepted live adapters.
+`ModelSocketInferenceAdapter` preserves the existing `model_target` fields (`socket_id`, `binding_id`, `agent_id`, `backend`, `model`) and async `HostInferenceGate.turn` API. It checks the current resource grant before and within the native gate. It neither replaces the inference gate nor loads/unloads a model. Model residency, same-model reuse and native mile200 wiring are unaccepted live adapters.
 
 ## API, manifest and CLI
 
@@ -45,6 +45,6 @@ Tests include a real owned 1 MiB dummy child with durable checkpoint readback, c
 
 ## Remaining gates
 
-Independent review; profiled and authorized real adapters; measured capacity/system reserve; application-safe checkpoint and verified model unload/process-tree exit; BACH-IN and legacy routing fixtures; restart reconciliation; authenticated override and idle/deadline scheduling; native GUI integration if needed; pinned recipe/consumer projection; controlled live acceptance. No service installation, production queue write, model call, release or cutover is included.
+Independent review; profiled and authorized real adapters; measured capacity/system reserve; application-safe checkpoint and verified model unload/process-tree exit; mile200-IN and legacy routing fixtures; restart reconciliation; authenticated override and idle/deadline scheduling; native GUI integration if needed; pinned recipe/consumer projection; controlled live acceptance. No service installation, production queue write, model call, release or cutover is included.
 
 Primary OS-lock contracts: [Python fcntl](https://docs.python.org/3/library/fcntl.html#fcntl.flock), [Python msvcrt](https://docs.python.org/3/library/msvcrt.html#msvcrt.locking). These document locking primitives, not an independent host security guarantee.

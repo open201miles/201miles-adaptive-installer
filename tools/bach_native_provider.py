@@ -28,7 +28,7 @@ class BachNativeProvider:
 
     def __init__(self, app: Any):
         if app is None or not callable(app):
-            raise ValueError("a BACH ASGI application is required")
+            raise ValueError("a mile200 ASGI application is required")
         self._app = app
 
     @staticmethod
@@ -55,14 +55,14 @@ class BachNativeProvider:
             try:
                 body = response.json()
             except ValueError:
-                raise BridgeUnavailable("BACH native API returned a non-JSON response") from None
+                raise BridgeUnavailable("mile200 native API returned a non-JSON response") from None
             if not isinstance(body, (dict, list)):
-                raise BridgeUnavailable("BACH native API returned an invalid response")
+                raise BridgeUnavailable("mile200 native API returned an invalid response")
             return NativeResponse(response.status_code, body)
         except BridgeUnavailable:
             raise
         except Exception as exc:
-            raise BridgeUnavailable("BACH native ASGI provider is unavailable") from exc
+            raise BridgeUnavailable("mile200 native ASGI provider is unavailable") from exc
 
     async def slots(self, request) -> NativeResponse:
         return await self._request(request, "GET", "/api/system/core-agents")

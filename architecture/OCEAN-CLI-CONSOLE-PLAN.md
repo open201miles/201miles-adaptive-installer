@@ -1,4 +1,4 @@
-# OCEAN API + CLI Konsole (`ocean console` / `ocean chat`) — Architektur- & Umsetzungsplan
+# mile201 API + CLI Konsole (`ocean console` / `ocean chat`) — Architektur- & Umsetzungsplan
 
 **Status:** Planung angelegt (2026-11-09)
 **Bezug:** Regel 4 (`API + CLI + GUI` — Dual-Bedienbarkeit für Menschen und LLMs), analog zu `bach` CLI, `claude` (Claude Code) und `agy` (Antigravity CLI).
@@ -7,9 +7,9 @@
 
 ## 1. Zielbild & Grundprinzip (Dual API + CLI Contract)
 
-Jede Funktion der OCEAN-Konsole wird gleichzeitig über zwei synchronisierte Wege bereitgestellt:
+Jede Funktion der mile201-Konsole wird gleichzeitig über zwei synchronisierte Wege bereitgestellt:
 
-1. **Lokale HTTP/JSON-API** auf dem laufenden OCEAN-/BACH-Runtime-Server (Standardport `8810` bzw. `8000` im BACH-Core) mit identischen Request-/Response-Schemata für Web-GUI (`ellmos-system-gui`), CLI und andere Agenten.
+1. **Lokale HTTP/JSON-API** auf dem laufenden mile201-/mile200-Runtime-Server (Standardport `8810` bzw. `8000` im mile200-Core) mit identischen Request-/Response-Schemata für Web-GUI (`ellmos-system-gui`), CLI und andere Agenten.
 2. **Kommandozeile & Interaktive Konsole (`ocean` CLI)** in `ocean.py` bzw. `tools/ocean_console.py`:
    - **Interaktiver REPL-/TUI-Modus** (`ocean chat` / `ocean console`) für Menschen im Terminal (mit Slash-Befehlen, Live-Tool-Ausgaben, Session-Wechsel und Agentenwahl).
    - **Nicht-interaktiver Single-Shot- & JSON-Modus** (`ocean chat --once "..." --json`, `ocean agents list --json`, `ocean sessions show <id> --json`) für LLMs, Skripte und Automationen.
@@ -133,7 +133,7 @@ Damit `ocean` sowohl lokal auf dem `mac-studio` als auch remote (z. B. via Tails
 1. **Basis-URL (`OCEAN_API_URL`):**
    - Explizites Flag `--url <http://...>` oder Umgebungsvariable `OCEAN_API_URL`.
    - Falls ein `--workspace` angegeben ist: liest `<workspace>/state/runtime.json` (`url` / `port`).
-   - Fallback lokal: prüft `http://127.0.0.1:8810` (OCEAN Default) und `http://127.0.0.1:8000` (BACH GUI Server).
+   - Fallback lokal: prüft `http://127.0.0.1:8810` (mile201 Default) und `http://127.0.0.1:8000` (mile200 GUI Server).
 2. **Device-/Control-Token (`OCEAN_API_TOKEN`):**
    - Umgebungsvariable `OCEAN_API_TOKEN` oder `BACH_CONTROL_API_TOKEN`.
    - Lokale Token-Dateien: `~/.ocean/device_token`, `~/.bach/gui_auth_token`, `~/.credentials/bach_control_api_token`.

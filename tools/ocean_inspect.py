@@ -133,12 +133,12 @@ def _provider_from_install(
     component_bindings: Path,
 ) -> tuple[Path, dict[str, Any], dict[str, Any], list[FileSnapshot]]:
     workspace = Path(workspace).expanduser().resolve()
-    install_snapshot = _snapshot(workspace / INSTALL_STATE, "OCEAN-Installationsstand")
+    install_snapshot = _snapshot(workspace / INSTALL_STATE, "mile201-Installationsstand")
     bindings_snapshot = _snapshot(component_bindings, "Komponenten-Binding")
-    install = _read_json_snapshot(install_snapshot, "OCEAN-Installationsstand")
+    install = _read_json_snapshot(install_snapshot, "mile201-Installationsstand")
     _read_json_snapshot(bindings_snapshot, "Komponenten-Binding")
     if install.get("schema") != "ellmos.open-ocean-install-state.v1":
-        raise InspectError("install-state-invalid", "Nicht unterstützter OCEAN-Installationsstand")
+        raise InspectError("install-state-invalid", "Nicht unterstützter mile201-Installationsstand")
     if not _same_path(install.get("workspace", ""), workspace):
         raise InspectError("install-state-invalid", "Installationsstand gehört zu einem anderen Workspace")
     try:
@@ -166,13 +166,13 @@ def _provider_from_install(
     plan = _required_object(
         install,
         "plan",
-        "OCEAN-Installationsstand.plan",
+        "mile201-Installationsstand.plan",
         code="install-state-invalid",
     )
     transaction = _required_object(
         plan,
         "transaction",
-        "OCEAN-Installationsstand.plan.transaction",
+        "mile201-Installationsstand.plan.transaction",
         code="install-state-invalid",
     )
     components = transaction.get("components")

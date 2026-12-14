@@ -284,7 +284,7 @@ def main() -> int:
 
     print(
         "memory-task-transit check: PASSED "
-        "(schema+fixture conformance, not equivalence with a live BACH working-memory row)"
+        "(schema+fixture conformance, not equivalence with a live mile200 working-memory row)"
     )
     return 0
 
