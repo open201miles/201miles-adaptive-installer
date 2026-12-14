@@ -84,6 +84,8 @@ ALLOWED_CODE = (
     # with the next regeneration against a BACH checkout, not by hand.
     r"carrier for the BACH contract",
     r"state migration, BACH delegation",
+    # Compared against the committed k9 contract data (architecture/session-checkpoint-capability.v1.json).
+    r"No Ocean restore adapter is implemented\.",
 )
 RETIRED_CODE = (
     re.compile(r"\bOpen[- ]Ocean\b"),

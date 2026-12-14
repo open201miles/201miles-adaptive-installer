@@ -165,7 +165,7 @@ def validate_specs(contract: dict[str, Any], repo_root: Path) -> list[str]:
         (item for item in checkpoint.get("operation_mapping", []) if item.get("bach_operation") == "load"),
         {},
     )
-    if "No mile201 restore adapter is implemented." not in load_mapping.get("adapter_work", ""):
+    if "No Ocean restore adapter is implemented." not in load_mapping.get("adapter_work", ""):
         problems.append("session-checkpoint load mapping must retain the missing-adapter boundary")
     return problems
 
