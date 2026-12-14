@@ -1,11 +1,11 @@
-[![Illustriertes Open-Ocean-Banner mit rotem Play-Zeichen; anklicken, um das YouTube-Video anzusehen](assets/ocean-film-player.svg)](https://youtu.be/S-oiYUg4GLA)
+[![Illustriertes Video-Banner mit rotem Play-Zeichen; anklicken, um das YouTube-Video anzusehen](assets/ocean-film-player.svg)](https://youtu.be/S-oiYUg4GLA)
 
-# open-ocean
+# 201miles-adaptive-installer
 
-**Free the ocean.**
+**Jenseits von Meile 200 ist das Meer frei.**
 
 Ein lokaler, prüfbarer Installer, der KI-Agentensysteme aus deklarativen Rezepten zusammensetzt —
-das kostenlose Community-System des ellmos-Ökosystems.
+der adaptive Installer von mile201, dem kostenlosen Community-System des open201miles-Ökosystems.
 
 *[English](README.md)*
 
@@ -23,7 +23,7 @@ beschreibt gepinnte Astro-Releases, native Leseadapter und offene Laufzeitabnahm
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![LLM Ready](https://img.shields.io/badge/LLM--Ready-llms.txt-orange.svg)](llms.txt)
 [![Changelog](https://img.shields.io/badge/changelog-v0.1.2-orange.svg)](CHANGELOG.md)
-[![ellmos](https://img.shields.io/badge/ellmos-community%20full%20system-4b5563.svg)](https://github.com/ellmos-ai)
+[![open201miles](https://img.shields.io/badge/open201miles-community%20full%20system-4b5563.svg)](https://github.com/open201miles)
 [![open-bricks](https://img.shields.io/badge/open--bricks-ecosystem-0284c7.svg)](https://github.com/open-bricks)
 
 > **Schnellnavigation:**
@@ -51,7 +51,7 @@ beschreibt gepinnte Astro-Releases, native Leseadapter und offene Laufzeitabnahm
 
 ## Was es ist
 
-open-ocean liest **Rezepte** — Bundle-Manifeste aus dem öffentlichen Repository
+Der adaptive Installer liest **Rezepte** — Bundle-Manifeste aus dem öffentlichen Repository
 [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) — und macht daraus eine lauffähige
 lokale Installation. Jede Komponente wird vor dem ersten Schreibzugriff gegen einen
 SHA-256-Pin geprüft, in einen isolierten Arbeitsordner gelegt, dort aktiviert und so
@@ -62,8 +62,8 @@ protokolliert, dass sich die ganze Installation exakt zurückrollen lässt.
 - **Fail-Closed** — eine Hash-Abweichung stoppt den Lauf vor dem ersten Schreibzugriff.
 - **Umkehrbar** — jede Änderung wird protokolliert und in umgekehrter Reihenfolge zurückgenommen.
 
-open-ocean ist der offene Teil des größeren ellmos-Systems. Einige Teile dieses Systems sind
-privat oder kommerziell und nicht in diesem Repository enthalten.
+Der adaptive Installer ist der offene Teil des größeren mile201-Systems. Einige Teile dieses Systems
+sind privat oder kommerziell und nicht in diesem Repository enthalten.
 
 ---
 
@@ -75,14 +75,14 @@ zusammenhängen:
 | Begriff | Was es ist |
 |---|---|
 | **Strom / Wasser** | die Arbeit selbst — Daten, Aufgaben und Ergebnisse, die durch alles fließen |
-| **Bach / Rinnsal** | die gewachsenen Ströme: [BACH](https://github.com/ellmos-ai/bach), das ursprüngliche persönliche Gesamtsystem, und [Rinnsal](https://github.com/ellmos-ai/rinnsal), sein schlanker Nachfolger |
+| **Bach / Rinnsal** | die gewachsenen Ströme: [mile200](https://github.com/ellmos-ai/bach) (früher BACH), das ursprüngliche persönliche Gesamtsystem, und [Rinnsal](https://github.com/ellmos-ai/rinnsal), sein schlanker Nachfolger |
 | **Wasserleitungen** | dasselbe Wasser, gezähmt und modularisiert — wiederverwendbare Module und Bundles |
 | **Wasserfall** | die deklarative Quelle: die Rezepte und Kataloge, aus denen alles gebaut wird |
-| **Ozean** | wo die Ströme ankommen; die Linie verläuft Bach → Rinnsal → Ozean |
-| **open-ocean** | der Teil des Ozeans, der allen gehört — dieses Repository |
+| **Hohe See** | wo die Ströme ankommen, jenseits von Meile 200: mile201; die Linie verläuft mile200 → Rinnsal → mile201 |
+| **open201miles** | der Teil der hohen See, der allen gehört; dieses Repository ist sein adaptiver Installer |
 
 Aus dem Bild folgt eine Regel: Umbauen ändert das Bett, nie das Wasser. Wer eine Fähigkeit
-aus BACH in Module verlegt, muss erhalten, was sie tut.
+aus mile200 in Module verlegt, muss erhalten, was sie tut.
 
 ---
 
@@ -206,7 +206,7 @@ und gehören nicht mehr zu den öffentlichen Garantien.
 
 ## 📦 Download, Geführte Installation & Skalierung (`Rinnsal ↔ BACH ↔ Meer`)
 
-Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entscheidet, wird direkt aus der README zum **ELLMOS / Ocean Installer (`ellmos-installer`)** und zur aktuellen installierbaren Version für sein Betriebssystem geleitet:
+Wer nach **mile201** (oder seinem Altcode **mile200**, früher BACH) sucht und sich für die Installation entscheidet, wird direkt aus der README zum **201miles adaptive installer** (Modul-ID `ellmos-installer`) und zur aktuellen installierbaren Version für sein Betriebssystem geleitet:
 
 | Betriebssystem | Primärer nativer OS-Installer | Optionaler App-Store-Kanal (Zusatzservice) |
 |---|---|---|
@@ -219,19 +219,19 @@ Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entschei
    - **Stufe 2 — Wichtige System-MCPs, Berechtigungs- & Autoritätseinstellungen:** Zentrale System-MCPs (**`ellmos-filecommander`**, **`ellmos-controlcenter-mcp`**, `codecommander`, `homebase`) sowie Arbeitsbaum-Zugriffsbereich (`sandbox | ocean | free`), Review-Modus und 5-stufige Eskalationsleiter einstellen.
    - **Stufe 3 — Connectoren:** **Telegram**, **WhatsApp**, **Discord** und **E-Mail-Bridge** direkt verbinden.
    - **Stufe 4 — Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`), Plugins, weitere MCPs & Skills:** Individuelle Modul-Ausdehnung sowie optionale Plugins, MCPs und Skills auswählen.
-2. **Bestandteile jederzeit nachinstallieren oder deinstallieren:** Dein Ocean bleibt jederzeit anpassbar. Über den Installer oder direkt aus der **System-GUI (`ellmos-system-gui`)** lassen sich Bestandteile (Module, Bundles, Skills) später jederzeit **nachinstallieren oder rückstandslos deinstallieren**.
-3. **Einstiegsabhängiges Branding (`open-ocean` vs. `bach`):**
-   - **Einstieg über `open-ocean`:** Du erhältst das reine **Ocean-Branding** in der System-GUI (`resolve_entry_point_brand("open-ocean")`) — das BACH-Branding entfällt vollständig.
-   - **Einstieg über `bach`:** Du erhältst das **BACH-Branding**, bei dem **Ocean ebenfalls im Vordergrund der GUI steht**, BACH jedoch als kuratierte Version/Ausprägungsform von Ocean dargestellt wird (*„BACH — eine kuratierte Edition von Ocean"*, `resolve_entry_point_brand("bach")`).
+2. **Bestandteile jederzeit nachinstallieren oder deinstallieren:** Dein mile201 bleibt jederzeit anpassbar. Über den Installer oder direkt aus der **System-GUI (`ellmos-system-gui`)** lassen sich Bestandteile (Module, Bundles, Skills) später jederzeit **nachinstallieren oder rückstandslos deinstallieren**.
+3. **Einstiegsabhängiges Branding (`open-ocean` vs. `bach`):** Die Einstiege behalten ihre alten Namen, und der Branding-Auflöser liefert die alten Wire-Bezeichnungen (`Ocean`, `Ocean · BACH`), bis Menschentext und Wire-Werte getrennt sind.
+   - **Einstieg über `open-ocean`:** Du erhältst das reine **mile201-Branding** in der System-GUI (`resolve_entry_point_brand("open-ocean")`) — das mile200-Branding entfällt vollständig.
+   - **Einstieg über `bach`:** Du erhältst das **mile200-Branding**, bei dem **mile201 ebenfalls im Vordergrund der GUI steht**, mile200 jedoch als kuratierte Edition von mile201 dargestellt wird (Wire-Untertitel `BACH — a curated edition of Ocean`, `resolve_entry_point_brand("bach")`).
 
 ### Zwei-Achsen-Modell: Individuelle Ausdehnung vs. Berechtigungs- & Systemstufen
 
-- **Achse 1 — Individuelle Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`):** Das öffentliche Ocean besitzt eine ausgewogene Standard-Ausdehnung an Modulen. Indem Module und Bundles abgewählt oder hinzugenommen werden, erhält jeder Nutzer sein individuelles Ocean:
+- **Achse 1 — Individuelle Ausdehnung (`Rinnsal ↔ BACH ↔ Meer`):** Das öffentliche mile201 besitzt eine ausgewogene Standard-Ausdehnung an Modulen. Indem Module und Bundles abgewählt oder hinzugenommen werden, erhält jeder Nutzer sein individuelles mile201:
   - **Rinnsal:** Schlanker Minimal-Ausbau (z. B. nur Gedächtnis- und Taskkern).
   - **BACH:** Kuratierter Alltags- und Desktop-Ausbau mit gemeinsamer GUI (`ellmos-system-gui`) für lokale und nicht-lokale Modelle.
   - **Meer:** Breit ausgebautes Mehrdomänen- und Multi-Agenten-System mit zahlreichen Fachbundles.
 - **Achse 2 — Berechtigungs- & Systemstufen (`ocean-installer` · `ocean-dev` · `ocean-admin`):**
-  - **`ocean-installer` (Installer-Zugangsstufe):** An den `ellmos-installer` gebundenes Berechtigungskonzept — der Installer erfüllt das Versprechen auf Zugang zum vollen Ocean, sofern berechtigt (für normale Nutzer alle öffentlichen Module; für berechtigte Personen zusätzlich nicht veröffentlichte Module über signierte `capability-grant.v1`-Grants).
+  - **`ocean-installer` (Installer-Zugangsstufe):** An den `ellmos-installer` gebundenes Berechtigungskonzept — der Installer erfüllt das Versprechen auf Zugang zum vollen mile201, sofern berechtigt (für normale Nutzer alle öffentlichen Module; für berechtigte Personen zusätzlich nicht veröffentlichte Module über signierte `capability-grant.v1`-Grants).
   - **`ocean-dev` (Entwickler- & Diagnose-Ausbau):** Durchaus öffentliche Entwickler-, Prüf- und Bau-Module (`system-explorer`, `system-auditor`, `system-gap-master`, `ellmos-tests`, `module-gate`), die ein normaler Nutzer im Standard-Ausbau nicht zwingend mitinstalliert.
   - **`ocean-admin` (Betreiber- & Cluster-Ausbau):** Lukas' Gesamtsystem mit dem Mac Studio als 24/7-Leader, Workstations, unveröffentlichten privaten Forschungs-/Fachmodulen und `.SYNC`.
 
@@ -239,7 +239,7 @@ Wer nach **Ocean** (oder **BACH**) sucht und sich für die Installation entschei
 
 ## 🧭 Kern-Governance: Identität & Autoritätsfluss, 3-Ursachen-Dokumentationsmodell & Transparente Entscheidungsverarbeitungsregeln
 
-Das Verhalten von **BACH** und **Ocean** wird durch **transparente, einsehbare und vom Nutzer einstellbare Entscheidungsverarbeitungsregeln (`decision_processing_rules`)** bestimmt. Nichts geschieht als Blackbox: Jede Autoritätsprüfung, jede Klassifikation einer Doku-Abweichung und jeder ausgelöste Aktionszweig erzeugt eine nachvollziehbare Regelspur (`decision_rule_trace`).
+Das Verhalten von **mile200** und **mile201** wird durch **transparente, einsehbare und vom Nutzer einstellbare Entscheidungsverarbeitungsregeln (`decision_processing_rules`)** bestimmt. Nichts geschieht als Blackbox: Jede Autoritätsprüfung, jede Klassifikation einer Doku-Abweichung und jeder ausgelöste Aktionszweig erzeugt eine nachvollziehbare Regelspur (`decision_rule_trace`).
 
 ### 1. Identität, 3-Stufen-Autoritäts-Tunneling & Schutz vor der „Autoritätswüste“
 
@@ -342,15 +342,15 @@ flowchart TD
 ```
 
 
-### 3. Boss- & Experten-Rollen in Ocean: Dual-Routing, Flexible Anbieter-Sockel & die 3-Tab-Agenten-Bibliothek (`ellmos.role-socket-catalog.v1`)
+### 3. Boss- & Experten-Rollen in mile201: Dual-Routing, Flexible Anbieter-Sockel & die 3-Tab-Agenten-Bibliothek (`ellmos.role-socket-catalog.v1`)
 
-In Ocean bleiben die bewährten BACH-**Boss-Agenten (Koordinatoren)** und **Domänen-Experten** als **anbieterunabhängige Rollen (`roles[]`)** mit **dualem Routing** und **flexiblem Anbieter-Sockel (`model_sockets` über `clutch` + `agents-heart`)** erhalten:
+In mile201 bleiben die bewährten mile200-**Boss-Agenten (Koordinatoren)** und **Domänen-Experten** als **anbieterunabhängige Rollen (`roles[]`)** mit **dualem Routing** und **flexiblem Anbieter-Sockel (`model_sockets` über `clutch` + `agents-heart`)** erhalten:
 
 - **Duales Routing (`semantic_umbrella_and_persona` + `deterministic_controlcenter_mcp`):**
   - **Semantisches Routing:** Umbrella-Skills (`projekt-pipeline-umbrella`, `therapie-umbrella`, `selbstmanagement` usw.) und `semantic-persona-routing` (`persona_router.py`) wählen kontextsensitiv die passende Koordinatoren-/Experten-Rolle samt Skill-Set.
   - **Deterministisches Routing:** `ellmos-controlcenter-mcp` (`controlcenter_resolve_semantic_route`, `controlcenter_switch_profile`) übernimmt das regelgebundene, deterministische Routing und Profil-Umschalten.
 - **Flexibler Anbieter-Sockel (`reasoning_coordinator`, `domain_specialist`, `fast_worker`):** Rollen sind von festen Modell-Anbietern entkoppelt und lassen sich zur Laufzeit flexibel mit **Claude (`claude`)**, **OpenAI/Codex (`codex`)**, **Gemini/Antigravity (`agy`)**, **Kimi (`kimi`)**, **lokalem Ollama (`ollama`)** oder **OpenRouter (`openrouter`)** bestücken.
-- **3-Tab-Agenten-Bibliothek (`/agenten/bibliothek`, `build_full_agent_library_catalog`):** Vereint die 6 Koordinatoren-Rollen (`ati`, `bueroassistent`, `finanz-assistent`, `gesundheitsassistent`, `persoenlicher-assistent`, `produktivitaet`), 22+ Domänen-Experten und **17 explizite Modul-Rollen (`roles[]`)** aus 9 Ocean-Modul-Repositories (`task-master`, `ticket-master`, `MarbleRun`, `system-auditor`, `compare-race`, `ellmos-installer`, `foerderplaner`, `ai-media-editor`, `clip-storyboard-director`) in Tab 1 (`templates`), Tab 2 (`prompt_agents`) und Tab 3 (`chains`).
+- **3-Tab-Agenten-Bibliothek (`/agenten/bibliothek`, `build_full_agent_library_catalog`):** Vereint die 6 Koordinatoren-Rollen (`ati`, `bueroassistent`, `finanz-assistent`, `gesundheitsassistent`, `persoenlicher-assistent`, `produktivitaet`), 22+ Domänen-Experten und **17 explizite Modul-Rollen (`roles[]`)** aus 9 mile201-Modul-Repositories (`task-master`, `ticket-master`, `MarbleRun`, `system-auditor`, `compare-race`, `ellmos-installer`, `foerderplaner`, `ai-media-editor`, `clip-storyboard-director`) in Tab 1 (`templates`), Tab 2 (`prompt_agents`) und Tab 3 (`chains`).
 
 ```mermaid
 flowchart TD
@@ -365,7 +365,7 @@ Umbrella-Skills (*-umbrella) + semantic-persona-routing"]:::routeLayer
 ellmos-controlcenter-mcp (resolve_semantic_route / switch_profile)"]:::routeLayer
     end
 
-    subgraph R2["2. Ocean-Rollen & 3-Tab-Agenten-Bibliothek (ellmos.agent-library.v1)"]
+    subgraph R2["2. mile201-Rollen & 3-Tab-Agenten-Bibliothek (ellmos.agent-library.v1)"]
         COORD["6 Koordinatoren-Rollen (ehem. BACH-Bosse)
 ati, bueroassistent, finanz-assistent, gesundheitsassistent, persoenlicher-assistent, produktivitaet"]:::roleLayer
         EXP["22+ Domänen-Experten & 17 Modul-Rollen (roles[])
@@ -390,8 +390,11 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 
 ## Schnellstart und CLI-Nutzung
 
-open-ocean braucht Python 3.10+ und `cryptography>=41` (für die Ed25519-Belegprüfung von
+Der adaptive Installer braucht Python 3.10+ und `cryptography>=41` (für die Ed25519-Belegprüfung von
 `ocean inspect`).
+
+Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
+Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
 
 `ocean up` hält die Komponenten-Platzierungen fest, installiert aber keine Python-Pakete. Auf einem frischen Rechner führst du
 zuerst `ocean up --apply` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
@@ -417,14 +420,14 @@ kanonische Fassung, die aus seinen geprüften Einträgen entsteht.
 # Installer und öffentliche Rezepte holen
 git clone https://github.com/open201miles/201miles-adaptive-installer.git
 git clone https://github.com/open201miles/201miles-bundles.git
-cd open-ocean
+cd 201miles-adaptive-installer
 pip install -e .
 
 # 1. Probelauf für die Ring-1-Bundles (keine Schreibzugriffe)
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1
+python tools/ocean_dev.py --bundles-root ../201miles-bundles --ring 1
 
 # 2. Transaktionale Aktivierung in einen isolierten Arbeitsordner
-python tools/ocean_dev.py --bundles-root ../bundles --ring 1 --apply
+python tools/ocean_dev.py --bundles-root ../201miles-bundles --ring 1 --apply
 
 # 3. Rollback anhand des erzeugten Aktivierungsbelegs
 python tools/ocean_dev.py --rollback <workspace>/ocean-dev.activation-log.json
@@ -492,7 +495,7 @@ Repository nie von der Rezeptquelle abdriften.
 Die erste Hybrid-Ressourcenstrecke steht als mitgelieferte `ocean_resources`-API und
 JSON-Manifest über `python -m ocean_resources` bereit. Der ausdrückliche Befehl
 `fixture-demo` prüft Compute → Checkpoint/Exit → Chat → fortgesetzten Compute in eigenem
-temporärem Zustand. Reale Adapter bleiben HOLD; produktive Queues, Modelle und BACH-Zustand
+temporärem Zustand. Reale Adapter bleiben HOLD; produktive Queues, Modelle und mile200-Zustand
 werden nicht verändert. Der [Steckplatzverteiler-Vertrag](architecture/STECKPLATZVERTEILER.md)
 beschreibt Schreiber-, Mess-, Kompatibilitäts- und Rolloutgates.
 
@@ -526,7 +529,7 @@ Lifecyclegates. Die Installation startet oder konfiguriert keinen Hostdienst.
 - **Läuft:** Resolve, Verify, SHA-gepinntes Fetch/Place, isoliertes Activate, Rollback und der
   `ocean.py`-Laufzeit-Lebenszyklus, getestet unter Windows, Linux und macOS.
 - **Offen:** eine Neuinstallation auf einem Rechner außerhalb der Entwicklungsumgebung und die
-  funktionale Abdeckung dessen, was BACH heute kann.
+  funktionale Abdeckung dessen, was mile200 heute kann.
 - **Noch nicht:** ein getaggtes Release. Was sich wann geändert hat, steht in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
@@ -555,7 +558,7 @@ bitte beide aktualisieren. Sicherheitsprobleme bitte über den Kanal unten melde
 | Repository | Rolle |
 |---|---|
 | [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) | Rezeptschicht: Bundle-Manifeste und Kataloge, die hier konsumiert werden |
-| [`ellmos-ai/bach`](https://github.com/ellmos-ai/bach) | Das ursprüngliche Gesamtsystem, aus dem open-ocean hervorgeht |
+| [`ellmos-ai/bach`](https://github.com/ellmos-ai/bach) | mile200 (früher BACH), das ursprüngliche Gesamtsystem, aus dem der adaptive Installer hervorgeht |
 | [`ellmos-ai/rinnsal`](https://github.com/ellmos-ai/rinnsal) | Schlanke lokale Agenten-Infrastruktur |
 | [`open201miles/coma`](https://github.com/open201miles/coma) | Optionaler COMA-Sitzungsfallback für den Rollenstart, wenn die unified-gui-Konsole und task-master nicht verfügbar sind. |
 | [`open201miles/policy-registry`](https://github.com/open201miles/policy-registry) | Maschinenlesbare Policies, Governance-Regeln und System-Gates |
@@ -596,7 +599,7 @@ Drittanbieter-Entwicklungswerkzeuge und deren Lizenzen sind in [`THIRD_PARTY_LIC
 
 ## Pakettransaktionen für eine bestehende Python-Umgebung
 
-`tools/python_packages.py` gehört zur vorhandenen Ocean-Transaktionsengine. Die Operation
+`tools/python_packages.py` gehört zur vorhandenen mile201-Transaktionsengine. Die Operation
 verwendet eine bestehende physische PEP405-Umgebung; sie legt keine Venv an und adoptiert
 keinen Provider. Der Operator wählt die vertrauenswürdige Profilquelle über
 `OCEAN_PYTHON_PROFILES_ROOT`. Anfragen binden nur `profile_id`, den rohen SHA-256 des Profils,

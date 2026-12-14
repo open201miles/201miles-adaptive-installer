@@ -1,21 +1,25 @@
-# open-ocean
+# 201miles-adaptive-installer
 
-> Local-first, verifiable installer that composes AI-agent systems from declarative recipes; the free community system of the ellmos ecosystem.
+> Local-first, verifiable installer that composes AI-agent systems from declarative recipes; the adaptive installer of mile201, the free community system of the open201miles ecosystem.
 
 ## Where it comes from
 
-The ecosystem names its layers after water: the grown streams BACH and Rinnsal, modules and
-bundles as water pipes, the recipe catalogues as the waterfall, and the ocean where the streams
-arrive (Bach -> Rinnsal -> ocean). open-ocean is the part that belongs to everyone. Some parts of
-the wider ellmos system are private or commercial and are not in this repository.
+The ecosystem names its layers after water: the grown streams mile200 (formerly BACH) and
+Rinnsal, modules and bundles as water pipes, the recipe catalogues as the waterfall, and the
+high sea beyond mile 200 where the streams arrive: mile201 (mile200 -> Rinnsal -> mile201).
+open201miles is the part that belongs to everyone; this repository is its adaptive installer.
+Some parts of the wider mile201 system are private or commercial and are not in this repository.
 
 ## Status
 
 Resolve, Verify, SHA-pinned Fetch/Place, sandboxed Activate, rollback and the `ocean.py` runtime
 lifecycle work end to end on the maintainers' machines. Open: a fresh installation outside the
-development setup and functional coverage of BACH. Not a tagged release yet.
+development setup and functional coverage of mile200. Not a tagged release yet.
 
 ## Lifecycle CLI
+
+The command-line entry point of mile201 is still called `ocean` (`ocean.py`); commands, file names
+and module IDs keep their old names until the planned rename of commands.
 
 ```text
 python ocean.py plan <composition arguments>
@@ -63,7 +67,7 @@ task-master, [COMA](https://github.com/open201miles/coma) via `python -m coma se
 ## Project Information
 
 - **Repository**: https://github.com/open201miles/201miles-adaptive-installer
-- **Organization**: ellmos-ai
+- **Organization**: open201miles
 - **License**: MIT
 - **Last Checked**: 2026-11-24 (baseline audit 2026-09-29)
 - **Language**: Python 3.10+
@@ -74,7 +78,7 @@ task-master, [COMA](https://github.com/open201miles/coma) via `python -m coma se
 
 ## Overview
 
-`open-ocean` carries the architecture and first executable system-building layer of the ellmos community full system. It orchestrates the four-stage lifecycle:
+The 201miles adaptive installer (package `open-ocean`) carries the architecture and first executable system-building layer of the mile201 community full system. It orchestrates the four-stage lifecycle:
 1. **Resolve**: Expand bundle references from `open-ocean.skeleton.v1.json` into component manifests.
 2. **Verify**: Cryptographically verify bundle manifests against pinned SHA-256 hashes before any write operation.
 3. **Fetch & Place**: Securely fetch SHA-pinned components into a designated workspace without silent unpinned fallbacks.

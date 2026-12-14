@@ -2,7 +2,7 @@
 
 *[English](PIPELINE-HOST.md)*
 
-Hybrid C führt Planung und Sichtbarkeit in Ocean/BACH und erhält den Ausführungszustand beim
+Hybrid C führt Planung und Sichtbarkeit in mile201/mile200 und erhält den Ausführungszustand beim
 bestehenden Executor. Compute, Repositorypflege, Outreach, Redaktion, Veröffentlichung,
 Stores, Übersetzung, Gamedesign, Video und Softwarebuilds verwenden denselben Referenzvertrag.
 Der mitgelieferte Katalog ist eine Beispielzuordnung der ursprünglichen Gruppen, kein zweiter
