@@ -2,7 +2,7 @@
 
 *[Deutsch](PIPELINE-HOST.de.md)*
 
-Hybrid C keeps planning and visibility in Ocean/BACH and execution state in the existing
+Hybrid C keeps planning and visibility in mile201/mile200 and execution state in the existing
 pipeline executor. Compute, repository care, outreach, editorial work, publication, stores,
 translation, game design, video and software builds use the same reference contract.
 The packaged catalogue is an example mapping of the original groups, not a second job store,

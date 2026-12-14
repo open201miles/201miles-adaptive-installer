@@ -1,7 +1,7 @@
-# Gemeinsame GUI: Ocean-Verbrauchervertrag
+# Gemeinsame GUI: mile201-Verbrauchervertrag
 
 Stand: 2026-12-06. Implementierter Kandidat, keine Produktionsinstallation und
-kein Laufzeit-, Browser- oder Geräteabnahmebeleg. Open Ocean bleibt Version 0.1.2.
+kein Laufzeit-, Browser- oder Geräteabnahmebeleg. Der adaptive Installer bleibt Version 0.1.2.
 
 ## Release und Herkunft
 
@@ -39,13 +39,13 @@ Activation-Log. Das bestehende Rollback entfernt genau diese Platzierung.
 Es gibt keinen zweiten Fetch-, Journal- oder Rollbackkern.
 
 Der Installer übergibt `--expected-components-json` aus dem tatsächlich gehashten
-`plan.components`. Der Ocean-Kern vergleicht nach dem frischen Resolve/Verify und
+`plan.components`. Der mile201-Kern vergleicht nach dem frischen Resolve/Verify und
 vor jeder Platzierung oder Aktivierung die vollständige expandierte Refmenge
 einschließlich deklarierter Dependencies und des GUI-Releases auf exakte Gleichheit.
 Ein erfolgreicher Vorplan ersetzt diese Prüfung beim Apply nicht. Alle Dependencies
 müssen explizit im genehmigten Plan stehen; eine Grant-Erweiterung findet nicht statt.
 Beim Rollback dürfen nur Logeinträge innerhalb derselben genehmigten Menge entfernt
-werden. Standalone-Ocean-Aufrufe ohne Installer-Scope behalten ihren bisherigen
+werden. Eigenständige mile201-Aufrufe ohne Installer-Scope behalten ihren bisherigen
 expliziten CLI-Vertrag.
 
 ## Installation und Provider
@@ -62,7 +62,7 @@ Ohne `--apply` ist die Transaktion lesend. Für den Installer werden diese Werte
 in den gehashten `ocean`-Block aufgenommen; `module:ellmos-system-gui` muss bereits
 durch System Explorer aufgelöst und explizit ausgewählt sein. Der ergänzte
 `ellmos-installer.OpenOceanAdapter` delegiert Plan und Installation an denselben
-Ocean-Kern. Änderungen benötigen weiterhin explizites Approval und den extern
+mile201-Kern. Änderungen benötigen weiterhin explizites Approval und den extern
 signierten Capability Grant. Die REST-Brücke bietet keine Apply-Route.
 
 tools/gui_release.py ist ausschließlich ein Importadapter für den nativen Consumer.
@@ -70,7 +70,7 @@ tools/gui_server.py bedient die verifizierten Seiten für den CLI-Verbraucher un
 die Lifecycle-Origin-Brücke; es gibt keinen zweiten Archivprüfer oder Static-Server.
 
 Die Lifecycle-Projektion verwendet nach erneutem Release-Readback den bestehenden
-ellmos-core-Laufzeitanbieter und den Ocean-ASGI-Verbraucher. `/control/` liefert
+ellmos-core-Laufzeitanbieter und den mile201-ASGI-Verbraucher. `/control/` liefert
 die gemeinsame Startseite; deklarierte Seiten und Assets werden aus dem geprüften
 Speicherabbild bedient. Die alte Jinja-Oberfläche bleibt der bestehende Fallback,
 wenn keine gemeinsame GUI ausgewählt ist. API-, Session- und Loginrouten bleiben
@@ -120,8 +120,8 @@ auch für die Slashvarianten und `Cache-Control: no-store`. Branding und
 unverifizierter Herkunftsvertrag stammen gemeinsam aus `tools/gui_metadata.py`
 (`resolve_entry_point_brand(entry_point)`).
 
-- **Einstieg über `open-ocean` (`DEFAULT_BRAND`, `edition="ocean"`):** Reines **Ocean-Branding** (`label="Ocean"`, `product="Open Ocean"`, `foreground_product="Open Ocean"`, `subtitle=None`) — das BACH-Branding entfällt vollständig.
-- **Einstieg über `bach` (`BACH_ON_OCEAN_BRAND`, `edition="bach"`):** **BACH-Branding auf Ocean**, bei dem **Ocean weiterhin im Vordergrund der GUI steht** (`foreground_product="Open Ocean"`) und BACH als kuratierte Version/Ausprägungsform von Ocean dargestellt wird (`label="Ocean · BACH"`, `subtitle="BACH — a curated edition of Ocean"`).
+- **Einstieg über `open-ocean` (`DEFAULT_BRAND`, `edition="ocean"`):** Reines **mile201-Branding**, im Wire-Format noch (`label="Ocean"`, `product="Open Ocean"`, `foreground_product="Open Ocean"`, `subtitle=None`) — das BACH-Branding entfällt vollständig.
+- **Einstieg über `bach` (`BACH_ON_OCEAN_BRAND`, `edition="bach"`):** **mile200-Branding auf mile201**, bei dem **mile201 weiterhin im Vordergrund der GUI steht** (`foreground_product="Open Ocean"`) und mile200 (früher BACH) als kuratierte Edition von mile201 dargestellt wird (`label="Ocean · BACH"`, `subtitle="BACH — a curated edition of Ocean"`).
 
 Die Capability-Auskunft beschreibt diese Metadatenrouten als verfügbare Adapter;
 `runtime_verified` bleibt `false`.
@@ -146,7 +146,7 @@ Die Bereitstellung dieser Routen ist noch keine Geräte- oder Laufzeitabnahme.
 
 `kind` unterscheidet `read`, `write` und `action`. `auth` ist `none`,
 `provider-session` oder `device-token` (BACH). Die Lifecycle-Brücke verwendet provider-session; der eigenständige, lesende
-Ocean-GUI-Verbraucher stellt ausschließlich die drei GUI-Metadatenrouten öffentlich
+mile201-GUI-Verbraucher stellt ausschließlich die drei GUI-Metadatenrouten öffentlich
 bereit (auth=none, public_metadata=true). Seine übrigen API-Routen bleiben 503.
 Die Capability-Auskunft benötigt eine Providersession; alle Installer- und
 Registryrouten zusätzlich die vorhandene Adminrolle. Es werden keine neuen
@@ -175,7 +175,7 @@ ausdrücklich nicht verfügbar; ihre Adapterrouten antworten mit HTTP 503.
 
 ## Begrenzter Modultransfer: policy-registry
 
-Nur ein bereits durch den Ocean-Kern exakt gebundener und installierter Anbieter
+Nur ein bereits durch den mile201-Kern exakt gebundener und installierter Anbieter
 mit `catalog_id=policy-registry` darf verwendet werden. Commit, saubere Quelle,
 Repository, Modulmanifest und deklarierte Fähigkeiten prüft der vorhandene
 `verify_bound_provider`. Der Python-Import muss aus derselben geprüften Quelle

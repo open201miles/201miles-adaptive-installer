@@ -301,7 +301,7 @@ def test_llms_txt_contract():
     assert llms_path.is_file(), "llms.txt must exist"
 
     content = llms_path.read_text(encoding="utf-8")
-    assert "# open-ocean" in content
+    assert "# 201miles-adaptive-installer" in content
     assert "## Project Information" in content
     assert "## Overview" in content
     assert "## Safety & Invariants" in content

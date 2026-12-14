@@ -1,6 +1,6 @@
 # Belege für den Wiederanlauf der nativen Pipeline, v1
 
-Dieser Vertrag umfasst die gemeinsame Ocean-Ressourcenpipeline für Compute, Builds, Medien, Dienste und modellgestützte Arbeit. Er gilt nicht nur für Übersetzungsaufträge.
+Dieser Vertrag umfasst die gemeinsame mile201-Ressourcenpipeline für Compute, Builds, Medien, Dienste und modellgestützte Arbeit. Er gilt nicht nur für Übersetzungsaufträge.
 
 ## Dauerhafte Belege während eines eigenen Prozesslaufs
 
