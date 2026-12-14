@@ -27,10 +27,16 @@ They check the receipt only: ``--verify`` compares locked distributions by names
 composition modules by placement commit, wheel hash, distribution metadata, installed version and
 the installed bytes for each file in the recorded wheel; a name installed twice is a deviation, and
 pip, setuptools and wheel are compared only if the lock lists them.
+
+Every interpreter call runs with ``-I``. That isolates the caller's environment variables and user site, but not
+what the base interpreter itself loads at start-up: its ``sitecustomize``/``usercustomize``, ``.pth`` files, the
+``._pth`` file of an embeddable Python and the ``pyvenv.cfg`` of a venv. A base interpreter that is not trusted
+is therefore outside what this module protects against.
 """
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import os
@@ -40,6 +46,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,14 +76,19 @@ INSTALL_TIMEOUT_SECONDS = 1800
 _TOOLING = {"pip", "setuptools", "wheel"}
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# pip (25.0.1, measured): a name ending in "-" or "." and a version ending in anything but a letter or digit are
+# invalid requirements; a tab before the first --hash is no separator (the requirement is split at spaces only),
+# while a tab between two hashes is (that part goes through shlex).
 _REQUIREMENT = re.compile(
-    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[A-Za-z0-9._+!-]+)"
-    r"(?P<hashes>(?:[ \t]+--hash=sha256:[0-9a-f]{64})+)"
+    r"(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?)==(?P<version>[A-Za-z0-9](?:[A-Za-z0-9._+!-]*[A-Za-z0-9])?)"
+    r"(?P<hashes> +--hash=sha256:[0-9a-f]{64}(?:[ \t]+--hash=sha256:[0-9a-f]{64})*)"
 )
 _HASH = re.compile(r"--hash=sha256:([0-9a-f]{64})")
 _PYTHON_HEADER = re.compile(r"#\s*ocean-python:\s*(\d+\.\d+)\s*")
 # What str.splitlines() splits on besides LF/CR (CR is refused earlier): VT, FF, FS, GS, RS, NEL, LS, PS.
 _FOREIGN_BREAKS = re.compile("[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+# pip decodes a file with the encoding named by `coding[:=]<name>` in a comment on line 1 or 2 (pip/_internal/req/req_file.py).
+_PEP263_CODING = re.compile(rb"coding[:=]\s*([-\w.]+)")
 
 
 class PyenvError(RuntimeError):
@@ -138,9 +150,29 @@ def read_lock(path: Path, expected_sha256: str) -> Lock:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise PyenvError("Die Lock-Datei ist kein UTF-8-Text.", exit_code=2) from exc
+    _refuse_foreign_coding(data)
     entries, python = _parse_lock(text)
     requirements = {_normalize(name): version for name, version, _hashes in entries}
     return Lock(actual, _canonical_lock(entries), requirements, python)
+
+
+def _refuse_foreign_coding(data: bytes) -> None:
+    """pip would decode the file with a declared encoding other than UTF-8; this reader never does."""
+    for number, line in enumerate(data.split(b"\n")[:2], start=1):
+        found = _PEP263_CODING.search(line) if line[:1] == b"#" else None
+        if found is None:
+            continue
+        declared = found.group(1).decode("ascii")
+        try:
+            known = codecs.lookup(declared).name
+        except LookupError:
+            known = None
+        if known != "utf-8":
+            raise PyenvError(
+                f"Lock-Datei Zeile {number}: die Kodierungszeile {declared!r} (PEP 263) wird von pip anders "
+                "gelesen; erlaubt ist nur utf-8, sonst keine Kodierungsangabe.",
+                exit_code=2,
+            )
 
 
 def _read_install_state(workspace: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -381,10 +413,11 @@ def _parse_lock(text: str) -> tuple[list[tuple[str, str, tuple[str, ...]]], str 
             continue
         else:
             start, first = number, raw
-        pending.append(line[:-1].strip() if continued else line)
+        # pip joins the pieces as they are (only the backslash goes): "foo==1.0\\" + "--hash=..." is one word for pip.
+        pending.append(raw[:-1] if continued else raw)
         if continued:
             continue
-        match = _REQUIREMENT.fullmatch(" ".join(pending))
+        match = _REQUIREMENT.fullmatch("".join(pending).strip())
         pending = []
         if match is None:
             raise _lock_error(
@@ -975,6 +1008,77 @@ def _own_leftover(env_dir: Path) -> bool:
     return isinstance(marker, dict) and marker.get("schema") == BUILDING_SCHEMA
 
 
+REBUILD_PREFIX = ".pyenv-rebuild-"
+
+
+def _age(path: Path) -> str:
+    try:
+        seconds = max(0, int(time.time() - path.stat().st_mtime))
+    except OSError:
+        return "unbekannt"
+    if seconds >= 86400:
+        return f"{seconds // 86400} Tage"
+    return f"{seconds // 3600} Std." if seconds >= 3600 else f"{seconds // 60} Min."
+
+
+def _complete_previous(previous: Path) -> bool:
+    """A moved-away environment that was complete: its receipt, no build marker, an interpreter."""
+    if previous.is_symlink() or not previous.is_dir() or (previous / BUILDING).exists():
+        return False
+    try:
+        receipt = json.loads((previous / RECEIPT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(receipt, dict)
+        and receipt.get("schema") == RECEIPT_SCHEMA
+        and _SHA256.fullmatch(str(receipt.get("lock_sha256", ""))) is not None
+        and _env_python(previous).is_file()
+    )
+
+
+def _restore_interrupted_rebuild(workspace: Path, env_dir: Path, apply: bool) -> Path | None:
+    """A module rebuild moves the old environment to `.pyenv-rebuild-*/previous`; a hard kill (no
+    exception handler runs) leaves it there. Put it back when the environment is missing or is an
+    unfinished build of this tool and the saved one is complete; every other case is reported, never
+    guessed at, and nothing is deleted except the unfinished build that ``--apply`` replaces anyway."""
+    roots = sorted(item for item in workspace.glob(REBUILD_PREFIX + "*") if item.is_dir() and not item.is_symlink())
+    if not roots:
+        return None
+    env_free = not os.path.lexists(env_dir) or _own_leftover(env_dir)
+    restorable = [item for item in roots if _complete_previous(item / "previous")]
+    if env_free and len(restorable) == 1 and len(roots) == 1:
+        root = restorable[0]
+        if not apply:
+            raise PyenvError(
+                f"Ein unterbrochener Neuaufbau hat die bisherige Umgebung nach {root / 'previous'} verschoben "
+                f"(Alter {_age(root)}); {env_dir} fehlt oder ist unvollständig. Mit --apply wird sie zurückgespielt."
+            )
+        try:
+            if os.path.lexists(env_dir):
+                shutil.rmtree(env_dir)  # only our own marked, receipt-less build (checked above)
+            os.replace(root / "previous", env_dir)
+        except OSError as exc:
+            raise PyenvError(
+                f"Die bisherige Umgebung unter {root / 'previous'} ließ sich nicht zurückspielen: {exc}", exit_code=4,
+            ) from exc
+        try:
+            root.rmdir()  # empty now; rmdir refuses anything else
+        except OSError:
+            pass
+        return root
+    found = "; ".join(
+        f"{item} (Alter {_age(item)}, Sicherung {'vollständig' if item in restorable else 'unvollständig oder nicht lesbar'})"
+        for item in roots
+    )
+    raise PyenvError(
+        f"Von einem unterbrochenen Neuaufbau ist liegengeblieben: {found}. Die Umgebung {env_dir} "
+        + ("ist vorhanden" if not env_free else "fehlt oder ist unvollständig")
+        + ", daher wird nichts automatisch zurückgespielt oder gelöscht. Prüfe den Inhalt und entferne oder "
+        "verschiebe den Ordner selbst, dann läuft 'ocean env' weiter."
+    )
+
+
 def _run(
     command: list[str], timeout: int, what: str, env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
@@ -1017,6 +1121,7 @@ def ensure_env(
 
     workspace = Path(workspace).resolve()  # the start resolves the workspace too
     env_dir = workspace / ENV_DIR
+    restored = _restore_interrupted_rebuild(workspace, env_dir, apply)
     receipt = _read_receipt(env_dir)
     modules = module_sources(workspace)
     rebuild_stale_modules = bool(
@@ -1083,6 +1188,8 @@ def ensure_env(
     }
     if rebuild_stale_modules:
         report["rebuilds_previous_module_state"] = True
+    if restored is not None:
+        report["restored_interrupted_rebuild"] = str(restored)
 
     if verify or (apply and receipt is not None and not rebuild_stale_modules):
         module_receipt = receipt.get("modules", [])

@@ -810,7 +810,7 @@ def test_verify_counts_a_folder_once_when_a_link_puts_it_on_sys_path_twice(built
         alias.unlink()
 
 
-@pytest.mark.parametrize("output", ['[["fastapi"]]', '[["fastapi", "1.0", "x"]]', '[[1, "1.0"]]', '["fastapi"]', '{"fastapi": "1.0"}', "not json"])
+@pytest.mark.parametrize("output", ['[["fastapi"]]', '[["fastapi", "1.0", "x"]]', '[[1, "1.0"]]', '["fastapi"]', '{"fastapi": "1.0"}', '{"ab": 1}', "not json"])
 def test_unreadable_package_listing_ends_in_the_message_not_in_a_traceback(monkeypatch, output):
     """A broken answer of the interpreter is refused with the intended message and exit code, whatever shape it has."""
     done = subprocess.CompletedProcess([], 0, stdout=output, stderr="")
@@ -1081,3 +1081,177 @@ def test_env_dry_run_plans_modules_without_writing(module_wheelhouse, tmp_path):
     ]
     assert not (workspace / "pyenv").exists()
     assert _tracked_tree(source) == before
+
+
+# --- Parser points that must match pip (measured against pip 25.0.1 parse_requirements) -------------------------------
+
+PIP_REFUSES = [
+    # a tab is no separator before the first --hash (pip splits the requirement at spaces only)
+    (f"fastapi==1.0\t--hash=sha256:{HASH}\n", 1),
+    (f"fastapi==1.0 \t--hash=sha256:{HASH}\n", 1),
+    # a backslash right behind the version joins "1.0" and "--hash" into one word for pip
+    (f"fastapi==1.0\\\n--hash=sha256:{HASH}\n", 1),
+    # a continuation line that starts with a tab, before the first hash
+    (f"# a\nfastapi==1.0 \\\n\t--hash=sha256:{HASH}\n", 2),
+    # a name or version that does not end like PEP 508 says
+    (f"fast-api-==1.0 --hash=sha256:{HASH}\n", 1),
+    (f"fastapi.==1.0 --hash=sha256:{HASH}\n", 1),
+    (f"fastapi==1.0- --hash=sha256:{HASH}\n", 1),
+]
+PIP_ACCEPTS = [
+    f"fastapi==1.0 \\\n    --hash=sha256:{HASH}\n",  # an indented continuation keeps its separator
+    f"fastapi==1.0 --hash=sha256:{HASH}\t--hash=sha256:{'b' * 64}\n",  # a tab between hashes goes through shlex
+    f"fastapi==1.0 --hash=sha256:{HASH} \\\n\t--hash=sha256:{'b' * 64}\n",
+    f"fast_api_==1.0 --hash=sha256:{HASH}\n",  # pip accepts a trailing underscore
+]
+
+
+@pytest.mark.parametrize("text, number", PIP_REFUSES)
+def test_lock_lines_that_pip_refuses_are_refused_with_their_line(tmp_path, text, number):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(text.encode())
+    with pytest.raises(pyenv.PyenvError, match=rf"Zeile {number}:") as raised:
+        pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
+@pytest.mark.parametrize("text", PIP_ACCEPTS)
+def test_lock_lines_that_pip_accepts_stay_accepted(tmp_path, text):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes(text.encode())
+    parsed = pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert parsed.requirements and parsed.canonical.startswith(b"fast")
+
+
+@pytest.mark.parametrize(
+    "head, number",
+    [
+        ("# -*- coding: utf-16 -*-\n", 1),
+        ("# coding=latin-1\n", 1),
+        ("# encoding: cp1252\n", 1),
+        ("# a\n# coding: utf-16\n", 2),
+        ("# coding: no-such-codec\n", 1),
+        ("# decoding: x\n", 1),  # pip's pattern is a bare `coding[:=]`; it then fails on the name
+    ],
+)
+def test_lock_with_a_pep263_coding_other_than_utf8_is_refused(tmp_path, head, number):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes((head + f"fastapi==1.0 --hash=sha256:{HASH}\n").encode())
+    with pytest.raises(pyenv.PyenvError, match=rf"Zeile {number}: die Kodierungszeile") as raised:
+        pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest())
+    assert raised.value.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "# -*- coding: utf-8 -*-\n",
+        "# coding: UTF8\n",
+        "# a\n# b\n# coding: utf-16\n",  # pip reads lines 1 and 2 only
+        "# ocean-python: 3.12 (no coding declaration)\n",
+    ],
+)
+def test_lock_with_utf8_or_no_coding_declaration_is_read(tmp_path, head):
+    lock = tmp_path / "lock.txt"
+    lock.write_bytes((head + f"fastapi==1.0 --hash=sha256:{HASH}\n").encode())
+    assert pyenv.read_lock(lock, hashlib.sha256(lock.read_bytes()).hexdigest()).requirements == {"fastapi": "1.0"}
+
+
+@pytest.mark.parametrize(
+    "call, output",
+    [
+        (pyenv._installed, '[["fastapi", "1.0"]]'),
+        (pyenv._installed_details, '[["fastapi", "1.0"]]'),
+        (pyenv._interpreter_install_paths, '{"purelib": "/site"}'),
+        (pyenv._python_marker_environment, '{"os_name": "posix"}'),
+        (pyenv._probe_version, "3.12\n"),
+    ],
+)
+def test_an_interpreter_that_exits_non_zero_is_refused_even_when_its_output_is_valid(monkeypatch, call, output):
+    """A child that prints valid JSON and then fails must not be believed (the `returncode != 0` checks)."""
+    for code, refused in ((0, False), (1, True)):
+        done = subprocess.CompletedProcess([], code, stdout=output, stderr="boom")
+        monkeypatch.setattr(pyenv.subprocess, "run", lambda *args, _done=done, **kwargs: _done)
+        if refused:
+            with pytest.raises(pyenv.PyenvError):
+                call(Path("python"))
+        else:
+            assert call(Path("python"))  # the same answer with exit 0 is read: the test fails for the right reason
+
+
+# --- A hard kill during a module rebuild leaves `.pyenv-rebuild-*` behind ----------------------------------------------
+
+
+def _fake_environment(workspace: Path, directory: Path, *, receipt: bool = True, marker: bool = False) -> None:
+    """A directory that looks like an environment of this tool; `workspace` must be resolved."""
+    python = pyenv._env_python(directory)
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text("", encoding="utf-8")
+    (directory / "marker.txt").write_text(directory.name, encoding="utf-8")
+    if receipt:
+        (directory / pyenv.RECEIPT).write_text(
+            json.dumps({
+                "schema": pyenv.RECEIPT_SCHEMA, "lock_sha256": "a" * 64,
+                "interpreter": str(pyenv._env_python(workspace / "pyenv")), "modules": [],
+            }),
+            encoding="utf-8",
+        )
+    if marker:
+        (directory / pyenv.BUILDING).write_text(json.dumps({"schema": pyenv.BUILDING_SCHEMA}), encoding="utf-8")
+
+
+def _tree(path: Path) -> list[str]:
+    return sorted(str(item.relative_to(path)) for item in path.rglob("*"))
+
+
+@pytest.mark.parametrize("unfinished_build", [False, True])
+def test_a_killed_rebuild_with_a_complete_backup_is_restored_on_apply(wheelhouse, tmp_path, monkeypatch, unfinished_build):
+    directory, _hashes, lock, _sha = wheelhouse
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    workspace = workspace.resolve()
+    env_dir = workspace / "pyenv"
+    root = workspace / ".pyenv-rebuild-killed"
+    _fake_environment(workspace, root / "previous")
+    if unfinished_build:  # killed after the new build had started: its own marker, no receipt
+        _fake_environment(workspace, env_dir, receipt=False, marker=True)
+    lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
+    receipt_path = root / "previous" / pyenv.RECEIPT
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["lock_sha256"] = lock_sha
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    monkeypatch.setattr(pyenv, "_probe_version", lambda _python: VERSION)
+    monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: ["1.0"] for name in PACKAGES})
+    before = _tree(root)
+
+    for kwargs in ({}, {"verify": True}):  # a dry run and a verify only report; nothing moves
+        with pytest.raises(pyenv.PyenvError, match=r"unterbrochener Neuaufbau.*Alter .*--apply") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, **kwargs)
+        assert str(root / "previous") in str(raised.value) and _tree(root) == before
+
+    report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert report["status"] == "verified" and report["restored_interrupted_rebuild"] == str(root)
+    assert (env_dir / "marker.txt").read_text(encoding="utf-8") == "previous"  # the saved environment, not the unfinished one
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("case", ["environment-complete", "backup-incomplete", "two-backups", "foreign-environment"])
+def test_a_leftover_rebuild_that_cannot_be_restored_safely_is_reported_and_nothing_is_deleted(wheelhouse, tmp_path, case):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    workspace = workspace.resolve()
+    root = workspace / ".pyenv-rebuild-killed"
+    _fake_environment(workspace, root / "previous", receipt=case != "backup-incomplete")
+    if case == "environment-complete":
+        _fake_environment(workspace, workspace / "pyenv")
+    elif case == "two-backups":
+        _fake_environment(workspace, workspace / ".pyenv-rebuild-other" / "previous")
+    elif case == "foreign-environment":
+        (workspace / "pyenv").mkdir()
+        (workspace / "pyenv" / "pyvenv.cfg").write_text("mine", encoding="utf-8")
+    before = _tree(workspace)
+    for apply in (False, True):
+        with pytest.raises(pyenv.PyenvError, match=r"liegengeblieben.*\.pyenv-rebuild-killed.*Alter .*nichts automatisch") as raised:
+            pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=apply)
+        assert raised.value.exit_code == 3 and _tree(workspace) == before
