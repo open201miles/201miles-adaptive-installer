@@ -1,4 +1,4 @@
-# BACH → open-ocean: extraction roadmap
+# mile200 (BACH) → mile201: extraction roadmap
 
 *[Deutsch](BACH-EXTRAKTIONSROADMAP.md)*
 
@@ -8,7 +8,7 @@
 
 ## Goal and bar
 
-open-ocean emerges by extraction from BACH, not by an independent rewrite. Every function passes
+mile201 emerges by extraction from mile200 (formerly BACH), not by an independent rewrite. Every function passes
 through the same sluice sequence:
 
 ```mermaid
@@ -17,7 +17,7 @@ flowchart LR
   B --> C[Equivalence tests]
   C --> D[BACH delegates to module]
   D --> E[Bundle recipe]
-  E --> F[open-ocean installs]
+  E --> F[adaptive installer installs]
   F --> G[Sluice test on another system]
 ```
 
@@ -94,7 +94,7 @@ candidate-partial until the BACH collector, output translation and old/new equiv
 | **K9-3 Lifecycle and distribution** | `update`, `upgrade`, `setup`, `settings`, `session`, `shutdown`, `path`, `mount`, `dist` | `policy-registry`, private `ellmos-core`, `bundles`; supported OCEAN installer lifecycle implemented, BACH parity open | transactional installer core, migration, rollback and host-neutral paths |
 | **K9-4 Boundaries and operation** | `fs`, `trash`, `sandbox`, `lang`, `gui`, `help` | `system-explorer`, `lock-master`, `ellmos-unified-gui`, `project-docs-template` | filesystem policy, quarantine/trash, real isolation, i18n and help interface |
 | **K9-5 BACH reintegration** | thin adapters for all 29 canonical profiles plus `health` | outputs of K9-1 through K9-4 | BACH calls external contracts and disables old internal write paths |
-| **K9-6 Bundle and sluice** | kernel recipe, installer resolution, fresh installation | `bundles`, open-ocean installer | hash-pinned recipe and successful off-host test |
+| **K9-6 Bundle and sluice** | kernel recipe, installer resolution, fresh installation | `bundles`, adaptive installer | hash-pinned recipe and successful off-host test |
 
 The labels `K9-DATA`, `K9-OBSERVE`, `K9-LIFECYCLE` and `K9-BOUNDARY` in the JSON baseline are
 capability seams, not pre-decided repository names. A new repository is justified only by a
@@ -186,7 +186,7 @@ A profile moves to `accepted` in the JSON baseline only when all evidence exists
    write path.
 5. **Bundle:** the carrier is in the module catalogue and a hash-pinned kernel recipe. Optional
    host capabilities are choices or adapters, not hard assumptions.
-6. **open-ocean:** the installer resolves, verifies, places, activates and rolls back on failure.
+6. **adaptive installer:** the installer resolves, verifies, places, activates and rolls back on failure.
 7. **Sluice test:** a fresh install on another system passes functional, privacy and uninstall
    probes. Local tests alone are insufficient.
 
@@ -298,14 +298,14 @@ retry contract. A live execution/deadline contract requires a separate review.
 Behavior corrections are classified in `bach-k9-dbsync-adapter.v1.json#local_ocean_adapter`:
 honored dry-run, explicit cleanup scope, manifest-time retention, verified status, conservative
 marker ownership and fail-closed schema/heartbeat handling. These are not silent legacy
-equivalence claims. Run Ocean-only conformance with `TRANSIT_SYNC_ROOT` at the existing pin and
+equivalence claims. Run mile201-only conformance with `TRANSIT_SYNC_ROOT` at the existing pin and
 `REQUIRE_DBSYNC_ADAPTER=1`: `python -m pytest tests/test_dbsync_adapter.py`.
 
 At the initial source implementation on 2026-09-30, BACH was hardlocked; that observation is
 historical. Every later BACH operation requires fresh authoritative lock clearance.
 Shared adapter wiring, its stale init-source correction, three-way tests,
 migration/rollback, required parity CI, foreign-host operation and release acceptance remain
-open. The evidence register and **3/9** parity count are unchanged by these Ocean-only tests.
+open. The evidence register and **3/9** parity count are unchanged by these mile201-only tests.
 
 The independent review of `9219ede` found generated-column credential-scan gaps and a bracketed
 DB-name sidecar bypass. The local correction inspects `table_xinfo` for every table, including

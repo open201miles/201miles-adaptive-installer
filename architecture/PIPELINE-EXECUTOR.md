@@ -3,7 +3,7 @@
 *[Deutsch](PIPELINE-EXECUTOR.de.md)*
 
 The general Hybrid-C pipeline port can wrap a **new explicitly configured child process** with
-`ocean_resources.process.OwnedProcessExecutor`. It reuses Ocean's process-group supervisor on
+`ocean_resources.process.OwnedProcessExecutor`. It reuses mile201's process-group supervisor on
 POSIX and suspended-start, kill-on-close job objects on Windows. It never adopts a PID from a
 queue file or stops an existing service. The original pipeline remains the owner of its job,
 business rules, input/output and checkpoint semantics.

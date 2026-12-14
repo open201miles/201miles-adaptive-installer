@@ -11,7 +11,7 @@ description: "Noyau local et vérifiable de composition et d'exécution de l'éc
 
 **Langues (World Set 11) :** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · **Français** · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` constitue le socle déclaratif de composition système, d'arbitrage des ressources, de vérification déterministe d'autorité à trois niveaux (`ocean authority`), de pont GUI épinglé (`ocean gui`) et d'exécution supervisée pour des manifestations telles que **BACH**. Référence complète de la CLI (`16` commandes principales, `16` sous-commandes) : [`api/cli-reference.md`](api/cli-reference.md).
+`open-ocean` constitue le socle déclaratif de composition système, d'arbitrage des ressources, de vérification déterministe d'autorité à trois niveaux (`ocean authority`), de pont GUI épinglé (`ocean gui`) et d'exécution supervisée pour des manifestations telles que **BACH**. Référence complète de la CLI (`17` commandes principales, `16` sous-commandes) : [`api/cli-reference.md`](api/cli-reference.md).
 
 ## Les 3 Modes d'Accès
 

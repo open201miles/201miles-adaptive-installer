@@ -1,8 +1,8 @@
 # Open-Ocean — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
-- **Hauptbefehle:** `16`
+- **Hauptbefehle:** `17`
 - **Unterbefehle:** `16`
-- **Manifest-SHA256:** `9d3ec2cd9c310fa598fdef0e8e9deab7d31797a3c37ec63bca694cd7bd488ed9`
+- **Manifest-SHA256:** `ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -11,6 +11,7 @@
 | `chat` | `ocean chat` | Interaktive Terminal-Konsole oder Single-Shot-Chat mit einem Agenten | `--agent`, `--session`, `--once`, `--tools`, `--stream`, `--json`, `--url`, `--token`, `--workspace` |
 | `console` | `ocean console` | Alias für 'ocean chat' | `--agent`, `--session`, `--once`, `--tools`, `--stream`, `--json`, `--url`, `--token`, `--workspace` |
 | `down` | `ocean down` | Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden | `--workspace`, `--json` |
+| `env` | `ocean env` | Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen | `--workspace`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--apply`, `--verify`, `--json` |
 | `gui` | `ocean gui` | gepinntes System-GUI-Kit prüfen oder lokal bereitstellen | `--archive`, `--dist-root`, `--receipt`, `--brand-config`, `--workspace`, `--universal-fallback`, `--host`, `--port`, `--serve`, `--json` |
 | `inspect` | `ocean inspect` | installierte Komponenten mit nativer System-Explorer-Evidenz rein lesend prüfen | `--workspace`, `--resolution`, `--receipt`, `--trust-store`, `--trust-store-sha256`, `--expected-instance-id`, `--expected-host-id`, `--root-only-resolution`, `--evaluated-at`, `--expected-provider-version`, `--component-bindings`, `--json` |
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |

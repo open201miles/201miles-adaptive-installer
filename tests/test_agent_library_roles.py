@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tools.agent_library import (
+    CONFIRMED_EXCEPTION,
     MODULE_ROOTS_ENV,
     build_full_agent_library_catalog,
     _installed_manifest_paths,
@@ -203,10 +204,12 @@ def test_every_expected_role_is_in_catalog_or_has_exception_reason(tmp_path: Pat
     assert report["uncovered"] == [], f"Soll-Rollen ohne Katalogeintrag und ohne Ausnahmegrund: {report['uncovered']}"
     assert report["orphan_exceptions"] == []
     assert report["stale_exceptions"] == []
+    assert report["open_exceptions"] == []
     doc = load_expected_roles()
+    assert "entwickler" not in {x["id"] for x in doc["expected"] + doc["exceptions"]}  # superseded by ati
     for exc in doc["exceptions"]:
         assert exc["reason"].strip(), exc["id"]
-        assert exc["status"] == "Vorschlag, Nutzerbestätigung offen", exc["id"]
+        assert exc["status"] == CONFIRMED_EXCEPTION, exc["id"]
 
 
 def test_expected_check_negative_control_flags_missing_role() -> None:
@@ -224,6 +227,7 @@ def test_expected_check_negative_control_flags_missing_role() -> None:
     assert report["excepted"] == ["excused"]
     assert report["module_pending"] == ["later"]
     assert report["covered"] == ["present"]
+    assert report["open_exceptions"] == ["excused"]  # status is not the confirmed one
     # Modul installiert, Rolle fehlt im Manifest -> kein "pending", sondern echte Lücke
     assert check_expected_roles([{"id": "ocean-role:present"}], doc, found_modules={"mod"})["uncovered"] == ["ghost", "later"]
 

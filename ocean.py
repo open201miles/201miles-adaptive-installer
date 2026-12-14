@@ -29,6 +29,7 @@ from tools.ocean_inspect import (
     inspect_workspace,
     rejection_report,
 )
+from tools.ocean_pyenv import PyenvError, ensure_env
 from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
 from tools.source_pins import DEFAULT_SOURCE_PINS
 
@@ -235,6 +236,19 @@ def build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--port", type=int, default=8811)
     gui.add_argument("--serve", action="store_true", help="nur nach explizitem Aufruf lokal binden")
     gui.add_argument("--json", action="store_true")
+    env = commands.add_parser(
+        "env",
+        help="Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen",
+    )
+    env.add_argument("--workspace", type=Path, required=True)
+    env.add_argument("--lock", type=Path, required=True, help="Lock-Datei: 'name==version --hash=sha256:<hex>' je Paket")
+    env.add_argument("--lock-sha256", required=True, help="erwarteter SHA-256 der Lock-Datei")
+    env.add_argument("--python", type=Path, help="Interpreter für die neue Umgebung (Standard: dieser Interpreter)")
+    env.add_argument("--wheelhouse", type=Path, help="Wheels nur aus diesem Ordner installieren, ohne Netzwerk")
+    env_mode = env.add_mutually_exclusive_group()
+    env_mode.add_argument("--apply", action="store_true", help="Umgebung wirklich anlegen (lädt Pakete nach)")
+    env_mode.add_argument("--verify", action="store_true", help="vorhandene Umgebung gegen den Lock prüfen")
+    env.add_argument("--json", action="store_true")
     down = commands.add_parser("down", help="Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden")
     down.add_argument("--workspace", type=Path, required=True)
     down.add_argument("--json", action="store_true")
@@ -602,6 +616,23 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
         print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        return 0
+    if args.command == "env":
+        try:
+            report = ensure_env(
+                args.workspace, args.lock, args.lock_sha256, python=args.python,
+                wheelhouse=args.wheelhouse, apply=args.apply, verify=args.verify,
+            )
+        except PyenvError as exc:
+            print(str(exc), file=sys.stderr)
+            return exc.exit_code
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(f"OCEAN-Python-Umgebung {report['status']}: {report['environment']} "
+                  f"({report['packages']} Pakete, Python {report['python_version']})")
+            if report["status"] == "dry-run":
+                print(f"Quelle: {report['source']}. Zum Anlegen: --apply.")
         return 0
     if args.command == "status":
         try:

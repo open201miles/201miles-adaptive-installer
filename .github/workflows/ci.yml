@@ -62,6 +62,12 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python -m pytest -q -m "not slow" --ignore=tests/test_python_packages.py --shard-index=${{ matrix.shard }} --shard-count=4 --junitxml=junit-shard-${{ matrix.shard }}.xml
 
+      - name: Cold-start test of the workspace Python environment (Windows)
+        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12' && matrix.shard == 0
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -m pytest -q -m slow tests/test_ocean_pyenv.py
+
       - name: Upload JUnit XML shard artifact
         if: always()
         uses: actions/upload-artifact@v4

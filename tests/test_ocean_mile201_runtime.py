@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import zipfile
 from hashlib import sha256
 from pathlib import Path
@@ -23,6 +24,17 @@ def runtime(tmp_path, monkeypatch):
     source = root / "src" / "mile201"
     source.mkdir(parents=True)
     (source / "__main__.py").write_text("", encoding="utf-8")
+    (source / "cli.py").write_text(
+        "import argparse\n\n"
+        "def main():\n    return None\n\n"
+        "def build_parser():\n"
+        "    parser = argparse.ArgumentParser()\n"
+        "    commands = parser.add_subparsers(dest='command')\n"
+        "    serve = commands.add_parser('serve')\n"
+        "    serve.add_argument('--profile', default=None)\n"
+        "    return parser\n",
+        encoding="utf-8",
+    )
     proof = {
         "head": "b" * 40,
         "provider_id": "mile201",
@@ -44,6 +56,7 @@ def runtime(tmp_path, monkeypatch):
         "kind": "module",
         "ref": "module:mile201",
         "status": "resolved",
+        "from_bundles": ["bundle:marker"],
         "detail": {
             "catalog_id": "mile201",
             "local_path": str(root),
@@ -150,6 +163,83 @@ def test_mile201_passes_manifest_digest_from_verified_installed_release(runtime,
     assert gui["detail"]["archive_sha256"] not in command
 
 
+@pytest.mark.parametrize("supports_profile", [True, False])
+def test_mile201_passes_profile_only_when_the_pinned_cli_supports_it(runtime, monkeypatch, supports_profile):
+    workspace, _component = runtime
+    cli = workspace / "modules" / "mile201" / "src" / "mile201" / "cli.py"
+    option = "    serve.add_argument('--profile', default=None)\n" if supports_profile else ""
+    cli.write_text(
+        "import argparse\n\ndef main():\n    return None\n\n"
+        "def build_parser():\n    parser = argparse.ArgumentParser()\n"
+        "    commands = parser.add_subparsers(dest='command')\n"
+        "    serve = commands.add_parser('serve')\n" + option + "    return parser\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    command = build_spec(runtime)["command"]
+    assert ("--profile" in command) is supports_profile
+    if supports_profile:
+        assert command[command.index("--profile") + 1] == "marker"
+
+
+def test_mile201_does_not_confuse_a_global_profile_option_with_serve_support(runtime, monkeypatch):
+    workspace, _component = runtime
+    cli = workspace / "modules" / "mile201" / "src" / "mile201" / "cli.py"
+    cli.write_text(
+        "import argparse\ndef build_parser():\n"
+        "    parser = argparse.ArgumentParser()\n"
+        "    parser.add_argument('--profile')\n"
+        "    commands = parser.add_subparsers(dest='command')\n"
+        "    commands.add_parser('serve')\n    return parser\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    assert "--profile" not in build_spec(runtime)["command"]
+
+
+def test_mile201_omits_profile_when_composition_has_no_profile_bundle(runtime, monkeypatch):
+    _workspace, component = runtime
+    component["from_bundles"] = ["bundle:plain"]
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    assert "--profile" not in build_spec(runtime)["command"]
+
+
+def test_mile201_requires_profile_modules_with_one_environment_command(runtime, monkeypatch):
+    workspace, component = runtime
+    checks = []
+
+    def dependencies_available(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    def missing_modules(root, python, components):
+        checks.append((root, python, components))
+        return ["fixture-module: installed distribution missing"]
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", dependencies_available)
+    monkeypatch.setattr(lifecycle, "required_module_install_problems", missing_modules)
+    with pytest.raises(lifecycle.LifecycleError, match="Pflichtmodule") as raised:
+        build_spec(runtime)
+    assert checks and checks[0][0] == workspace
+    assert checks[0][2] == [component]
+    assert str(raised.value).count("ocean env") == 1
+    assert "ocean env --workspace" in str(raised.value) and "--apply" in str(raised.value)
+
+
+def test_mile201_without_profile_does_not_require_profile_modules(runtime, monkeypatch):
+    workspace, component = runtime
+    component["from_bundles"] = ["bundle:plain"]
+    monkeypatch.setattr(
+        lifecycle.subprocess, "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(
+        lifecycle, "required_module_install_problems",
+        lambda *_args: pytest.fail("a composition without a profile must not require profile modules"),
+    )
+    source_root = workspace / "modules" / "mile201" / "src"
+    lifecycle._validate_mile201_dependencies([sys.executable, "-I"], source_root, workspace, {}, [component])
+
+
 @pytest.mark.parametrize("damage", ["file", "missing-pin", "wrong-pin"])
 def test_mile201_rejects_unverified_shared_gui_before_state_creation(runtime, installed_gui, damage):
     workspace, _ = runtime
@@ -184,6 +274,45 @@ def test_mile201_rejects_missing_web_dependencies_before_serving(runtime, monkey
     with pytest.raises(lifecycle.LifecycleError, match="FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten"):
         build_spec(runtime)
     assert not (workspace / "state" / "mile201.db").exists()
+
+
+def _fake_workspace_environment(workspace: Path, *, receipt: bool) -> Path:
+    from tools import ocean_pyenv
+
+    python = ocean_pyenv._env_python(workspace / "pyenv")
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+    if receipt:
+        (workspace / "pyenv" / ocean_pyenv.RECEIPT).write_text(json.dumps({
+            "schema": ocean_pyenv.RECEIPT_SCHEMA, "lock_sha256": "a" * 64, "interpreter": str(python),
+        }), encoding="utf-8")
+    return python
+
+
+def test_mile201_starts_with_the_workspace_interpreter_only_when_its_receipt_is_valid(runtime, monkeypatch):
+    workspace, _ = runtime
+    seen = []
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda python, *_args: seen.append(python[0]))
+    python = _fake_workspace_environment(workspace, receipt=False)
+    assert build_spec(runtime)["command"][0] == str(Path(sys.executable).absolute())
+    (workspace / "pyenv" / "ocean-pyenv.receipt.json").write_text(json.dumps({
+        "schema": "open-ocean.pyenv-receipt.v1", "lock_sha256": "a" * 64, "interpreter": str(python),
+    }), encoding="utf-8")
+    spec = build_spec(runtime)
+    assert spec["command"][:5] == [str(python), "-I", "-B", "-X", "utf8"]
+    assert spec["inherit_env"] is False
+    assert seen[-1] == str(python)
+
+
+def test_mile201_dependency_error_names_the_environment_command(runtime, monkeypatch):
+    workspace, _ = runtime
+
+    def unavailable(args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, stderr="No module named 'fastapi'")
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", unavailable)
+    with pytest.raises(lifecycle.LifecycleError, match=r"ocean env --workspace .* --apply"):
+        build_spec(runtime)
 
 
 def test_mile201_bound_preview_does_not_report_unfetched_provider_ready(runtime):

@@ -8,9 +8,9 @@ Welcome to the documentation directory of `open-ocean`. This directory collects 
 
 | Document | Language | Description |
 |---|---|---|
-| [`CORE.md`](CORE.md) | German | Core documentation covering system concepts, installation, rollback guarantees, and 16-command lifecycle operations. |
+| [`CORE.md`](CORE.md) | German | Core documentation covering system concepts, installation, rollback guarantees, and 17-command lifecycle operations. |
 | [`GUI-CONSUMER.md`](GUI-CONSUMER.md) | German | Consumer contract for the system GUI (`ellmos-system-gui`). |
-| [`api/cli-reference.md`](api/cli-reference.md) | German | Auto-generated CLI reference extracted directly from `ocean.py` (`16` top-level commands, `16` subcommands). |
+| [`api/cli-reference.md`](api/cli-reference.md) | German | Auto-generated CLI reference extracted directly from `ocean.py` (`17` top-level commands, `16` subcommands). |
 | [`api/README.md`](api/README.md) | German | Auto-generated HTTP API and 11-module binding reference. |
 | [`K9-REMAINING-CI.md`](K9-REMAINING-CI.md) | German | Continuous CI verification and evidence for remaining K9 operations. |
 | [`K9-REMAINING-OPERATIONS-CONTRACT.md`](K9-REMAINING-OPERATIONS-CONTRACT.md) | German | Comparison matrix and parity contract for the six K9 operations. |

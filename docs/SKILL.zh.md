@@ -11,7 +11,7 @@ description: "ellmos 生态系统的本地可验证组合与运行时内核，�
 
 **语言 (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · **中文** · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · [বাংলা](SKILL.bn.md)
 
-`open-ocean` 为声明式系统组合、资源调度、三级权限核验（`ocean authority`）、固定版本系统 GUI 桥接（`ocean gui`）以及受控运行时（如 **BACH** 等系统形态所依托的底座）提供统一基础。完整 CLI 参考（`16` 个主命令、`16` 个子命令）：[`api/cli-reference.md`](api/cli-reference.md)。
+`open-ocean` 为声明式系统组合、资源调度、三级权限核验（`ocean authority`）、固定版本系统 GUI 桥接（`ocean gui`）以及受控运行时（如 **BACH** 等系统形态所依托的底座）提供统一基础。完整 CLI 参考（`17` 个主命令、`16` 个子命令）：[`api/cli-reference.md`](api/cli-reference.md)。
 
 ## 三种访问模式
 

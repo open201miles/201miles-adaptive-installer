@@ -23,3 +23,27 @@ modules-Objekt. Öffentliche GUI-Metadaten bedeuten keinen konfigurierten native
 Backendanbieter. Details zur Session-Brücke, externen Installer-Approval-Kette,
 exakten Komponentenmenge und dem begrenzten Registry-Leseadapter stehen in
 [architecture/GUI-CONSUMER.md](../architecture/GUI-CONSUMER.md).
+
+## GUI-Herkunft beim Windows-Paketbau
+
+Die Paketressourcen enthalten das veröffentlichte Kit als `composition/gui.zip`.
+Der Paketbau prüft seinen SHA-256 gegen `composition/bach/system/gui/kit_manifest.json`
+und den dort gebundenen GUI-Quellcommit gegen `origin/main` des GUI-Repositorys.
+Für ein Staging-Verzeichnis mit ZIP und ohne GUI-Git-Repository funktioniert der
+Standardaufruf mit einem separaten Referenzklon. Ein vollständiger Klon enthält
+die Historie, die für ältere Release-Pins benötigt wird.
+
+```powershell
+git clone https://github.com/open201miles/201miles-universal-gui.git gui-reference
+git -C gui-reference fetch origin main
+python -m tools.package_desktop_runtime --resources "path/to/resources" --gui-reference-repo gui-reference
+```
+
+Der Referenzklon bleibt außerhalb der Paketressourcen. Falls die BACH- oder
+Installer-Staging-Klone ihre Remote-Referenzen entfernt haben, ergänze
+`--bach-reference-repo` bzw. `--ocean-reference-repo` mit einem aktuellen Klon der
+jeweiligen Quelle. Erfolgreich geprüfte Commits erscheinen im Feld
+`source_provenance` des Paketindex `composition/desktop-runtime.json`.
+Ein ausdrücklich freigegebener privater GUI-Pin benötigt einen Eintrag für
+`gui` und den exakten Commit in der mit `--private-pin-allowlist` übergebenen
+Liste. Die SHA-256-Prüfung des ZIP gilt auch für diesen Pfad.

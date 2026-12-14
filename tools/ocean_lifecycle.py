@@ -7,6 +7,7 @@ the missing product concern: selecting and operating one declared ``runtime.host
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import http.client
 import json
@@ -39,6 +40,7 @@ from urllib.parse import urlsplit
 
 from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
+from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
 from tools.source_pins import DEFAULT_SOURCE_PINS
@@ -1492,8 +1494,56 @@ def _mile201_gui_arguments(components: list[dict[str, Any]], workspace: Path) ->
     return ["--gui-dist", str(gui_root / "dist"), "--gui-manifest-sha256", sha256(manifest_bytes).hexdigest()]
 
 
+def _mile201_profile_id(components: list[dict[str, Any]]) -> str | None:
+    provider = next((
+        item for item in components
+        if isinstance(item, dict) and item.get("ref") == "module:mile201"
+    ), None)
+    origins = provider.get("from_bundles", []) if isinstance(provider, dict) else []
+    if isinstance(origins, list) and any(
+        isinstance(item, str) and item.split(":", 1)[-1] == "marker" for item in origins
+    ):
+        return "marker"
+    return None
+
+
+def _mile201_cli_supports_profile(source_root: Path, workspace: Path) -> bool:
+    cli = _workspace_owned_path(workspace, source_root / "mile201" / "cli.py", "mile201 CLI capability")
+    try:
+        tree = ast.parse(cli.read_text(encoding="utf-8"), filename=str(cli))
+    except (OSError, UnicodeError, SyntaxError) as exc:
+        raise LifecycleError("Die --profile-Fähigkeit des verifizierten mile201-Pins ist nicht lesbar.") from exc
+    def has_literal_argument(call: ast.Call, value: str) -> bool:
+        return any(isinstance(arg, ast.Constant) and arg.value == value for arg in call.args)
+
+    serve_parsers: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
+            continue
+        call = node.value
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "add_parser" or not has_literal_argument(call, "serve"):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        serve_parsers.update(target.id for target in targets if isinstance(target, ast.Name))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_argument" and has_literal_argument(node, "--profile")
+        ):
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id in serve_parsers:
+                return True
+            if (
+                isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Attribute)
+                and receiver.func.attr == "add_parser" and has_literal_argument(receiver, "serve")
+            ):
+                return True
+    return False
+
+
 def _validate_mile201_dependencies(
     python: list[str], source_root: Path, workspace: Path, runtime_env: dict[str, str],
+    components: list[dict[str, Any]] | None = None,
 ) -> None:
     probe = (
         "import sys; sys.path.insert(0, sys.argv[1]); "
@@ -1515,7 +1565,33 @@ def _validate_mile201_dependencies(
         raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
     if checked.returncode != 0:
         diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
-        raise LifecycleError(f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}).")
+        raise LifecycleError(
+            f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}). "
+            f"Python-Umgebung des Workspace anlegen: {env_command(workspace)}"
+        )
+    profile = _mile201_profile_id(components or [])
+    if profile is not None:
+        profile_components = [
+            item for item in components or []
+            if isinstance(item, dict) and item.get("kind") == "module" and item.get("status") == "resolved"
+            and item.get("requirement") != "optional"
+            and any(
+                isinstance(origin, str) and origin.split(":", 1)[-1] == profile
+                for origin in item.get("from_bundles", [])
+            )
+        ]
+        problems = required_module_install_problems(Path(workspace), Path(python[0]), profile_components)
+        if problems:
+            detail = "; ".join(problems)
+            raise LifecycleError(
+                f"mile201-Profil {profile} benötigt installierte Pflichtmodule ({detail}). "
+                f"Einmal ausführen: {env_command(workspace)}"
+            )
+
+
+def _host_python(workspace: Path) -> Path:
+    """The workspace environment made by `ocean env` when its receipt is valid, else this interpreter."""
+    return workspace_python(workspace) or Path(sys.executable).absolute()
 
 
 def _mile201_runtime_spec(
@@ -1588,11 +1664,17 @@ def _mile201_runtime_spec(
 
     # Keep POSIX venv launchers intact. Isolated mode excludes the working
     # directory, host user-site packages and PYTHONPATH from the module search.
-    executable = Path(sys.executable).absolute()
+    executable = _host_python(workspace_root)
     if not executable.is_file():
         raise LifecycleError("Der deklarierte mile201-Python-Interpreter ist keine erreichbare Datei.")
     python = [str(executable), "-I", "-B", "-X", "utf8"]
-    _validate_mile201_dependencies(python, source_root, workspace_root, runtime_env)
+    profile = _mile201_profile_id(components)
+    _validate_mile201_dependencies(python, source_root, workspace_root, runtime_env, components)
+    profile_args = (
+        ["--profile", profile]
+        if profile is not None and _mile201_cli_supports_profile(source_root, workspace_root)
+        else []
+    )
     service = (
         'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); '
         'runpy.run_module("mile201", run_name="__main__", alter_sys=True)'
@@ -1600,7 +1682,7 @@ def _mile201_runtime_spec(
     command = [
         *python, "-c", service, str(source_root), "serve",
         "--workspace", str(workspace_root), "--db", str(database),
-        "--host", host, "--port", str(port), "--control-port", "0", *gui_args,
+        "--host", host, "--port", str(port), "--control-port", "0", *profile_args, *gui_args,
     ]
     base_url = f"http://{host}:{port}"
     return {

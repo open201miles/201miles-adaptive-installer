@@ -1,7 +1,7 @@
 {
   "schema": "ellmos.api-cli-reference.v1",
   "product": "open-ocean",
-  "cli_command_count": 16,
+  "cli_command_count": 17,
   "cli_subcommand_count": 16,
   "http_route_count": 3,
   "module_binding_count": 11,
@@ -56,6 +56,21 @@
       "help": "Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden",
       "options": [
         "--workspace",
+        "--json"
+      ]
+    },
+    {
+      "command": "env",
+      "prog": "ocean env",
+      "help": "Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen",
+      "options": [
+        "--workspace",
+        "--lock",
+        "--lock-sha256",
+        "--python",
+        "--wheelhouse",
+        "--apply",
+        "--verify",
         "--json"
       ]
     },
@@ -542,5 +557,5 @@
       "bound": true
     }
   ],
-  "sha256": "9d3ec2cd9c310fa598fdef0e8e9deab7d31797a3c37ec63bca694cd7bd488ed9"
+  "sha256": "ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd"
 }

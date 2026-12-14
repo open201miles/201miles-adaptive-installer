@@ -11,7 +11,7 @@ description: "ellmos ইকোসিস্টেমের স্থানীয�
 
 **ভাষাসমূহ (World Set 11):** [Deutsch](../SKILL.md) · [English](SKILL.en.md) · [Español](SKILL.es.md) · [Français](SKILL.fr.md) · [Português](SKILL.pt.md) · [Русский](SKILL.ru.md) · [中文](SKILL.zh.md) · [日本語](SKILL.ja.md) · [العربية](SKILL.ar.md) · [हिन्दी](SKILL.hi.md) · **বাংলা**
 
-`open-ocean` ঘোষণামূলক সিস্টেম কম্পোজিশন, রিসোর্স সমন্বয়, তিন-স্তরের অথরিটি যাচাই (`ocean authority`), হ্যাশ-পিন করা সিস্টেম GUI ব্রিজ (`ocean gui`) এবং **BACH**-এর মতো সংস্করণের জন্য তত্ত্বাবধানকৃত রানটাইম ভিত্তি প্রদান করে। সম্পূর্ণ CLI রেফারেন্স (`16`টি প্রধান কমান্ড, `16`টি সাব-কমান্ড): [`api/cli-reference.md`](api/cli-reference.md)।
+`open-ocean` ঘোষণামূলক সিস্টেম কম্পোজিশন, রিসোর্স সমন্বয়, তিন-স্তরের অথরিটি যাচাই (`ocean authority`), হ্যাশ-পিন করা সিস্টেম GUI ব্রিজ (`ocean gui`) এবং **BACH**-এর মতো সংস্করণের জন্য তত্ত্বাবধানকৃত রানটাইম ভিত্তি প্রদান করে। সম্পূর্ণ CLI রেফারেন্স (`17`টি প্রধান কমান্ড, `16`টি সাব-কমান্ড): [`api/cli-reference.md`](api/cli-reference.md)।
 
 ## তিনটি অ্যাক্সেস মোড
 
