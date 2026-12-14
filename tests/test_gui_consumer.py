@@ -62,6 +62,26 @@ def fixture(root: Path, *, malicious_name: str | None = None):
     return archive, pin_path, files, manifest_bytes
 
 
+@pytest.mark.parametrize(("repository", "overrides", "reason"), [
+    ("ellmos-ai/ellmos-system-gui", {}, "archive_verified_adapter_not_attested"),
+    ("open201miles/201miles-universal-gui", {}, "archive_verified_adapter_not_attested"),
+    ("open201miles/another-gui", {}, "pin_invalid"),
+    ("ellmos-ai/ellmos-system-gui", {"commit": "b" * 40}, "dist_manifest_mismatch"),
+    ("ellmos-ai/ellmos-system-gui", {"archive_sha256": "b" * 64}, "archive_hash_mismatch"),
+])
+def test_gui_repository_rename_preserves_archive_checks(tmp_path, repository, overrides, reason):
+    archive, pin_path, _, _ = fixture(tmp_path)
+    pin = json.loads(pin_path.read_text(encoding="utf-8"))
+    pin["source"].update(repository=repository, **overrides)
+    pin_path.write_text(json.dumps(pin), encoding="utf-8")
+
+    report = inspect_archive(archive, pin_path)
+    assert report["reason_code"] == reason
+    assert report["archive_verified"] is (reason == "archive_verified_adapter_not_attested")
+    assert report["installed"] is False
+    assert report["activation_ready"] is False
+
+
 def test_archive_preserves_third_party_notices(tmp_path):
     archive, _, _, _ = fixture(tmp_path)
     notice = b"Third-party notices"

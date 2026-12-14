@@ -56,28 +56,22 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "ba81529f8522ca78d14c79963728e29b0fe85cf69a5cef9e329fb83da8a9b7f8",
+      "source_sha256": "149ac5a671ba3b11b73de339414992706ac2ba0c0491fddf59b08b0d832d48a4",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "b2b3f9fe013f65f03208b6df0f05ec229fff141a17cd301db040f15972aa9a29",
+          "target_sha256": "663d84947ef54ece9946a0eeec8b46bfab1b3db61db0b1a73c16de273d8cf0aa",
           "verified_not_older_than_source": true
         }
       },
       "verified_claims": {
         "cli_commands": [
-          "python ocean.py plan",
-          "python ocean.py up",
-          "python ocean.py start",
-          "python ocean.py status",
-          "python ocean.py stack-status",
-          "python ocean.py inspect",
-          "python ocean.py gui",
-          "python ocean.py authority check",
-          "python ocean.py task list",
-          "python ocean.py agents list",
-          "python ocean.py user add",
-          "python ocean.py down"
+          "python ocean.py --help",
+          "python ocean.py plan --help",
+          "python ocean.py up --help",
+          "python ocean.py status --help",
+          "python ocean.py down --help",
+          "python tools/ocean_dev.py --help"
         ],
         "module_imports": [
           "tools.ocean_dev",

@@ -28,6 +28,8 @@ MAX_MEMBERS = 1000
 HEX_40 = re.compile(r"[0-9a-f]{40}")
 HEX_64 = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_GUI_REPOSITORY = "open201miles/201miles-universal-gui"
+_LEGACY_GUI_REPOSITORY = "ellmos-ai/ellmos-system-gui"
 
 
 class InspectionError(ValueError):
@@ -58,7 +60,7 @@ def _read_pin(path: Path) -> dict:
             and data.get("activation_ready") is False
             and isinstance(data.get("version"), str) and VERSION.fullmatch(data["version"])
             and isinstance(source, dict)
-            and source.get("repository") == "open201miles/201miles-universal-gui"
+            and source.get("repository") in (_GUI_REPOSITORY, _LEGACY_GUI_REPOSITORY)
             and isinstance(source.get("commit"), str) and HEX_40.fullmatch(source["commit"])
             and isinstance(source.get("archive_sha256"), str) and HEX_64.fullmatch(source["archive_sha256"])
             and source.get("dist_manifest_schema") == DIST_SCHEMA
@@ -67,6 +69,7 @@ def _read_pin(path: Path) -> dict:
             ]
         ):
             raise InspectionError("pin_invalid")
+        source["repository"] = _GUI_REPOSITORY
         return data
     except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
         raise InspectionError("pin_unavailable_or_invalid") from exc

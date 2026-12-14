@@ -56,8 +56,10 @@ from typing import Any, TypeGuard
 
 try:
     from .gui_release import INSTALLED_ARCHIVE, RECEIPT, VerifiedGuiRelease, verify_installed_gui
+    from .repository_renames import canonical_provider_url
 except ImportError:  # direct transaction CLI
     from gui_release import INSTALLED_ARCHIVE, RECEIPT, VerifiedGuiRelease, verify_installed_gui
+    from repository_renames import canonical_provider_url
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -308,8 +310,8 @@ def verify_bound_provider(dest: Path, binding: dict[str, Any]) -> dict[str, Any]
     observed_repository = urls[0] if remote.returncode == 0 and len(urls) == 1 else None
     if (
         not observed_repository
-        or _normalized_repository(observed_repository)
-        != _normalized_repository(str(binding.get("repository") or ""))
+        or _normalized_repository(canonical_provider_url(observed_repository))
+        != _normalized_repository(canonical_provider_url(str(binding.get("repository") or "")))
     ):
         raise FetchError(
             f"bound provider repository {observed_repository!r} does not match "
@@ -334,7 +336,7 @@ def verify_bound_provider(dest: Path, binding: dict[str, Any]) -> dict[str, Any]
         raise FetchError(f"bound provider does not declare required capabilities: {missing}")
     return {
         "head": observed_head,
-        "repository": observed_repository,
+        "repository": canonical_provider_url(observed_repository),
         "provider_id": manifest["id"],
         "verified_provides": required,
         "manifest": str(manifest_path),
@@ -636,7 +638,7 @@ def plan_and_fetch(
                 ))
                 continue
             sha = binding.get("commit")
-            repository_url = comp.detail.get("repository")
+            repository_url = canonical_provider_url(str(comp.detail.get("repository") or ""))
             placement_id = binding.get("placement_id")
             if not is_git_sha(sha):
                 outcomes.append(FetchOutcome(
@@ -661,8 +663,8 @@ def plan_and_fetch(
                 continue
             if (
                 not repository_url
-                or _normalized_repository(str(repository_url))
-                != _normalized_repository(str(binding.get("repository") or ""))
+                or _normalized_repository(repository_url)
+                != _normalized_repository(canonical_provider_url(str(binding.get("repository") or "")))
             ):
                 outcomes.append(FetchOutcome(
                     comp.ref,
@@ -698,7 +700,7 @@ def plan_and_fetch(
                 continue
             try:
                 outcome = fetch_module_at_sha(
-                    str(repository_url), sha, dest, dry_run=not apply
+                    repository_url, sha, dest, dry_run=not apply
                 )
             except FetchError as exc:
                 outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc)}))

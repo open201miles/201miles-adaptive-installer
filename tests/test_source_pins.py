@@ -36,7 +36,7 @@ def _write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def _fixture(root: Path) -> dict[str, Path | dict]:
+def _fixture(root: Path, *, registry_repo: str = "open201miles/skills") -> dict[str, Path | dict]:
     recipe = root / "recipe"
     recipe.mkdir()
     registry = root / "skills" / "registry" / "components.json"
@@ -47,7 +47,7 @@ def _fixture(root: Path) -> dict[str, Path | dict]:
     crosswalk.write_bytes(b'{"skills": []}\n')
 
     registry_uri = (
-        "repo://open201miles/skills@"
+        f"repo://{registry_repo}@"
         "08e1fe212d58075bc00e2f8403c104a507857c05/registry/components.json"
     )
     bindings = {
@@ -157,6 +157,37 @@ def test_exact_source_pins_return_a_portable_verification_receipt(tmp_path: Path
         },
     }
     assert verification.skills_registry == {"components": []}
+
+
+@pytest.mark.parametrize("difference", [None, "repository", "commit", "path"])
+def test_skills_repository_rename_preserves_the_pinned_object_and_path(tmp_path: Path, difference):
+    fixture = _fixture(tmp_path, registry_repo="ellmos-ai/skills")
+    registry = fixture["contract"]["skills_registry"]
+    old_repo, source = registry["uri"].split("@")
+    commit, path = source.split("/", 1)
+    assert old_repo == "repo://ellmos-ai/skills"
+    repository = "open201miles/skills"
+    if difference == "repository":
+        repository = "open201miles/another-registry"
+    elif difference == "commit":
+        commit = "b" * 40
+    elif difference == "path":
+        path = "other/components.json"
+    registry["uri"] = f"repo://{repository}@{commit}/{path}"
+    _rewrite_contract(fixture)
+
+    if difference is not None:
+        with pytest.raises(SourcePinError, match="provider binding Skills Registry URI mismatch"):
+            verify_source_pins(fixture["contract_path"], fixture["recipe"], fixture["registry"])
+        return
+
+    receipt = verify_source_pins(fixture["contract_path"], fixture["recipe"], fixture["registry"]).receipt
+    assert receipt["status"] == "verified"
+    assert receipt["skills_registry"] == registry
+
+    fixture["registry"].write_bytes(b'{"components": [{"id": "changed"}]}\n')
+    with pytest.raises(SourcePinError, match="Skills Registry SHA-256 mismatch"):
+        verify_source_pins(fixture["contract_path"], fixture["recipe"], fixture["registry"])
 
 
 def test_changed_skills_registry_fails_closed(tmp_path: Path):

@@ -66,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
+from repository_renames import canonical_provider_url  # noqa: E402
 from python_packages import (  # noqa: E402
     PackageError,
     apply_package_plan,
@@ -569,8 +570,8 @@ def _package_component_bindings(plan, components) -> None:
         component = by_ref.get(wheel["component_ref"])
         binding = component.detail.get("binding") if component is not None else None
         if (not binding or binding.get("commit") != wheel["source_commit"]
-                or binding.get("repository", "").rstrip("/").removesuffix(".git").casefold()
-                != wheel["source_repository"].rstrip("/").removesuffix(".git").casefold()
+                or canonical_provider_url(binding.get("repository", "")).rstrip("/").removesuffix(".git").casefold()
+                != canonical_provider_url(wheel["source_repository"]).rstrip("/").removesuffix(".git").casefold()
                 or component.detail.get("catalog_repository_matches_binding") is not True):
             raise PackageError("wheel source declaration differs from native exact component binding")
 

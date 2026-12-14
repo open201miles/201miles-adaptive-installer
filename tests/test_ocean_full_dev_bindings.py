@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.fetch_place import plan_and_fetch
+from tools.ocean_dev import PackageError, _package_component_bindings
 from tools.resolve_bundles import (
     ResolvedComponent,
     load_component_bindings,
@@ -79,6 +81,60 @@ class ShippedFullDevBindingTests(unittest.TestCase):
             verifier.detail["binding"]["required_provides"],
             ["projection.readonly.verify"],
         )
+
+    def test_legacy_catalog_repositories_plan_the_same_exact_providers(self):
+        bindings = load_component_bindings(FULL_DEV_BINDINGS)
+        legacy_sources = {
+            "module:accounts-core": "https://github.com/ellmos-ai/accounts-core",
+            "module:sqlite-transit-sync": "https://github.com/ellmos-ai/sqlite-transit-sync",
+            "module:software-endpoint-registry": "https://github.com/ellmos-ai/system-explorer",
+        }
+        records = []
+        components = []
+        wheels = []
+        for ref, repo in legacy_sources.items():
+            binding = bindings["bindings"][ref]
+            records.append({
+                "id": binding["catalog_id"],
+                "source_of_truth": {"type": "git-repository", "repository": repo},
+                "provides": binding["required_provides"],
+            })
+            components.append(ResolvedComponent(ref=ref, kind="module", requirement="required"))
+            wheels.append({
+                "component_ref": ref,
+                "source_kind": "git-repository",
+                "source_repository": repo,
+                "source_commit": binding["commit"],
+            })
+
+        with tempfile.TemporaryDirectory() as temporary:
+            catalog = Path(temporary) / "modules.catalog.json"
+            workspace = Path(temporary) / "workspace"
+            catalog.write_text(json.dumps({"modules": records}), encoding="utf-8")
+            for component in components:
+                resolve_module(component, catalog, bindings)
+                binding = bindings["bindings"][component.ref]
+                self.assertTrue(component.detail["catalog_repository_matches_binding"])
+                self.assertEqual(component.detail["repository"], binding["repository"])
+            outcomes = plan_and_fetch(components, catalog, workspace, apply=False)
+            self.assertFalse(workspace.exists())
+
+            for outcome in outcomes:
+                binding = bindings["bindings"][outcome.ref]
+                self.assertEqual(outcome.action, "planned")
+                self.assertEqual(outcome.detail["repository"], binding["repository"])
+                self.assertEqual(outcome.detail["sha"], binding["commit"])
+
+            _package_component_bindings({"wheels": wheels}, components)
+            unrelated_url = "https://github.com/example/accounts-core"
+            wheels[0]["source_repository"] = unrelated_url
+            with self.assertRaises(PackageError):
+                _package_component_bindings({"wheels": wheels}, components)
+
+            records[0]["source_of_truth"]["repository"] = unrelated_url
+            catalog.write_text(json.dumps({"modules": records}), encoding="utf-8")
+            resolve_module(components[0], catalog, bindings)
+            self.assertFalse(components[0].detail["catalog_repository_matches_binding"])
 
     def test_automation_registry_resolves_through_automation_master_provider(self):
         """Removing the explicit crosswalk must reopen the required Full Dev gap."""
