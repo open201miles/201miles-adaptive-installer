@@ -392,16 +392,19 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 open-ocean requires Python 3.10+ and `cryptography>=41` (used by `ocean inspect` for Ed25519
 receipt verification).
 
-`ocean up` installs no Python packages. The mile201 host needs FastAPI, Pydantic and Uvicorn in the interpreter it starts with,
-so a fresh machine must create that environment first. `ocean env` builds `<workspace>/pyenv` from a hash-locked requirements
+`ocean up` records component placements but installs no Python packages. On a fresh machine, run `ocean up --apply` first,
+then create `<workspace>/pyenv` with `ocean env --apply`, and finally run `ocean start`. The mile201 host needs FastAPI,
+Pydantic and Uvicorn in the interpreter it starts with. `ocean env` builds the environment from a hash-locked requirements
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
-the one you pass. It only shows the plan unless you add `--apply`; `--apply` is the one step that downloads packages (wheels only,
+the one you pass. `--apply` also builds wheels from resolved Python module checkouts with a `pyproject.toml` and installs
+them offline into the same environment; a required module without an installable `pyproject.toml` is an error (only archive
+components such as the GUI distribution are exempt). It only shows the plan unless you add `--apply`; `--apply` is the one step that
+downloads packages (wheels only,
 every file checked against the lock; `--wheelhouse <dir>` installs from a local folder without network). `--verify` re-checks an
-existing environment against the lock, but only by names and versions: it confirms that the receipt belongs to this lock and that
-the names and versions of the installed distributions match it. A missing, differing or unlocked distribution is a deviation, and
+existing environment against the lock by names and versions, module placement commits, built-wheel hashes, distribution metadata,
+and the installed bytes for files in each recorded wheel. A missing, differing or unlocked distribution is a deviation, and
 so is a name installed twice (pip, setuptools and wheel may be present without being locked; they are compared only if the lock
-lists them). It does not read the files
-of the installed packages or any `.pth` file, so it is no integrity check against tampering. Once the environment has a valid
+lists them). It does not check `.pth` files, extra files outside the recorded wheel payload, or the `RECORD` file itself (a change to `RECORD` alone goes unnoticed). Once the environment has a valid
 receipt, `ocean up` and `ocean start` use its interpreter. They check only that receipt; the installed packages and the lock they
 came from are compared by `--verify` alone. The lock must use LF line endings, with no other line separator that pip would
 split on, and pip reads only a canonical copy built from its parsed entries.
@@ -437,8 +440,8 @@ For a running system, `ocean.py` wraps the same steps in a 17-command product li
 
 ```text
 python ocean.py plan <composition arguments>
-python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # Python environment for the host
 python ocean.py up <composition arguments> --apply
+python ocean.py env --workspace <local-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # reads saved placements and installs their Python modules
 python ocean.py start --workspace <local-sandbox>
 python ocean.py status --workspace <local-sandbox>
 python ocean.py stack-status --json
@@ -450,6 +453,11 @@ python ocean.py agents list --workspace <local-sandbox>   # plus sessions, tasks
 python ocean.py user add --workspace <local-sandbox> --username <name> --email <address>
 python ocean.py down --workspace <local-sandbox>
 ```
+
+For a fresh `marker` workspace, `up --apply` records the verified component placements. Run `env --apply` after that state exists,
+then use `ocean start`. If an earlier `env --apply` created an environment with an empty or stale module receipt, the later
+`env --apply` rebuilds that owned environment from the current lock and placements. Repeating it with the same lock and composition
+verifies the existing environment without rewriting it.
 
 Run `python ocean.py --help` and the subcommand help for all arguments. Passwords are prompted
 without echo and never passed as process arguments (`--password-stdin` for automation).

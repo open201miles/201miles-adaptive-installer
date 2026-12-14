@@ -393,16 +393,22 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 open-ocean braucht Python 3.10+ und `cryptography>=41` (für die Ed25519-Belegprüfung von
 `ocean inspect`).
 
-`ocean up` installiert keine Python-Pakete. Der mile201-Host braucht FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er
-startet; auf einem frischen Rechner muss diese Umgebung also zuerst entstehen. `ocean env` baut `<workspace>/pyenv` aus einer
+`ocean up` hält die Komponenten-Platzierungen fest, installiert aber keine Python-Pakete. Auf einem frischen Rechner führst du
+zuerst `ocean up --apply` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
+Der mile201-Host braucht FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er startet. `ocean env` baut die Umgebung aus einer
 gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flach für deine Plattform) und weist jeden Lock ab,
-dessen SHA-256 nicht dem übergebenen entspricht. Ohne `--apply` zeigt der Befehl nur den Plan; `--apply` ist der einzige Schritt,
+dessen SHA-256 nicht dem übergebenen entspricht. `--apply` baut außerdem Wheels aus aufgelösten Python-Modul-Checkouts mit
+`pyproject.toml` und installiert sie offline in dieselbe Umgebung; ein Pflichtmodul ohne installierbares `pyproject.toml` ist ein
+Fehler (ausgenommen sind nur Archiv-Komponenten wie die GUI-Distribution). Besteht schon eine Umgebung mit leerem oder veraltetem
+Modulbeleg, baut ein späteres `env --apply` diese eigene Umgebung aus Lock und Platzierungen neu auf. Wiederholst du den Befehl mit demselben Lock und derselben
+Zusammenstellung, prüft er die bestehende Umgebung, ohne sie neu zu schreiben. Ohne `--apply` zeigt der Befehl
+nur den Plan; `--apply` ist der einzige Schritt,
 der Pakete herunterlädt (nur Wheels, jede Datei gegen den Lock geprüft; `--wheelhouse <ordner>` installiert ohne Netzwerk aus
-einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock, aber nur nach Namen und Versionen: Es
-bestätigt, dass der Beleg zu diesem Lock gehört und dass Namen und Versionen der installierten Distributionen zu ihm passen.
+einem lokalen Ordner). `--verify` prüft eine vorhandene Umgebung erneut gegen den Lock nach Namen und Versionen, Platzierungs-Commits der Module,
+Hashes der gebauten Wheels, Distributions-Metadaten und den installierten Bytes der Dateien jedes aufgezeichneten Wheels.
 Eine fehlende, abweichende oder nicht gesperrte Distribution ist eine Abweichung, ebenso ein doppelt installierter Name (pip,
-setuptools und wheel dürfen ohne Sperre vorhanden sein; sie werden nur verglichen, wenn der Lock sie nennt). Die Dateien der installierten Pakete und `.pth`-Dateien liest es nicht; es ist
-daher keine Integritätsprüfung gegen Manipulation. Sobald die Umgebung einen gültigen Beleg hat, nutzen `ocean up` und
+setuptools und wheel dürfen ohne Sperre vorhanden sein; sie werden nur verglichen, wenn der Lock sie nennt). `.pth`-Dateien, Zusatzdateien außerhalb der aufgezeichneten Wheel-Nutzlast und die `RECORD`-Datei selbst prüft es nicht
+(eine reine Änderung an `RECORD` bleibt unbemerkt). Sobald die Umgebung einen gültigen Beleg hat, nutzen `ocean up` und
 `ocean start` ihren Interpreter. Sie prüfen nur diesen Beleg; die installierten Pakete und den zugehörigen Lock vergleicht allein
 `--verify`. Der Lock braucht LF-Zeilenenden, ohne ein anderes Zeilentrennzeichen, an dem pip Zeilen trennt, und pip liest nur eine
 kanonische Fassung, die aus seinen geprüften Einträgen entsteht.
@@ -431,8 +437,8 @@ Für ein laufendes System fasst `ocean.py` dieselben Schritte in einen 17-Befehl
 
 ```text
 python ocean.py plan <kompositions-argumente>
-python ocean.py env --workspace <lokale-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # Python-Umgebung für den Host
 python ocean.py up <kompositions-argumente> --apply
+python ocean.py env --workspace <lokale-sandbox> --lock <lock.txt> --lock-sha256 <sha256> --apply   # liest die gespeicherten Platzierungen und installiert ihre Python-Module
 python ocean.py start --workspace <lokale-sandbox>
 python ocean.py status --workspace <lokale-sandbox>
 python ocean.py stack-status --json
