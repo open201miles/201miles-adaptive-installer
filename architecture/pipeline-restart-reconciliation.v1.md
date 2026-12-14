@@ -1,6 +1,6 @@
 # Native pipeline restart evidence, v1
 
-This contract covers the shared Ocean resource pipeline for compute, builds, media, services and model-backed work. It is not specific to translation jobs.
+This contract covers the shared mile201 resource pipeline for compute, builds, media, services and model-backed work. It is not specific to translation jobs.
 
 ## Durable evidence written during an owned process run
 

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "product_name": "Ocean",
   "subtitle": "BACH",
-  "repository_slug": "open-ocean",
+  "repository_slug": "201miles-adaptive-installer",
   "store_display_name": "Ocean",
   "store_subtitle": "BACH — Local AI Agent & Module Studio",
   "gui_carrier": "ellmos-system-gui",

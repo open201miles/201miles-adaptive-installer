@@ -1,4 +1,4 @@
-# BACH → open-ocean: Extraktionsroadmap
+# mile200 (BACH) → mile201: Extraktionsroadmap
 
 *[English](BACH-EXTRACTION-ROADMAP.md)*
 
@@ -8,7 +8,7 @@
 
 ## Ziel und Messlatte
 
-open-ocean entsteht durch Extraktion aus BACH, nicht durch einen unabhängigen Neubau. Für jede
+mile201 entsteht durch Extraktion aus mile200 (früher BACH), nicht durch einen unabhängigen Neubau. Für jede
 Funktion gilt dieselbe Schleusenfolge:
 
 ```mermaid
@@ -17,7 +17,7 @@ flowchart LR
   B --> C[Äquivalenztests]
   C --> D[BACH delegiert an Modul]
   D --> E[Bundle-Rezept]
-  E --> F[open-ocean installiert]
+  E --> F[adaptiver Installer installiert]
   F --> G[Schleusen-Test auf Fremdsystem]
 ```
 
@@ -98,7 +98,7 @@ Ausgabeübersetzung und Alt/Neu-Äquivalenz vorhanden sind.
 | **K9-3 Lebenszyklus und Distribution** | `update`, `upgrade`, `setup`, `settings`, `session`, `shutdown`, `path`, `mount`, `dist` | `policy-registry`, privates `ellmos-core`, Repository `bundles`; unterstützter OCEAN-Installer-Lebenszyklus implementiert, BACH-Parität offen | Installer-Kern mit Transaktion, Migration, Rollback und hostneutralen Pfaden |
 | **K9-4 Grenzen und Bedienung** | `fs`, `trash`, `sandbox`, `lang`, `gui`, `help` | `system-explorer`, `lock-master`, `ellmos-unified-gui`, `project-docs-template` | Dateisystem-Policy, Quarantäne/Papierkorb, echte Isolation, i18n- und Hilfeschnittstelle |
 | **K9-5 BACH-Reintegration** | dünne Adapter für alle 29 kanonischen Profile plus `health` | neue Ausgaben aus K9-1 bis K9-4 | BACH ruft externe Verträge auf; alte interne Schreibpfade sind abgeschaltet |
-| **K9-6 Bundle und Schleuse** | Kernel-Rezept, Installer-Auflösung, frische Installation | `bundles`, open-ocean-Installer | per Hash gepinntes Rezept und erfolgreicher Fremdsystem-Test |
+| **K9-6 Bundle und Schleuse** | Kernel-Rezept, Installer-Auflösung, frische Installation | `bundles`, adaptiver Installer | per Hash gepinntes Rezept und erfolgreicher Fremdsystem-Test |
 
 Die Bezeichnungen `K9-DATA`, `K9-OBSERVE`, `K9-LIFECYCLE` und `K9-BOUNDARY` in der JSON-Basis
 sind Fähigkeitsschnitte, keine vorweggenommenen Repository-Namen. Erst eine klare API- und
@@ -194,7 +194,7 @@ vorliegen:
    parallelen Schreibweg.
 5. **Bundle:** Der Träger steht im Modulkatalog und in einem hashgepinnten Kernel-Rezept. Optionale
    Hostfunktionen sind als Auswahl oder Adapter modelliert, nicht hart vorausgesetzt.
-6. **open-ocean:** Der Installer löst, verifiziert, platziert, aktiviert und rollt bei Fehlern
+6. **adaptiver Installer:** Der Installer löst, verifiziert, platziert, aktiviert und rollt bei Fehlern
    zurück.
 7. **Schleusen-Test:** Eine frische Installation auf einem anderen System besteht Funktions-,
    Datenschutz- und Deinstallationsprobe. Lokale Tests allein reichen nicht.
@@ -254,7 +254,7 @@ Ein Vertrag für Live-Ausführung und Deadlines benötigt eine gesonderte Prüfu
 Verhaltenskorrekturen sind in `bach-k9-dbsync-adapter.v1.json#local_ocean_adapter` klassifiziert:
 beachteter Dry-run, ausdrücklicher Cleanup-Umfang, Retention nach Manifestzeit, verifizierter
 Status, konservativer Markerbesitz und geschlossene Schema-/Heartbeat-Ablehnung. Dies sind keine
-stillen Legacy-Äquivalenzbehauptungen. Ocean-Konformität allein prüfen:
+stillen Legacy-Äquivalenzbehauptungen. mile201-Konformität allein prüfen:
 `TRANSIT_SYNC_ROOT` am bestehenden Pin und `REQUIRE_DBSYNC_ADAPTER=1` setzen, dann
 `python -m pytest tests/test_dbsync_adapter.py` ausführen.
 
@@ -263,7 +263,7 @@ Beobachtung. Jede spätere BACH-Aktion benötigt eine frische autoritative Lockf
 Gemeinsame Adapterverdrahtung, Korrektur der veralteten Init-Quelle,
 Dreifachtests, Migration/Rollback, erforderliche Paritäts-CI, Fremdhostbetrieb und Releaseabnahme
 bleiben offen. Das Evidenzregister und die Paritätsquote **3/9** bleiben durch diese reinen
-Ocean-Tests unverändert.
+mile201-Tests unverändert.
 
 Der unabhängige Review von `9219ede` fand eine Credential-Scan-Lücke bei generierten Spalten und
 eine Sidecar-Umgehung bei DB-Namen mit eckigen Klammern. Die lokale Korrektur prüft `table_xinfo`
