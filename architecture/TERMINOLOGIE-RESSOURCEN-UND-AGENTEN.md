@@ -1,6 +1,6 @@
 # Verbindliche Terminologie: Ressourcen, Modelle & Agenten (`open-ocean` / `bach` / `ellmos-system-gui`)
 
-> **Status:** Verbindlicher Begriffs- und Kongruenzvertrag (`architecture/terminology-congruence.v1.json`, Entscheid `2026-11-27`, Ticket `T-20261127-020900001`, BACH `#4447`).
+> **Status:** Verbindlicher Begriffs- und Kongruenzvertrag (`architecture/terminology-congruence.v1.json`, Entscheid `2026-11-27`, Ticket `T-20261127-020900001`, mile200 `#4447`).
 > **Zweck:** Konzepte prägen die Weiterentwicklung. Historisch überlagerte Begriffe (`Fackel`, `Slot` / `Steckplatz`, dreifach belegter `Sockel`) begünstigen ungewollte Rollbacks auf aufgegebene Konzepte (starre Modell-Slots, alte PC-zu-PC-Bridge-Fackel). Dieses Glossar ordnet **jedem Konzept genau einen verbindlichen Begriff** zu — identisch über Architektur, Dokumentation und GUI.
 
 ---

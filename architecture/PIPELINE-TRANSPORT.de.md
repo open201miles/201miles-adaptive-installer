@@ -19,7 +19,7 @@ Ein nativer Callback kann dadurch denselben Dienst lesen, ohne dessen eigene
 HTTP-Annahme zu blockieren. Der Zugang bindet
 ausschließlich an 127.0.0.1; Port 0 lässt das Betriebssystem einen Port wählen.
 Es werden weder Daemons installiert, launchd/Tasks geändert, Jobs gesucht,
-Konfigurationen gescannt noch BACH-Datenbanken geöffnet. Die Hostschleife ruft
+Konfigurationen gescannt noch mile200-Datenbanken geöffnet. Die Hostschleife ruft
 den vorhandenen Controller alle ausdrücklich gewählten 0,05 bis 1 Sekunden auf.
 Native Lifecycleaufrufe können länger dauern.
 

@@ -3,8 +3,8 @@
 *[English](PIPELINE-EXECUTOR.md)*
 
 Der allgemeine Hybrid-C-Port kann mit `ocean_resources.process.OwnedProcessExecutor` einen
-**neuen ausdrücklich konfigurierten Kindprozess** führen. Er verwendet Oceans bestehende
-Prozessgruppenaufsicht unter POSIX und suspendierten Start mit Kill-on-close-Jobobjekten unter
+**neuen ausdrücklich konfigurierten Kindprozess** führen. Er verwendet die bestehende
+Prozessgruppenaufsicht von mile201 unter POSIX und suspendierten Start mit Kill-on-close-Jobobjekten unter
 Windows. Er übernimmt keine PID aus Queue-Dateien und beendet keine bestehenden Dienste.
 Job, fachliche Regeln, Ein-/Ausgaben und Checkpointbedeutung bleiben bei der jeweiligen Pipeline.
 

@@ -284,7 +284,7 @@ def main() -> int:
         default="architecture/bach-task-union-contract.v1.json",
         help="path to the union contract JSON (relative to repo root unless absolute)",
     )
-    parser.add_argument("--bach-root", default=None, help="optional BACH checkout to pin-check")
+    parser.add_argument("--bach-root", default=None, help="optional mile200 checkout to pin-check")
     parser.add_argument(
         "--task-master-root",
         required=True,

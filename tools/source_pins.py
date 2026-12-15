@@ -464,7 +464,7 @@ def repin_source_pins(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Re-pin the OCEAN source-pin contract to the current clean recipe checkout "
+            "Re-pin the mile201 source-pin contract to the current clean recipe checkout "
             "and Skills Registry bytes. Check-only unless --write is given."
         )
     )

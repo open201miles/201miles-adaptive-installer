@@ -68,7 +68,7 @@ Produktivqueues und schreibt keine Aufgaben.
 5. Medien, Builds und Services über denselben Port ergänzen. Übersetzung ist ein Verbraucher.
 
 Diese Änderung verschiebt keine Zeitpläne oder laufenden Jobs. Authentifizierter Nutzer-Override,
-produktive Neustart-Reconciliation, zugelassene echte Adapter und native BACH-Dienstanbindung
+produktive Neustart-Reconciliation, zugelassene echte Adapter und native mile200-Dienstanbindung
 bleiben ausdrückliche Deployschritte. Modellstarts, Veröffentlichung, Storeeinreichung und
 Dienststarts werden daraus nicht abgeleitet.
 

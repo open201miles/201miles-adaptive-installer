@@ -482,7 +482,7 @@ def resolve_module(
             )
         else:
             component.detail["reason"] = (
-                "bound provider awaits exact Fetch/Place verification in the OCEAN workspace"
+                "bound provider awaits exact Fetch/Place verification in the mile201 workspace"
             )
 
 
@@ -632,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         "--component-bindings",
         type=Path,
         default=DEFAULT_COMPONENT_BINDINGS,
-        help="exact OCEAN integration overlay for declared component aliases",
+        help="exact mile201 integration overlay for declared component aliases",
     )
     parser.add_argument("--json", action="store_true", help="print the report as JSON instead of text")
     parser.add_argument("--report", type=Path, help="also write the JSON report to this path")

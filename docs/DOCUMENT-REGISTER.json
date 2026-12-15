@@ -280,7 +280,7 @@
     },
     {
       "document_id": "ocean:llms-txt",
-      "title": "open-ocean",
+      "title": "201miles-adaptive-installer",
       "owner": {
         "role": "repository-maintainers",
         "repo": "open201miles/201miles-adaptive-installer"
@@ -357,7 +357,7 @@
     },
     {
       "document_id": "ocean:bach-extraction-roadmap",
-      "title": "BACH → open-ocean: extraction roadmap",
+      "title": "mile200 (BACH) → mile201: extraction roadmap",
       "owner": {
         "role": "repository-maintainers",
         "repo": "open201miles/201miles-adaptive-installer"
@@ -426,7 +426,7 @@
     },
     {
       "document_id": "ocean:gui-consumer-contract",
-      "title": "Gemeinsame GUI: Ocean-Verbrauchervertrag",
+      "title": "Gemeinsame GUI: mile201-Verbrauchervertrag",
       "owner": {
         "role": "repository-maintainers",
         "repo": "open201miles/201miles-adaptive-installer"
@@ -595,7 +595,7 @@
     },
     {
       "document_id": "ocean:inspect",
-      "title": "OCEAN inspect",
+      "title": "mile201 inspect",
       "owner": {
         "role": "repository-maintainers",
         "repo": "open201miles/201miles-adaptive-installer"
@@ -711,7 +711,7 @@
     },
     {
       "document_id": "ocean:gui-consumer-ops",
-      "title": "Ocean als Verbraucher der System GUI",
+      "title": "mile201 als Verbraucher der System GUI",
       "owner": {
         "role": "repository-maintainers",
         "repo": "open201miles/201miles-adaptive-installer"

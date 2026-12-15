@@ -234,7 +234,7 @@ class GuiConsumerTests(unittest.TestCase):
         app = OceanGuiApp(self.archive, pin_path=self.pin)
         status, body = asyncio.run(request(app, "/api/gui/brand"))
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["label"], "Ocean")
+        self.assertEqual(json.loads(body)["label"], "mile201")
         status, body = asyncio.run(request(app, "/api/gui/backend-origin"))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["mode"], "unknown")

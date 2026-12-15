@@ -305,7 +305,7 @@ def test_bach_adapter_requires_declared_server_and_verified_shared_gui(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(Path, "resolve", redirect_skills)
-        with pytest.raises(LifecycleError, match="BACH workspace skills"):
+        with pytest.raises(LifecycleError, match="mile200 workspace skills"):
             _bach_runtime_spec(
                 provider, components, workspace, workspace / "manifest.json", "127.0.0.1", 8123,
                 fetch_receipts=fetch_receipts,
@@ -323,7 +323,7 @@ def test_bach_adapter_requires_declared_server_and_verified_shared_gui(
             )
     mismatched = json.loads(json.dumps(components))
     mismatched[1]["detail"]["source_commit"] = "c" * 40
-    with pytest.raises(LifecycleError, match="GUI-Kit-Pin und OCEAN-GUI-Archiv-Pin"):
+    with pytest.raises(LifecycleError, match="GUI-Kit-Pin und mile201-GUI-Archiv-Pin"):
         _bach_runtime_spec(provider, mismatched, workspace, workspace / "manifest.json", "127.0.0.1", 8123)
     monkeypatch.setattr(lifecycle, "verify_installed_gui", lambda *_: SimpleNamespace(installed_verified=False))
     with pytest.raises(LifecycleError, match="GUI-Distribution fehlt"):
@@ -399,7 +399,7 @@ def test_bach_state_paths_reject_workspace_symlink_escape(tmp_path, monkeypatch)
     monkeypatch.setattr(Path, "resolve", resolve_with_redirect)
 
     with pytest.raises(LifecycleError, match="außerhalb des isolierten Workspace"):
-        _workspace_owned_path(workspace, redirected, "BACH database")
+        _workspace_owned_path(workspace, redirected, "mile200 database")
 
 
 def test_bach_database_bootstrap_leaves_existing_database_untouched(tmp_path, monkeypatch):

@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "149ac5a671ba3b11b73de339414992706ac2ba0c0491fddf59b08b0d832d48a4",
+      "source_sha256": "37d8bd3b85031ad7e71e1ae46365d312b1c2c3888e894b3df01b6be5f4a9f49c",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "663d84947ef54ece9946a0eeec8b46bfab1b3db61db0b1a73c16de273d8cf0aa",
+          "target_sha256": "599740e1c839d303458a548857731737af72a2e7371f9fd18bdc5fdbf1b79443",
           "verified_not_older_than_source": true
         }
       },
@@ -127,11 +127,11 @@
       "title": "Documentation Index (docs/)",
       "source_path": "docs/README.de.md",
       "source_language": "de",
-      "source_sha256": "f28207c39a100d8d95074984b1d45141ad7cc9a985bafeb79394d250021e3699",
+      "source_sha256": "94d6fe1deb5684c6be4e49d28724b8089c81bd52aa9a048260548680e38f2970",
       "translations": {
         "en": {
           "target_path": "docs/README.en.md",
-          "target_sha256": "e8c1b0b271e0b658bf151baa152d7008d24e2336dd05f7fb0c4d4cac5acee83d",
+          "target_sha256": "00ebfadab0c1ebed30b834e39c77ce0c60b2d43570f61662a5e572587466b7fc",
           "verified_not_older_than_source": true
         }
       },
@@ -163,11 +163,11 @@
       "title": "OCEAN API + CLI Console Architecture Plan",
       "source_path": "architecture/OCEAN-CLI-CONSOLE-PLAN.md",
       "source_language": "de",
-      "source_sha256": "30a89b94277bba2d72e3f7b9c2eace0f24cd2b5b63ad3d41e62af67a9448e1e7",
+      "source_sha256": "9e4d555990ce85cdce279c90d6ff26903512283052e57d52b6b2dfbcf3184445",
       "translations": {
         "en": {
           "target_path": "architecture/OCEAN-CLI-CONSOLE-PLAN.en.md",
-          "target_sha256": "3da1c3165610015589363aeb97d16b0aeb1d7323fde2f531361440d532b089e2",
+          "target_sha256": "11b45f87d54ba96daa5617c4143674e607b6b2516a9c98ce00bcf034550f747a",
           "verified_not_older_than_source": true
         }
       },

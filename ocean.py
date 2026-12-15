@@ -104,7 +104,7 @@ def _add_composition_arguments(parser: argparse.ArgumentParser) -> None:
         "--component-bindings",
         type=Path,
         default=DEFAULT_COMPONENT_BINDINGS,
-        help="exaktes OCEAN-Integrations-Overlay für deklarierte Komponenten",
+        help="exaktes mile201-Integrations-Overlay für deklarierte Komponenten",
     )
     parser.add_argument(
         "--source-pins",
@@ -122,12 +122,12 @@ def _add_composition_arguments(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ocean",
-        description="OCEAN Full Dev planen, starten, prüfen und kontrolliert beenden.",
+        description="mile201 Full Dev planen, starten, prüfen und kontrolliert beenden.",
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     plan = commands.add_parser("plan", help="Komposition und Laufzeit rein lesend prüfen")
     _add_composition_arguments(plan)
-    up = commands.add_parser("up", help="OCEAN in einer lokalen Sandbox installieren und starten")
+    up = commands.add_parser("up", help="mile201 in einer lokalen Sandbox installieren und starten")
     _add_composition_arguments(up)
     # choices bewusst identisch zu `start` (siehe unten): die Laufzeit bindet
     # ausschliesslich an Loopback (_assert_runtime_start_available). Ohne choices
@@ -140,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--port",
         type=int,
         default=DEFAULT_OCEAN_PORT,
-        help=f"dedizierter OCEAN-Port (Standard: {DEFAULT_OCEAN_PORT}; getrennt von ellmos-core/TerminPilot)",
+        help=f"dedizierter mile201-Port (Standard: {DEFAULT_OCEAN_PORT}; getrennt von ellmos-core/TerminPilot)",
     )
     up.add_argument("--apply", action="store_true", help="Transaktion und Laufzeit wirklich starten")
     up.add_argument("--policy-registry", type=Path, help="explizite lokale Registry für den lesenden Moduladapter")
@@ -160,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     start = commands.add_parser(
         "start",
-        help="installierten OCEAN-Stand oder eine deklarierte Modulrolle starten",
+        help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
     )
     start.add_argument("role", nargs="?", help="optionale Rollen-ID für das Konsolenstartfenster")
     start.add_argument("--workspace", type=Path)
@@ -222,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--component-bindings",
         type=Path,
         default=DEFAULT_COMPONENT_BINDINGS,
-        help="exaktes OCEAN-Integrations-Overlay für den installierten Provider",
+        help="exaktes mile201-Integrations-Overlay für den installierten Provider",
     )
     inspect.add_argument("--json", action="store_true")
     gui = commands.add_parser("gui", help="gepinntes System-GUI-Kit prüfen oder lokal bereitstellen")
@@ -230,7 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--dist-root", type=Path, help="vorhandener lokaler dist-Baum für Installationsprüfung")
     gui.add_argument("--receipt", type=Path, help="zugehöriger Installationsbeleg")
     gui.add_argument("--brand-config", type=Path, help="validierte Verbraucherbeschriftung")
-    gui.add_argument("--workspace", type=Path, help="optionales Ocean-Workspace für dünne Leseadapter (PB-11)")
+    gui.add_argument("--workspace", type=Path, help="optionales mile201-Workspace für dünne Leseadapter (PB-11)")
     gui.add_argument("--universal-fallback", action="store_true", help="Fallback auf ellmos-universal-gui aktivieren (GUX-002)")
     gui.add_argument("--host", choices=["127.0.0.1", "localhost"], default="127.0.0.1")
     gui.add_argument("--port", type=int, default=8811)
@@ -249,10 +249,10 @@ def build_parser() -> argparse.ArgumentParser:
     env_mode.add_argument("--apply", action="store_true", help="Umgebung wirklich anlegen (lädt Pakete nach)")
     env_mode.add_argument("--verify", action="store_true", help="vorhandene Umgebung gegen den Lock prüfen")
     env.add_argument("--json", action="store_true")
-    down = commands.add_parser("down", help="Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden")
+    down = commands.add_parser("down", help="Nur die zugehörige mile201-Laufzeit kontrolliert beenden")
     down.add_argument("--workspace", type=Path, required=True)
     down.add_argument("--json", action="store_true")
-    user = commands.add_parser("user", help="Benutzer der aktiven OCEAN-Laufzeit verwalten")
+    user = commands.add_parser("user", help="Benutzer der aktiven mile201-Laufzeit verwalten")
     user_add = user.add_subparsers(dest="user_command", metavar="COMMAND").add_parser(
         "add", help="Benutzer mit verdeckter Passworteingabe anlegen"
     )
@@ -273,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     task_cmd.add_argument("task_args", nargs=argparse.REMAINDER, help="Argumente für taskplan task")
     stack_cmd = commands.add_parser(
         "stack-status",
-        help="Status aller 11 kanonischen Ocean-Module im Plattformkern anzeigen",
+        help="Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen",
     )
     stack_cmd.add_argument("--json", action="store_true")
 
@@ -589,7 +589,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
             missing = report["readiness"]["required_components_missing"]
-            print(f"OCEAN-Plan: Runtime {report['runtime']['id']} ist verfügbar.")
+            print(f"mile201-Plan: Runtime {report['runtime']['id']} ist verfügbar.")
             print(f"Fehlende Pflichtkomponenten: {len(missing)}")
         return 0
     if args.command == "up":
@@ -629,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
-            print(f"OCEAN-Python-Umgebung {report['status']}: {report['environment']} "
+            print(f"mile201-Python-Umgebung {report['status']}: {report['environment']} "
                   f"({report['packages']} Pakete, Python {report['python_version']})")
             if report["status"] == "dry-run":
                 print(f"Quelle: {report['source']}. Zum Anlegen: --apply.")
@@ -640,7 +640,7 @@ def main(argv: list[str] | None = None) -> int:
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else f"OCEAN: {report['runtime']['control']} ({report['runtime']['health']})")
+        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else f"mile201: {report['runtime']['control']} ({report['runtime']['health']})")
         return 0 if report["runtime"]["control"] == "running" and report["runtime"]["health"] == "ok" else 1
     if args.command == "inspect":
         try:
@@ -676,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
             summary = report["coverage"]["desired_summary"]
             projection = report["resolution_projection"]
             print(
-                "OCEAN-Inspektion gültig: "
+                "mile201-Inspektion gültig: "
                 f"{summary['functions']} Soll-Funktionen, "
                 f"{summary['hard_gaps']} Pflichtlücken; "
                 f"Prüfbereich {projection['projection_scope']}, "
@@ -749,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else "OCEAN wurde beendet.")
+        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else "mile201 wurde beendet.")
         return 0
     if args.command == "user" and args.user_command == "add":
         if args.password_stdin:
@@ -806,7 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
-            print(f"OCEAN Stack-Bindungen: {report['bound_count']}/{report['total_modules']} Module aktiv.")
+            print(f"mile201 Stack-Bindungen: {report['bound_count']}/{report['total_modules']} Module aktiv.")
         return 0 if report["bound_count"] == report["total_modules"] else 1
     if args.command in ("chat", "console"):
         from tools.ocean_api_client import OceanApiClient
@@ -887,7 +887,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
-                print(f"OCEAN-Authority: {report['decision']} ({report['tier']}: {report['reason_code']})")
+                print(f"mile201-Authority: {report['decision']} ({report['tier']}: {report['reason_code']})")
             return 0 if report["allowed"] else 2
         if args.authority_subcommand == "feedback":
             report = record_post_action_authority_feedback(
@@ -899,7 +899,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps(report, indent=2, ensure_ascii=False))
             else:
-                print(f"OCEAN-Authority-Feedback: {report['classification']} ({report['lesson']})")
+                print(f"mile201-Authority-Feedback: {report['classification']} ({report['lesson']})")
             return 0
         print("Verwendung: ocean authority {check|feedback} ...", file=sys.stderr)
         return 2

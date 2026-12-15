@@ -30,7 +30,7 @@ def test_stop_requires_the_original_instance(tmp_path, monkeypatch, recorded_ins
         desktop_backend._stop_owned_runtime(tmp_path, "owned-instance")
         assert calls == [tmp_path]
     else:
-        with pytest.raises(desktop_backend.DesktopRuntimeError, match="fremde Ocean-Instanz"):
+        with pytest.raises(desktop_backend.DesktopRuntimeError, match="fremde mile201-Instanz"):
             desktop_backend._stop_owned_runtime(tmp_path, "owned-instance")
         assert not calls
 

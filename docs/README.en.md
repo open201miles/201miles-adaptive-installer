@@ -1,4 +1,4 @@
-# open-ocean — Documentation Index
+# 201miles-adaptive-installer — Documentation Index
 
 *[Deutsch](README.de.md)* | *[Main README](../README.md)* | *[Main README (German)](../README_de.md)*
 
@@ -22,7 +22,7 @@ Welcome to the documentation directory of `open-ocean`. This directory collects 
 - [`architecture/doc-freshness-and-claims.v1.json`](../architecture/doc-freshness-and-claims.v1.json): Machine-readable verification of documentation freshness, translation pairs, and verified documentation claims.
 - [`architecture/OCEAN-CLI-CONSOLE-PLAN.md`](../architecture/OCEAN-CLI-CONSOLE-PLAN.md) / [`architecture/OCEAN-CLI-CONSOLE-PLAN.en.md`](../architecture/OCEAN-CLI-CONSOLE-PLAN.en.md): Dual-operability architecture for API + CLI (`ocean chat` / `ocean console`).
 - [`architecture/component-bindings.v1.json`](../architecture/component-bindings.v1.json): 13 core bundles with language field and documentation manifest contracts.
-- [`architecture/product-branding.v1.json`](../architecture/product-branding.v1.json): Pinned product branding contract (*Ocean* with subtitle *BACH*).
+- [`architecture/product-branding.v1.json`](../architecture/product-branding.v1.json): Pinned product branding contract (*mile201* with subtitle *mile200*).
 
 ## Language Policy
 

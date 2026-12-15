@@ -99,7 +99,7 @@ def read_accounts_projection(
 
     after_read = _sha256(path)
     if after_read != before:
-        raise AccountProjectionError("Projection changed while OCEAN was reading it")
+        raise AccountProjectionError("Projection changed while mile201 was reading it")
     _reject_sidecars(path)
 
     if row_counts["account_balances"] != len(rows):

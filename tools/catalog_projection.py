@@ -537,7 +537,7 @@ def observe(*, workspace: Path, kind: str | None = None, host: str | None = None
     if kind in (None, "skill"):
         items += _guard(sources, "ocean_skills_dir", "skill", lambda: _skills(transaction, workspace, sources, stamp), [])
     if kind in (None, "satellite"):
-        sources.append(_Source("satellite_catalog", "satellite", "none (no OCEAN source)").record)
+        sources.append(_Source("satellite_catalog", "satellite", "none (no mile201 source)").record)
     for source in sources:
         if source["availability"] == "error":
             errors.append({"source": source["id"], "reason": source["error"], "item": None})

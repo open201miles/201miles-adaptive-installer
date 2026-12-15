@@ -445,7 +445,7 @@ def main():
         return 1
     print(
         "swarm-radar-live-map check: PASSED (schema+fixture conformance, "
-        "not equivalence with a live BACH swarm or live lease table)"
+        "not equivalence with a live mile200 swarm or live lease table)"
     )
     return 0
 

@@ -116,7 +116,7 @@ def classify(names: list[str], source_locators: dict[str, str],
         try:
             source = source_locators[name]
         except KeyError as exc:
-            raise ValueError(f"No static BACH source locator for {name!r}") from exc
+            raise ValueError(f"No static mile200 source locator for {name!r}") from exc
         if name in ALIASES:
             rows.append({"name": name, "class": "not-adopted", "source_locator": source,
                          "target": ALIASES[name], "decision_ref": "D-20260906-003",
@@ -181,13 +181,13 @@ def git_output(root: Path, *args: str) -> str:
             ["git", "-C", str(root), *args], text=True, encoding="utf-8", stderr=subprocess.PIPE
         ).strip()
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise ValueError(f"BACH root must be a readable Git worktree: {root}") from exc
+        raise ValueError(f"mile200 root must be a readable Git worktree: {root}") from exc
 
 
 def clean_git_commit(root: Path) -> str:
     commit = git_output(root, "rev-parse", "HEAD")
     if git_output(root, "status", "--porcelain=v1"):
-        raise ValueError("BACH root is dirty; refusing to record provenance from a mixed worktree")
+        raise ValueError("mile200 root is dirty; refusing to record provenance from a mixed worktree")
     return commit
 
 
@@ -195,7 +195,7 @@ def source_locators(source: dict, commit: str) -> dict[str, str]:
     diagnostics = source["diagnostics"]
     if diagnostics["parse_errors"] or diagnostics["duplicate_profiles"]:
         raise ValueError(
-            "BACH audit diagnostics are not clean: "
+            "mile200 audit diagnostics are not clean: "
             f"parse_errors={diagnostics['parse_errors']}, "
             f"duplicate_profiles={diagnostics['duplicate_profiles']}"
         )
@@ -209,7 +209,7 @@ def source_locators(source: dict, commit: str) -> dict[str, str]:
         )
     for alias, target in source["effective_aliases"].items():
         if alias in locators:
-            raise ValueError(f"Alias {alias!r} collides with a canonical BACH profile")
+            raise ValueError(f"Alias {alias!r} collides with a canonical mile200 profile")
         locators[alias] = (
             f"bach://{commit}/system/core/aliases.py#COMMAND_ALIASES[{alias!r}->{target!r}]"
         )

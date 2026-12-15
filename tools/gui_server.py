@@ -155,7 +155,7 @@ class OceanGuiApp:
             for item in report["modules"].values():
                 item.update(adapter_registered=False, available=False, runtime_verified=None,
                             reason_code="ocean_api_adapter_unbound")
-            missing_adapters = ["Ocean API route mapping", "device authorization", "module capability probes"]
+            missing_adapters = ["mile201 API route mapping", "device authorization", "module capability probes"]
         else:
             report = self.bridge.capabilities()
             for endpoint in report["endpoints"]:

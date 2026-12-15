@@ -658,7 +658,7 @@ def test_package_desktop_runtime_cli_gate_and_provenance_output(
     )
     assert package_desktop_runtime.main() == 1
     captured_fail = capsys.readouterr()
-    assert "Ocean-Desktop-Paket:" in captured_fail.err
+    assert "mile201-Desktop-Paket:" in captured_fail.err
     assert "kein Vorfahre" in captured_fail.err
     assert not (fixture["composition"] / "desktop-runtime.json").exists()
 

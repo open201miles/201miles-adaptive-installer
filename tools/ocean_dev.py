@@ -622,7 +622,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         "--component-bindings",
         type=Path,
         default=DEFAULT_COMPONENT_BINDINGS,
-        help="exact OCEAN integration overlay for declared component aliases",
+        help="exact mile201 integration overlay for declared component aliases",
     )
     parser.add_argument(
         "--source-pins",

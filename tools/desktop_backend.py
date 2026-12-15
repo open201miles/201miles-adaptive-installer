@@ -147,7 +147,7 @@ def _msix_git_repositories(
         relative_resources = resources.absolute().relative_to(package_root.absolute())
         actual_resources = _package_child(package_root, str(relative_resources))
         if not resources.is_dir() or not os.path.samefile(expected_resources, actual_resources):
-            raise DesktopRuntimeError("Der MSIX-Paketpfad stimmt nicht mit Ocean-Ressourcen überein.")
+            raise DesktopRuntimeError("Der MSIX-Paketpfad stimmt nicht mit mile201-Ressourcen überein.")
     except ValueError as exc:
         raise DesktopRuntimeError("Der MSIX-Paketpfad liegt außerhalb des erwarteten Pakets.") from exc
     except OSError as exc:
@@ -184,7 +184,7 @@ def _reset_package_gitconfig(
     """Rebuild the private config and allowlist exact repositories only for this MSIX process."""
     config = state / "package.gitconfig"
     if config.resolve(strict=False) != config or config.is_symlink():
-        raise DesktopRuntimeError("Der Ocean-Paket-Gitpfad darf nicht umgeleitet sein.")
+        raise DesktopRuntimeError("Der mile201-Paket-Gitpfad darf nicht umgeleitet sein.")
     repositories = _msix_git_repositories(resources, package_root, relative_repositories)
     config.write_text("", encoding="utf-8")
     for repo in repositories:
@@ -232,7 +232,7 @@ def _configure_environment(resources: Path, state: Path) -> Path:
     config = state / "package.gitconfig"
     for path in (*folders.values(), config):
         if path.resolve(strict=False) != path:
-            raise DesktopRuntimeError("Lokaler Ocean-Datenpfad darf nicht umgeleitet sein.")
+            raise DesktopRuntimeError("Lokaler mile201-Datenpfad darf nicht umgeleitet sein.")
     for path in set(folders.values()):
         path.mkdir(parents=True, exist_ok=True)
     environment.update({key: str(path) for key, path in folders.items()})
@@ -269,13 +269,13 @@ def _prepare_package(resources: Path, state: Path, git: Path) -> dict:
     composition = _package_path(resources, "composition")
     index = _read_json(_package_path(composition, "desktop-runtime.json"))
     if index.get("schema") != RESOURCE_SCHEMA:
-        raise DesktopRuntimeError("Das installierte Ocean-Paket enthält keinen unterstützten Ressourcenindex.")
+        raise DesktopRuntimeError("Das installierte mile201-Paket enthält keinen unterstützten Ressourcenindex.")
     input_hashes = index.get("input_sha256")
     if not isinstance(input_hashes, dict) or set(input_hashes) != set(INPUT_FILES):
         raise DesktopRuntimeError("Der Ressourcenindex enthält keine vollständige Prüfsummenliste.")
     for name in INPUT_FILES:
         if _sha256(_package_path(composition, name)) != input_hashes[name]:
-            raise DesktopRuntimeError(f"Prüfsumme der Ocean-Paketressource weicht ab: {name}.")
+            raise DesktopRuntimeError(f"Prüfsumme der mile201-Paketressource weicht ab: {name}.")
 
     ocean_repo = _package_path(resources, "ocean")
     recipe = _package_path(composition, "recipe")
@@ -285,7 +285,7 @@ def _prepare_package(resources: Path, state: Path, git: Path) -> dict:
     entries = catalog.get("modules")
     rows = {item["id"]: item for item in entries} if isinstance(entries, list) else {}
     if not isinstance(entries, list) or len(rows) != len(entries):
-        raise DesktopRuntimeError("Der Modulkatalog des Ocean-Pakets enthält doppelte oder fehlende Einträge.")
+        raise DesktopRuntimeError("Der Modulkatalog des mile201-Pakets enthält doppelte oder fehlende Einträge.")
     bach_source = rows["bach"]["source_of_truth"]
     bach_binding = bindings["bindings"]["module:bach"]
     if (
@@ -294,7 +294,7 @@ def _prepare_package(resources: Path, state: Path, git: Path) -> dict:
         or bach_binding.get("commit") != index["bach_commit"]
         or rows["bach"].get("commit_sha") != index["bach_commit"]
     ):
-        raise DesktopRuntimeError("Der BACH-Modulkatalog stimmt nicht mit der gelieferten Bindung überein.")
+        raise DesktopRuntimeError("Der mile200-Modulkatalog stimmt nicht mit der gelieferten Bindung überein.")
     bach_source["repository"] = bach.as_uri()
     bach_binding["repository"] = bach.as_uri()
     bindings.pop("content_hash", None)
@@ -345,7 +345,7 @@ def _prepare_package(resources: Path, state: Path, git: Path) -> dict:
         relative_repositories=relative_repositories,
     )
     if any(_git(git, repo, "rev-parse", "HEAD") != sha for repo, sha in source_entries):
-        raise DesktopRuntimeError("Eine Ocean-Paketquelle weicht vom Ressourcenindex ab.")
+        raise DesktopRuntimeError("Eine mile201-Paketquelle weicht vom Ressourcenindex ab.")
 
     for _, _, mirror, remote in mirror_entries:
         _git(git, state, "config", "--file", str(local_gitconfig), "--add",
@@ -355,7 +355,7 @@ def _prepare_package(resources: Path, state: Path, git: Path) -> dict:
     bindings_path = state / "component-bindings.json"
     for path, content in ((catalog_path, catalog), (bindings_path, bindings)):
         if path.resolve(strict=False) != path:
-            raise DesktopRuntimeError("Die lokale Ocean-Komposition darf nicht umgeleitet sein.")
+            raise DesktopRuntimeError("Die lokale mile201-Komposition darf nicht umgeleitet sein.")
         path.write_text(json.dumps(content, ensure_ascii=False) + "\n", encoding="utf-8")
     # The GUI source commit is independently checked by the existing archive
     # verifier and matched to BACH's pinned kit manifest during up.
@@ -430,9 +430,9 @@ def _stop_owned_runtime(workspace: Path, instance_id: str) -> None:
     with _start_lock(workspace):
         state = _read_json(workspace / RUNTIME_STATE)
         if state.get("instance_id") != instance_id:
-            raise DesktopRuntimeError("Die Desktop-App darf eine fremde Ocean-Instanz nicht beenden.")
+            raise DesktopRuntimeError("Die Desktop-App darf eine fremde mile201-Instanz nicht beenden.")
         if state.get("status") != "stopped" and not down_for_workspace(workspace).get("stopped"):
-            raise DesktopRuntimeError("Die eigene Ocean-Instanz konnte nicht bestätigt beendet werden.")
+            raise DesktopRuntimeError("Die eigene mile201-Instanz konnte nicht bestätigt beendet werden.")
 
 
 def _parent_has_exited() -> bool:
@@ -467,15 +467,15 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
     if parent_closed():
         return
     if resources != Path(__file__).resolve().parent:
-        raise DesktopRuntimeError("Ocean wurde außerhalb seiner installierten Paketressourcen gestartet.")
+        raise DesktopRuntimeError("mile201 wurde außerhalb seiner installierten Paketressourcen gestartet.")
     if Path(sys.executable).resolve(strict=True) != _package_path(resources, "python/python.exe"):
-        raise DesktopRuntimeError("Ocean benötigt seinen mitgelieferten Python-Interpreter.")
+        raise DesktopRuntimeError("mile201 benötigt seinen mitgelieferten Python-Interpreter.")
     if workspace == resources or workspace.is_relative_to(resources):
-        raise DesktopRuntimeError("Ocean benötigt einen eigenen lokalen Benutzerdatenordner.")
+        raise DesktopRuntimeError("mile201 benötigt einen eigenen lokalen Benutzerdatenordner.")
     workspace.parent.mkdir(parents=True, exist_ok=True)
     state = workspace.with_name(workspace.name + "-desktop")
     if state.resolve(strict=False) != state:
-        raise DesktopRuntimeError("Der lokale Ocean-Desktop-Datenpfad darf nicht umgeleitet sein.")
+        raise DesktopRuntimeError("Der lokale mile201-Desktop-Datenpfad darf nicht umgeleitet sein.")
     # Ocean computes legacy home-based defaults during import. Give it the
     # package profile before any of those defaults are evaluated.
     git = _configure_environment(resources, state)
@@ -538,10 +538,10 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                             if result.get("closed"):
                                 return
                             if result.get("update_rolled_back"):
-                                print("Ocean-Desktop: Paketupdate wurde zurückgerollt; alter Stand läuft.",
+                                print("mile201-Desktop: Paketupdate wurde zurückgerollt; alter Stand läuft.",
                                       file=sys.stderr, flush=True)
                         if result.get("reused") is not False:
-                            raise DesktopRuntimeError("Dieser Ocean-Workspace läuft bereits außerhalb der Desktop-App.")
+                            raise DesktopRuntimeError("Dieser mile201-Workspace läuft bereits außerhalb der Desktop-App.")
                     except (DesktopRuntimeError, desktop_update.DesktopUpdateError, RuntimeError, OSError, ValueError,
                             KeyError, TypeError, subprocess.SubprocessError) as update_error:
                         if parent_closed():
@@ -550,9 +550,9 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                         # A package-preflight error has not modified the active generation.
                         # Promotion errors fail closed because their journal may require recovery.
                         if (state / desktop_update.JOURNAL_NAME).exists():
-                            raise DesktopRuntimeError(f"Ocean-Update benötigt Recovery: {update_error}") from update_error
+                            raise DesktopRuntimeError(f"mile201-Update benötigt Recovery: {update_error}") from update_error
                         desktop_update.validate_existing_owner(workspace, old_receipt_sha)
-                        print(f"Ocean-Desktop: Paketupdate nicht möglich; nutze den vorhandenen Stand: {update_error}",
+                        print(f"mile201-Desktop: Paketupdate nicht möglich; nutze den vorhandenen Stand: {update_error}",
                               file=sys.stderr, flush=True)
                         result = start_installed_runtime(
                             workspace, host="127.0.0.1", health_timeout=HEALTH_TIMEOUT,
@@ -561,7 +561,7 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                         _configure_environment(resources, state)
                         if update_root.exists() and not (state / desktop_update.JOURNAL_NAME).exists():
                             if update_root.is_symlink() or update_root.parent.resolve(strict=True) != workspace.parent:
-                                raise DesktopRuntimeError("Ocean-Update-Stagingpfad ist umgeleitet.")
+                                raise DesktopRuntimeError("mile201-Update-Stagingpfad ist umgeleitet.")
                             shutil.rmtree(update_root)
                 else:
                     options = _prepare_package(resources, state, git)
@@ -583,7 +583,7 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                     or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
                     or not parsed.port or parsed.path or parsed.query or parsed.fragment
                 ):
-                    raise DesktopRuntimeError("Ocean hat keine eigene erreichbare Loopback-Instanz gemeldet.")
+                    raise DesktopRuntimeError("mile201 hat keine eigene erreichbare Loopback-Instanz gemeldet.")
             if not parent_closed():
                 print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}),
                       file=reply_stream, flush=True)
@@ -601,19 +601,19 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parser = argparse.ArgumentParser(description="Startet die lokale Laufzeit der Ocean-Desktop-App.")
+    parser = argparse.ArgumentParser(description="Startet die lokale Laufzeit der mile201-Desktop-App.")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--resources", type=Path, required=True)
     args = parser.parse_args()
     try:
         if not args.workspace.is_absolute() or not args.resources.is_absolute():
-            raise DesktopRuntimeError("Ocean-Desktop-Pfade müssen absolut sein.")
+            raise DesktopRuntimeError("mile201-Desktop-Pfade müssen absolut sein.")
         workspace = args.workspace.resolve(strict=False)
         if workspace != args.workspace:
-            raise DesktopRuntimeError("Der Ocean-Workspace darf nicht umgeleitet sein.")
+            raise DesktopRuntimeError("Der mile201-Workspace darf nicht umgeleitet sein.")
         _serve(workspace, args.resources.resolve(strict=True), _parent_has_exited)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f"Ocean-Desktop-Laufzeit: {error}", file=sys.stderr)
+        print(f"mile201-Desktop-Laufzeit: {error}", file=sys.stderr)
         return 1
     return 0
 

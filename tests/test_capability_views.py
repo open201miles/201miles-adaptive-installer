@@ -118,7 +118,7 @@ def test_unreadable_source_is_503_not_500(tmp_path):
     def broken():
         raise OSError("boom /secret/path/x")
     response = _client(GuiBridge(ocean=broken, skills=broken)).get("/api/capabilities/ocean", headers=HEADERS)
-    assert response.status_code == 503 and response.json() == {"detail": "Ocean-Quellen nicht lesbar"}
+    assert response.status_code == 503 and response.json() == {"detail": "mile201-Quellen nicht lesbar"}
     unconfigured = _client(GuiBridge()).get("/api/capabilities/skills/library", headers=HEADERS)
     assert unconfigured.status_code == 503 and unconfigured.json()["reason"] == "source-not-configured"
 
@@ -354,7 +354,7 @@ def test_response_size_limit_gives_503_not_a_huge_answer(tmp_path, monkeypatch):
     bridge = GuiBridge(ocean=lambda: ocean_inventory(workspace=ws), skills=lambda: skill_library(workspace=ws))
     client = _client(bridge)
     assert client.get("/api/capabilities/skills/library", headers=HEADERS).status_code == 503
-    assert client.get("/api/capabilities/ocean", headers=HEADERS).json() == {"detail": "Ocean-Quellen nicht lesbar"}
+    assert client.get("/api/capabilities/ocean", headers=HEADERS).json() == {"detail": "mile201-Quellen nicht lesbar"}
 
 
 def test_real_workspace_skills_equal_yaml_safe_load():

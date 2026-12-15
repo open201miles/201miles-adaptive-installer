@@ -49,7 +49,7 @@ def test_pb16_product_branding_manifest_and_cross_surface_consistency() -> None:
         return None
 
     origin_app = OceanOriginApp(dummy_provider)
-    assert "OCEAN" in origin_app.title.upper()
+    assert "MILE201" in origin_app.title.upper()
 
     # 4. READMEs reference both Ocean and BACH
     for readme_name in ("README.md", "README_de.md"):

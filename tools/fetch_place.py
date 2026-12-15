@@ -178,7 +178,7 @@ _ACTIONS = {
                   "exists to not repeat)",
     "planned": "dry-run: this is what --apply would do (no git command has been run)",
     "fetched": "git fetch+checkout at the pinned SHA succeeded",
-    "present-pinned-provider": "the exact OCEAN-bound provider commit, identity, repository, and capabilities are already present",
+    "present-pinned-provider": "the exact mile201-bound provider commit, identity, repository, and capabilities are already present",
     "runtime-provider-requires-binding": "a runtime.host module requires an exact component binding and provider-manifest verification",
     "skipped-present-in-workspace": "the workspace destination for this module already exists -- never overwrite",
     "placed": "a Resolve-found module with no exact binding was copied into this workspace's modules/ tree so "

@@ -1,9 +1,9 @@
-# Open-Ocean — HTTP-API & Modul-Referenz (automatisch generiert, #2556)
+# 201miles-adaptive-installer — HTTP-API & Modul-Referenz (automatisch generiert, #2556)
 
 - **Schema:** `ellmos.api-cli-reference.v1`
 - **HTTP-Routen:** `3`
-- **Gebundene Ocean-Module:** `11`
-- **Manifest-SHA256:** `ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd`
+- **Gebundene mile201-Module:** `11`
+- **Manifest-SHA256:** `b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594`
 
 ## 1. HTTP-API-Routen (`tools/gui_bridge.py` & `tools/gui_server.py`)
 
@@ -13,7 +13,7 @@
 | `GET` | `/api/gui/kit-manifest` | `tools/gui_server.py` |
 | `GET` | `/health` | `tools/gui_server.py` |
 
-## 2. Kanonische 11 Ocean-Modul-Bindungen (`tools/ocean_stack_bridge.py`)
+## 2. Kanonische 11 mile201-Modul-Bindungen (`tools/ocean_stack_bridge.py`)
 
 | Modul-ID | Python-Modul | Gebunden |
 |---|---|---|

@@ -53,7 +53,7 @@
     {
       "command": "down",
       "prog": "ocean down",
-      "help": "Nur die zugehörige OCEAN-Laufzeit kontrolliert beenden",
+      "help": "Nur die zugehörige mile201-Laufzeit kontrolliert beenden",
       "options": [
         "--workspace",
         "--json"
@@ -137,7 +137,7 @@
     {
       "command": "stack-status",
       "prog": "ocean stack-status",
-      "help": "Status aller 11 kanonischen Ocean-Module im Plattformkern anzeigen",
+      "help": "Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen",
       "options": [
         "--json"
       ]
@@ -145,7 +145,7 @@
     {
       "command": "start",
       "prog": "ocean start",
-      "help": "installierten OCEAN-Stand oder eine deklarierte Modulrolle starten",
+      "help": "installierten mile201-Stand oder eine deklarierte Modulrolle starten",
       "options": [
         "--workspace",
         "--host",
@@ -186,7 +186,7 @@
     {
       "command": "up",
       "prog": "ocean up",
-      "help": "OCEAN in einer lokalen Sandbox installieren und starten",
+      "help": "mile201 in einer lokalen Sandbox installieren und starten",
       "options": [
         "--bundles-root",
         "--system-manifest",
@@ -210,7 +210,7 @@
     {
       "command": "user",
       "prog": "ocean user",
-      "help": "Benutzer der aktiven OCEAN-Laufzeit verwalten",
+      "help": "Benutzer der aktiven mile201-Laufzeit verwalten",
       "options": []
     }
   ],
@@ -557,5 +557,5 @@
       "bound": true
     }
   ],
-  "sha256": "ccb112a726e7e66d1d2e5b19b485285fd4390502716d136252db8ed4d56df3cd"
+  "sha256": "b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594"
 }
