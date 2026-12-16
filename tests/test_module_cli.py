@@ -576,6 +576,19 @@ def test_remove_preserves_new_local_git_hook(fixture, capsys):
     assert hook.is_file()
 
 
+def test_remove_preserves_changed_fetch_head(fixture, capsys):
+    _invoke_json(fixture, capsys, apply=True)
+    target = Path(fixture["workspace"]) / "modules" / "fixture-module"
+    fetch_head = target / ".git" / "FETCH_HEAD"
+    fetch_head.write_text("0" * 40 + " branch 'work' of elsewhere" + chr(10), encoding="utf-8")
+
+    code, report = _invoke_json(fixture, capsys, "remove", apply=True)
+
+    assert code == 5
+    assert report["result"] == "preserved"
+    assert fetch_head.is_file()
+
+
 def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(
     fixture, capsys, monkeypatch,
 ):

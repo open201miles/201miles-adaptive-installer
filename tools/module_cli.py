@@ -223,7 +223,9 @@ def _tree_sha256(root: Path) -> str:
 def _git_meta_sha256(repository_root: Path) -> str:
     """Hash stable local Git metadata by relative path and file content."""
     git_dir = repository_root / ".git"
-    excluded_files = {"index", "FETCH_HEAD", "ORIG_HEAD"}
+    # FETCH_HEAD/ORIG_HEAD stay in the hash: after a later fetch or reset they can hold
+    # the only pointer to local work, so any change to them must block deletion.
+    excluded_files = {"index"}
     excluded_dirs = {"objects", "logs"}
     digest = hashlib.sha256()
     try:
