@@ -32,11 +32,45 @@ from tools.ocean_inspect import (
 from tools.ocean_pyenv import PyenvError, ensure_env
 from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
 from tools.source_pins import DEFAULT_SOURCE_PINS
-from tools.module_cli import execute_module_command, module_input_defaults
+from tools.module_cli import CLI_SCHEMA, execute_module_command, module_input_defaults
 
 
 DEFAULT_OCEAN_PORT = 8810
 ROLE_MANIFEST_ENV = "UNIFIED_GUI_ROLE_MANIFESTS"
+
+
+class _ModuleCommandArgumentParser(argparse.ArgumentParser):
+    """Keep JSON-mode parser failures inside the module command contract."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._module_args = list(args) if args is not None else list(sys.argv[1:])
+        self._module_json_requested = "--json" in self._module_args
+        return super().parse_known_args(args, namespace)
+
+    def error(self, message: str) -> None:
+        if not getattr(self, "_module_json_requested", False):
+            super().error(message)
+        args = getattr(self, "_module_args", [])
+        module_id = args[0] if args and not args[0].startswith("-") else None
+        action = self.prog.rsplit(" ", 1)[-1]
+        report = {
+            "schema": CLI_SCHEMA,
+            "module": {"id": module_id},
+            "pin": None,
+            "source": None,
+            "target": None,
+            "action": action,
+            "result": "failed",
+            "receipt_path": None,
+            "env_required": None,
+            "env_hint": None,
+            "changes": [],
+            "foreign_content": False,
+            "message": f"Argumente ungültig: {message}",
+            "quarantine_path": None,
+        }
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        self.exit(2)
 
 
 def _configure_utf8_output() -> None:
@@ -160,7 +194,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     module = commands.add_parser("module", help="einzelne Katalogmodule sicher installieren oder entfernen")
-    module_actions = module.add_subparsers(dest="module_action", metavar="ACTION", required=True)
+    module_actions = module.add_subparsers(
+        dest="module_action", metavar="ACTION", required=True, parser_class=_ModuleCommandArgumentParser,
+    )
     module_defaults = module_input_defaults()
     for action_name, action_help in (
         ("install", "gepinnte Katalog-ID vorschauen oder installieren"),

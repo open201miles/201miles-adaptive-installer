@@ -191,7 +191,7 @@ Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`; das gespeicher
 
 | JSON-Feld | Bedeutung |
 |---|---|
-| `schema`, `module`, `pin`, `source` | CLI-Schema, Katalog-ID, erwarteter Commit und Repository; `source` steht auch in der Vorschau. |
+| `schema`, `module`, `pin`, `source` | CLI-Schema, Katalog-ID, erwarteter Commit und Repository; `source` steht in der Vorschau und bei Apply-No-ops. |
 | `target`, `action`, `result`, `receipt_path` | Kanonische Workspace-Pfade und Ergebnis der Aktion. |
 | `env_required`, `env_hint`, `changes`, `foreign_content`, `message`, `quarantine_path` | Umgebungshinweis, geplante/ausgeführte Änderungen, Erhaltungsgrund und Diagnose. |
 
@@ -205,6 +205,9 @@ Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`; das gespeicher
 | 6 | `blocked` | Workspace-Lock oder aktiver Lifecycle-Start-Lock gefunden. |
 | 7 | `failed` | Sicherheitsprüfung des Workspace- oder Modulpfads fehlgeschlagen. |
 | 8 | `preserved` | Entfernen/Rollback konnte nicht sicher abgeschlossen werden; `quarantine_path` oder `message` prüfen. |
+| 9 | `pending` | Ein Entfernen hat ein Zwischen-Receipt; vor einem erneuten Versuch `quarantine_path` prüfen. |
+
+Mit `--json` liefern Parserfehler in `module install` und `module remove` ebenfalls das CLI-JSON-Schema und Exit-Code 2.
 
 ---
 

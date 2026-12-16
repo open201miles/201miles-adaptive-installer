@@ -168,7 +168,7 @@ def place_gui_release(release: VerifiedGuiRelease, workspace: Path, *, apply: bo
 
 
 _ACTIONS = {
-    "present": "already present locally (Resolve found it under the catalog's resolved_source) -- nothing to fetch",
+    "present": "already present locally and verified against its exact pinned source -- nothing to fetch",
     "no-catalog-entry": "Resolve could not find this module in the catalog at all -- Fetch has no source to act on",
     "unfetchable-source-type": "catalog entry exists but its source_of_truth.type is not git-repository -- "
                                 "not something this module knows how to fetch (e.g. local-directory missing "
@@ -184,7 +184,8 @@ _ACTIONS = {
     "placed": "a Resolve-found module with no exact binding was copied into this workspace's modules/ tree so "
               "the runtime never has to import it from wherever Resolve originally found it "
               "(e.g. an OneDrive mirror -- T-20260902-313385481)",
-    "failed": "a git command failed; any partial destination directory was removed",
+    "failed": "Fetch/Place could not complete safely; transaction-created partial content is cleaned up, "
+              "and unverifiable existing content is left untouched",
 }
 
 _PLACE_IGNORE = shutil.ignore_patterns(
@@ -790,7 +791,25 @@ def plan_and_fetch(
             outcomes.append(FetchOutcome(comp.ref, "failed", {"reason": "workspace modules path is redirected"}))
             continue
         if dest.exists() or dest.is_symlink():
-            outcomes.append(FetchOutcome(comp.ref, "skipped-present-in-workspace", {"dest": str(dest)}))
+            try:
+                proof = verify_fetched_workspace_module(
+                    dest, workspace_root, catalog_id, catalog_repository, sha,
+                )
+            except FetchError as exc:
+                outcomes.append(FetchOutcome(
+                    comp.ref,
+                    "skipped-present-in-workspace",
+                    {"dest": str(dest), "error": str(exc), "verification_error": str(exc), "never_overwritten": True},
+                ))
+                continue
+            comp.status = "resolved"
+            comp.detail["local_path"] = proof["workspace_path"]
+            comp.detail["present_locally"] = True
+            outcomes.append(FetchOutcome(
+                comp.ref,
+                "present",
+                {"dest": str(dest), "pin_source": "module-catalog", **proof},
+            ))
             continue
         try:
             outcome = fetch_module_at_sha(catalog_repository, sha, dest, dry_run=not apply)

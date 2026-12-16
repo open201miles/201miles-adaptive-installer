@@ -1,8 +1,8 @@
 # 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
-- **Hauptbefehle:** `17`
-- **Unterbefehle:** `16`
-- **Manifest-SHA256:** `b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594`
+- **Hauptbefehle:** `18`
+- **Unterbefehle:** `18`
+- **Manifest-SHA256:** `2b7851993d51a46a3227bbd0c72cbda2a49d04b538a2544b017cef7120b15418`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -14,6 +14,7 @@
 | `env` | `ocean env` | Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen | `--workspace`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--apply`, `--verify`, `--json` |
 | `gui` | `ocean gui` | gepinntes System-GUI-Kit prüfen oder lokal bereitstellen | `--archive`, `--dist-root`, `--receipt`, `--brand-config`, `--workspace`, `--universal-fallback`, `--host`, `--port`, `--serve`, `--json` |
 | `inspect` | `ocean inspect` | installierte Komponenten mit nativer System-Explorer-Evidenz rein lesend prüfen | `--workspace`, `--resolution`, `--receipt`, `--trust-store`, `--trust-store-sha256`, `--expected-instance-id`, `--expected-host-id`, `--root-only-resolution`, `--evaluated-at`, `--expected-provider-version`, `--component-bindings`, `--json` |
+| `module` | `ocean module` | einzelne Katalogmodule sicher installieren oder entfernen | — |
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |
 | `sessions` | `ocean sessions` | Session-Snapshots und Transkripte einsehen und übergeben | — |
 | `stack-status` | `ocean stack-status` | Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen | `--json` |
@@ -36,6 +37,8 @@
 | `ocean agents stop` | Agenten oder Worker stoppen | `agent_id` | — | `--json`, `--url`, `--token`, `--workspace` |
 | `ocean authority check` | Prüft ob eine Aktion durch Auftrag, Zitat oder Hard-Gate gedeckt ist | — | `--action-class` | `--irreversible`, `--target-locked`, `--authority-ref`, `--goal-id`, `--goal-quote`, `--follows-from-goal/--no-follows-from-goal`, `--new-tradeoff/--no-new-tradeoff`, `--strict-followup`, `--source-id`, `--quote`, `--source-text-file`, `--decision-id`, `--has-hard-gate`, `--json` |
 | `ocean authority feedback` | Nachbetrachtung einer Rückfrage oder Aktion klassifizieren (error_authority_desert / error_overreach) | — | `--action-class` | `--prompted-user`, `--intent-in-context`, `--exceeded-intent`, `--json` |
+| `ocean module install` | gepinnte Katalog-ID vorschauen oder installieren | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--apply`, `--json` |
+| `ocean module remove` | Receipt-eigenes Modul vorschauen oder entfernen | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--apply`, `--json` |
 | `ocean sessions list` | Session-Snapshots auflisten | — | — | `--agent`, `--source`, `--problems`, `--limit`, `--json`, `--url`, `--token`, `--workspace` |
 | `ocean sessions resume` | Session an Hintergrundworker übergeben | `snapshot_id` | `--worker` | `--prompt`, `--json`, `--url`, `--token`, `--workspace` |
 | `ocean sessions show` | Session-Transkript ausgeben | `snapshot_id` | — | `--tools`, `--json`, `--url`, `--token`, `--workspace` |

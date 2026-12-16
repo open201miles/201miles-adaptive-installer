@@ -4,10 +4,10 @@ sovereign-private's pilot installer, minus its known silent-default-branch-
 fallback bug (INSTALLER-REUSE-BEFUND_2026-08-07.md Sec. 5.4).
 
 Two kinds of tests here, deliberately:
-  - Synthetic-fixture tests (no git subprocess) for the decision logic in
-    plan_and_fetch: present / no-catalog-entry / unfetchable-source-type /
-    unpinnable / skipped-present-in-workspace. These need no git and no
-    network, matching the suite's "must pass on a bare machine" convention.
+  - Synthetic-fixture tests for the decision logic in plan_and_fetch, including
+    no-catalog-entry / unfetchable-source-type / unpinnable and unsafe existing
+    destinations. They need no network, matching the suite's "must pass on a
+    bare machine" convention.
   - A small number of REAL git tests against a disposable local throwaway
     repository (git supports a plain filesystem path as a remote), the same
     isolated-repo technique INSTALLER-REUSE-BEFUND Sec. 5.4 itself used to
@@ -189,6 +189,33 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         dest.mkdir()
         with self.assertRaises(FetchError):
             fetch_module_at_sha(str(self.origin), self.sha, dest, dry_run=False)
+
+    def test_up_apply_resolves_an_exact_module_installed_before_the_composition(self):
+        """The Fetch/Place stage used by `up --apply` adopts only the exact pinned checkout."""
+        workspace = self.root / "workspace"
+        dest = workspace / "modules" / "system-explorer"
+        dest.parent.mkdir(parents=True)
+        fetch_module_at_sha(str(self.origin), self.sha, dest, dry_run=False)
+        catalog = self.root / "modules.catalog.json"
+        catalog.write_text(json.dumps({"modules": [{
+            "id": "system-explorer",
+            "version": "0.1.0",
+            "commit_sha": self.sha,
+            "source_of_truth": {"type": "git-repository", "repository": str(self.origin)},
+        }]}), encoding="utf-8")
+        component = _component("module:system-explorer", "unresolved", {
+            "catalog_id": "system-explorer",
+            "source_type": "git-repository",
+            "present_locally": False,
+            "repository": str(self.origin),
+        })
+
+        outcomes = plan_and_fetch([component], catalog, workspace, apply=True)
+
+        self.assertEqual(outcomes[0].action, "present")
+        self.assertEqual(component.status, "resolved")
+        self.assertEqual(component.detail["local_path"], str(dest.resolve()))
+        self.assertEqual(outcomes[0].detail["head"], self.sha)
 
     def test_bound_provider_verifies_commit_repository_identity_and_capability(self):
         dest = self.root / "bound-provider"
@@ -528,6 +555,32 @@ class PlanAndFetchTests(unittest.TestCase):
         import json
         self.catalog_path.write_text(json.dumps({"modules": modules}), encoding="utf-8")
 
+    def test_up_skips_existing_module_with_foreign_pin(self):
+        origin = Path(self.temp.name) / "origin"
+        origin.mkdir()
+        subprocess.run(["git", "init", str(origin)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(origin), "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(origin), "config", "user.name", "Test"], check=True)
+        (origin / "marker.txt").write_text("old", encoding="utf-8")
+        subprocess.run(["git", "-C", str(origin), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(origin), "commit", "-m", "old"], check=True, capture_output=True)
+        old_pin = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        (origin / "marker.txt").write_text("new", encoding="utf-8")
+        subprocess.run(["git", "-C", str(origin), "commit", "-am", "new"], check=True, capture_output=True)
+        new_pin = subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        dest = self.workspace / "modules" / "some-module"
+        dest.parent.mkdir(parents=True)
+        subprocess.run(["git", "clone", str(origin), str(dest)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(dest), "checkout", old_pin], check=True, capture_output=True)
+        self._write_catalog([{"id": "some-module", "version": new_pin,
+            "source_of_truth": {"type": "git-repository", "repository": str(origin)}}])
+        comp = _component("module:some-module", "unresolved", {"catalog_id":"some-module",
+            "source_type":"git-repository", "present_locally":False, "repository":str(origin)})
+        outcomes = plan_and_fetch([comp], self.catalog_path, self.workspace, apply=True)
+        self.assertEqual(outcomes[0].action, "skipped-present-in-workspace")
+        self.assertIn("verification_error", outcomes[0].detail)
+        self.assertEqual((dest / "marker.txt").read_text(encoding="utf-8"), "old")
+
     def test_non_module_components_are_ignored(self):
         comp = _component("skill:decide", "resolved", {})
         outcomes = plan_and_fetch([comp], self.catalog_path, self.workspace, apply=False)
@@ -718,7 +771,8 @@ class PlanAndFetchTests(unittest.TestCase):
             "present_locally": False, "repository": "https://example.invalid/repo.git",
         })
         outcomes = plan_and_fetch([comp], self.catalog_path, self.workspace, apply=True)
-        self.assertEqual(outcomes[0].action, "skipped-present-in-workspace")
+        self.assertEqual(outcomes[0].action, "failed")
+        self.assertTrue(outcomes[0].detail["never_overwritten"])
         self.assertEqual(comp.status, "unresolved")
         self.assertEqual((dest / "already-here.txt").read_text(), "do not touch")
 

@@ -190,7 +190,7 @@ The JSON command result uses `ellmos.open-ocean.module-command.v1`; its persiste
 
 | CLI JSON field | Meaning |
 |---|---|
-| `schema`, `module`, `pin`, `source` | Command schema, catalog ID, expected commit and repository; `source` is included in previews. |
+| `schema`, `module`, `pin`, `source` | Command schema, catalog ID, expected commit and repository; `source` is included in previews and apply no-ops. |
 | `target`, `action`, `result`, `receipt_path` | Canonical workspace paths and operation outcome. |
 | `env_required`, `env_hint`, `changes`, `foreign_content`, `message`, `quarantine_path` | Environment hint, planned/applied changes, preservation details and diagnostics. |
 
@@ -204,6 +204,9 @@ The JSON command result uses `ellmos.open-ocean.module-command.v1`; its persiste
 | 6 | `blocked` | A workspace lock or active lifecycle start lock was found. |
 | 7 | `failed` | Workspace or module path safety check failed. |
 | 8 | `preserved` | Removal/rollback could not safely finish; inspect `quarantine_path` or `message`. |
+| 9 | `pending` | A removal has a recorded intermediate receipt; inspect `quarantine_path` before retrying. |
+
+When `--json` is present, parser errors in `module install` and `module remove` also return the command JSON schema and exit with code 2.
 
 ---
 
