@@ -119,7 +119,7 @@ def _receipt_payload(
     target_relative: str,
     identity: tuple[int, int],
     tree_sha256: str,
-    git_config_sha256: str,
+    git_meta_sha256: str,
     *,
     result: str = "installed",
     created_at: str | None = None,
@@ -132,7 +132,7 @@ def _receipt_payload(
         "target": target_relative,
         "placement_identity": {"device": identity[0], "inode": identity[1]},
         "tree_sha256": tree_sha256,
-        "git_config_sha256": git_config_sha256,
+        "git_meta_sha256": git_meta_sha256,
         "action": "install",
         "result": result,
         "created_at": created_at or _now(),
@@ -220,34 +220,42 @@ def _tree_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _git_config_sha256(repository_root: Path) -> str:
-    """Hash the checkout-local Git config without following redirected paths."""
-    config = repository_root / ".git" / "config"
+def _git_meta_sha256(repository_root: Path) -> str:
+    """Hash stable local Git metadata by relative path and file content."""
+    git_dir = repository_root / ".git"
+    excluded_files = {"index", "FETCH_HEAD", "ORIG_HEAD"}
+    excluded_dirs = {"objects", "logs"}
+    digest = hashlib.sha256()
     try:
-        before = config.lstat()
-        if (
-            not stat.S_ISREG(before.st_mode)
-            or config.is_symlink()
-            or getattr(before, "st_file_attributes", 0) & _REPARSE_FLAG
-        ):
-            raise OSError(".git/config is not a regular local file")
-        data = config.read_bytes()
-        after = config.lstat()
+        for current, directories, filenames in os.walk(git_dir, followlinks=False):
+            base = Path(current)
+            directories[:] = sorted(
+                name for name in directories
+                if name not in excluded_dirs and not name.endswith(".lock")
+            )
+            for name in sorted(filenames):
+                if name in excluded_files or name.endswith(".lock"):
+                    continue
+                path = base / name
+                before = path.lstat()
+                if (not stat.S_ISREG(before.st_mode) or path.is_symlink()
+                        or getattr(before, "st_file_attributes", 0) & _REPARSE_FLAG):
+                    raise OSError(f"Git-Metadatendatei ist kein regulärer lokaler Inhalt: {path}")
+                data = path.read_bytes()
+                after = path.lstat()
+                if ((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+                        != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+                        or len(data) != after.st_size):
+                    raise OSError(f"Git-Metadatendatei änderte sich während der Prüfung: {path}")
+                relative = path.relative_to(git_dir).as_posix()
+                digest.update(relative.encode("utf-8") + b"\0" + data + b"\0")
     except OSError as exc:
         raise ModuleCommandError(
-            f"Lokale Git-Konfiguration kann nicht sicher geprüft werden: {exc}",
+            f"Lokale Git-Daten können nicht sicher geprüft werden: {exc}",
             exit_code=5,
             result="preserved",
         ) from exc
-    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
-    ) or len(data) != after.st_size:
-        raise ModuleCommandError(
-            "Lokale Git-Konfiguration änderte sich während der Prüfung.",
-            exit_code=5,
-            result="preserved",
-        )
-    return hashlib.sha256(data).hexdigest()
+    return digest.hexdigest()
 
 
 def _write_receipt(path: Path, value: dict[str, Any], *, before_mutation=None) -> None:
@@ -309,11 +317,11 @@ def _read_receipt(path: Path, module_id: str, target_relative: str) -> dict[str,
         return None
     if len(value["tree_sha256"]) != 64 or any(char not in "0123456789abcdef" for char in value["tree_sha256"]):
         return None
-    config_hash = value.get("git_config_sha256")
-    if config_hash is not None and (
-        not isinstance(config_hash, str)
-        or len(config_hash) != 64
-        or any(char not in "0123456789abcdef" for char in config_hash)
+    meta_hash = value.get("git_meta_sha256")
+    if meta_hash is not None and (
+        not isinstance(meta_hash, str)
+        or len(meta_hash) != 64
+        or any(char not in "0123456789abcdef" for char in meta_hash)
     ):
         return None
     if value.get("result") == "removing" and not isinstance(value.get("quarantine_path"), str):
@@ -385,17 +393,17 @@ def _validate_owned_placement(
     except FetchError as exc:
         raise ModuleCommandError(f"Modul-Pin oder Repository stimmt nicht mit dem Receipt überein: {exc}",
                                  exit_code=5, result="preserved") from exc
-    expected_config_hash = receipt.get("git_config_sha256")
-    if expected_config_hash is None:
+    expected_meta_hash = receipt.get("git_meta_sha256")
+    if expected_meta_hash is None:
         raise ModuleCommandError(
-            "Altinstallation ohne Git-Konfigurations-Hash bleibt erhalten. Fundort: "
-            f"{target / '.git' / 'config'}",
+            "Altinstallation ohne Git-Metadaten-Hash bleibt erhalten. Fundort: "
+            f"{target / '.git'}",
             exit_code=5,
             result="preserved",
         )
-    if _git_config_sha256(target) != expected_config_hash:
+    if _git_meta_sha256(target) != expected_meta_hash:
         raise ModuleCommandError(
-            f"Lokale Git-Konfiguration weicht vom Installations-Receipt ab. Fundort: {target / '.git' / 'config'}",
+            f"Lokale Git-Daten weichen vom Installations-Receipt ab. Fundort: {target / '.git'}",
             exit_code=5,
             result="preserved",
         )
@@ -723,8 +731,9 @@ def _install_apply(
     stage_target = stage_root / "modules" / module_id
     module_identity: tuple[int, int] | None = None
     tree_sha256: str | None = None
-    git_config_sha256: str | None = None
+    git_meta_sha256: str | None = None
     promoted = False
+    preserve_staging = False
     try:
         component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
         resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
@@ -734,6 +743,19 @@ def _install_apply(
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
             reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
+            preserve_staging = bool(
+                outcome is not None and (
+                    outcome.action in {"skipped-present-in-workspace", "preserved"}
+                    or detail.get("never_overwritten") is True
+                    or detail.get("cleanup") == "preserved-checkout"
+                    or detail.get("preserved") is True
+                )
+            )
+            if preserve_staging:
+                raise ModuleCommandError(
+                    f"Fetch/Place hat einen Checkout ausdrücklich erhalten. Fundort: {stage_root}",
+                    exit_code=5, result="preserved",
+                )
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)
         if outcome.detail.get("sha") != pin or outcome.detail.get("head") != pin:
             raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3)
@@ -741,7 +763,7 @@ def _install_apply(
         _assert_tree_has_no_reparse_points(stage_target)
         verify_fetched_workspace_module(stage_target, stage_root, module_id, repository, pin)
         tree_sha256 = _tree_sha256(stage_target)
-        git_config_sha256 = _git_config_sha256(stage_target)
+        git_meta_sha256 = _git_meta_sha256(stage_target)
         module_identity = _unredirected_directory(stage_target)
         if module_identity is None:
             raise ModuleCommandError("Temporäres Modulverzeichnis ist verschwunden.", exit_code=4)
@@ -762,9 +784,9 @@ def _install_apply(
         verify_fetched_workspace_module(target, workspace, module_id, repository, pin)
         _assert_tree_has_no_reparse_points(target)
         _assert_no_local_git_state(target, pin)
-        if _git_config_sha256(target) != git_config_sha256:
+        if _git_meta_sha256(target) != git_meta_sha256:
             raise ModuleCommandError(
-                f"Lokale Git-Konfiguration änderte sich bei der Übernahme. Fundort: {target / '.git' / 'config'}",
+                f"Lokale Git-Daten änderten sich bei der Übernahme. Fundort: {target / '.git'}",
                 exit_code=5,
                 result="preserved",
             )
@@ -778,7 +800,7 @@ def _install_apply(
         force_rmtree(stage_root)
         receipt = _receipt_payload(
             module_id, pin, repository, f"modules/{module_id}", module_identity, tree_sha256,
-            git_config_sha256,
+            git_meta_sha256,
         )
         _check_workspace_locks(workspace)
         try:
@@ -807,10 +829,9 @@ def _install_apply(
                         f"Rollback verweigert: Inhalt weicht ab. Fundort: {target}",
                         exit_code=5, result="preserved",
                     )
-                if git_config_sha256 is None or _git_config_sha256(target) != git_config_sha256:
+                if git_meta_sha256 is None or _git_meta_sha256(target) != git_meta_sha256:
                     raise ModuleCommandError(
-                        f"Rollback verweigert: lokale Git-Konfiguration weicht ab. Fundort: "
-                        f"{target / '.git' / 'config'}",
+                        f"Rollback verweigert: lokale Git-Daten weichen ab. Fundort: {target / '.git'}",
                         exit_code=5,
                         result="preserved",
                     )
@@ -845,7 +866,8 @@ def _install_apply(
         raise ModuleCommandError(f"Installation fehlgeschlagen: {exc}", exit_code=4) from exc
     finally:
         try:
-            if stage_root.exists() and _unredirected_directory(stage_root) == stage_identity:
+            if (not preserve_staging and stage_root.exists()
+                    and _unredirected_directory(stage_root) == stage_identity):
                 _check_workspace_locks(workspace)
                 force_rmtree(stage_root)
         except (ModuleCommandError, OSError):
@@ -907,11 +929,11 @@ def _remove_apply(
         verify_fetched_workspace_module(
             quarantine_target, quarantine, module_id, repository, pin,
         )
-        expected_config_hash = receipt.get("git_config_sha256")
-        if expected_config_hash is None or _git_config_sha256(quarantine_target) != expected_config_hash:
+        expected_meta_hash = receipt.get("git_meta_sha256")
+        if expected_meta_hash is None or _git_meta_sha256(quarantine_target) != expected_meta_hash:
             raise ModuleCommandError(
-                f"Lokale Git-Konfiguration weicht vom Installations-Receipt ab. Fundort: "
-                f"{quarantine_target / '.git' / 'config'}",
+                f"Lokale Git-Daten weichen vom Installations-Receipt ab. Fundort: "
+                f"{quarantine_target / '.git'}",
                 exit_code=5,
                 result="preserved",
             )

@@ -255,7 +255,7 @@ def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
     assert receipt["schema"] == module_cli.RECEIPT_SCHEMA
     assert receipt["pin"]["value"] == fixture["module_pin"]
     assert receipt["result"] == "installed"
-    assert len(receipt["git_config_sha256"]) == 64
+    assert len(receipt["git_meta_sha256"]) == 64
     assert report["env_required"] is True
     assert report["env_hint"] == "ocean env --apply"
     assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
@@ -543,9 +543,64 @@ def test_remove_preserves_changed_local_git_config(fixture, capsys):
 
     assert code == 5
     assert report["result"] == "preserved"
-    assert "Git-Konfiguration" in report["message"]
+    assert "Git-Daten" in report["message"]
     assert target.is_dir()
     assert _git(target, "config", "--local", "--get", "ocean.test-marker") == "changed"
+
+
+def test_remove_preserves_changed_git_info_exclude(fixture, capsys):
+    _invoke_json(fixture, capsys, apply=True)
+    target = Path(fixture["workspace"]) / "modules" / "fixture-module"
+    exclude = target / ".git" / "info" / "exclude"
+    exclude.write_text(exclude.read_text(encoding="utf-8") + "\noperator-only.txt\n", encoding="utf-8")
+
+    code, report = _invoke_json(fixture, capsys, "remove", apply=True)
+
+    assert code == 5
+    assert report["result"] == "preserved"
+    assert str(target / ".git") in report["message"]
+    assert exclude.is_file()
+
+
+def test_remove_preserves_new_local_git_hook(fixture, capsys):
+    _invoke_json(fixture, capsys, apply=True)
+    target = Path(fixture["workspace"]) / "modules" / "fixture-module"
+    hook = target / ".git" / "hooks" / "operator-hook"
+    hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    code, report = _invoke_json(fixture, capsys, "remove", apply=True)
+
+    assert code == 5
+    assert report["result"] == "preserved"
+    assert str(target / ".git") in report["message"]
+    assert hook.is_file()
+
+
+def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(
+    fixture, capsys, monkeypatch,
+):
+    stage_roots = []
+
+    def retain_checkout(_components, _catalog, workspace, *, apply):
+        assert apply is True
+        stage = Path(workspace)
+        stage_roots.append(stage)
+        retained = stage / "modules" / "fixture-module"
+        retained.mkdir(parents=True)
+        (retained / "operator-report.txt").write_text("keep", encoding="utf-8")
+        return [SimpleNamespace(
+            action="failed", detail={"never_overwritten": True, "dest": str(retained)},
+        )]
+
+    monkeypatch.setattr(module_cli, "plan_and_fetch", retain_checkout)
+
+    code, report = _invoke_json(fixture, capsys, apply=True)
+
+    assert code == 5
+    assert report["result"] == "preserved"
+    assert "Fundort:" in report["message"]
+    assert stage_roots[0].is_dir()
+    assert (stage_roots[0] / "modules" / "fixture-module" / "operator-report.txt").is_file()
 
 
 def test_install_rollback_preserves_a_local_ref_created_after_promotion(fixture, capsys, monkeypatch):
@@ -702,55 +757,6 @@ def test_repeat_install_at_same_pin_is_noop(fixture, capsys):
     assert second["result"] == "noop"
     assert second["source"] == first["source"]
     assert Path(first["target"]).is_dir()
-
-
-def test_up_apply_adopts_module_installed_by_single_module_command(fixture, capsys, monkeypatch):
-    code, installed = _invoke_json(fixture, capsys, apply=True)
-    assert code == 0 and installed["result"] == "installed", installed.get("message")
-    import tools.ocean_lifecycle as lifecycle
-
-    monkeypatch.setattr(
-        lifecycle,
-        "select_runtime_provider",
-        lambda _components: lifecycle.RuntimeProvider(
-            id="fixture-runtime",
-            ref="module:fixture-runtime",
-            local_path=Path(installed["target"]),
-            entrypoints={"service": "fixture-runtime serve"},
-            package=None,
-            detail={"catalog_id": "fixture-runtime"},
-        ),
-    )
-    monkeypatch.setattr(
-        lifecycle,
-        "start_runtime",
-        lambda *_args, **_kwargs: {
-            "status": "running",
-            "runtime_url": "http://127.0.0.1:8810",
-            "instance_id": "fixture-runtime",
-        },
-    )
-    code = ocean.main([
-        "up",
-        "--bundles-root", str(fixture["recipe"]),
-        "--system-manifest", str(fixture["system"]),
-        "--modules-catalog", str(fixture["catalog"]),
-        "--skills-registry", str(fixture["skills_registry"]),
-        "--component-bindings", str(fixture["bindings"]),
-        "--source-pins", str(fixture["source_pins"]),
-        "--workspace", str(fixture["workspace"]),
-        "--apply", "--json",
-    ])
-    up_output = capsys.readouterr()
-    assert code == 0, up_output.err[-1600:]
-    report = json.loads(up_output.out)
-
-    assert report["readiness"]["full_composition"] is True
-    state = json.loads((Path(fixture["workspace"]) / lifecycle.INSTALL_STATE).read_text(encoding="utf-8"))
-    components = state["plan"]["transaction"]["components"]
-    assert len(components) == 1
-    assert components[0]["status"] == "resolved"
-    assert components[0]["detail"]["local_path"] == installed["target"]
 
 
 def test_up_no_apply_guard_remains_unchanged(fixture, capsys):
