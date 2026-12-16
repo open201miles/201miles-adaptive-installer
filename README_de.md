@@ -146,7 +146,7 @@ flowchart TD
 ## Installations- und Rollback-Lebenszyklus
 
 Das Diagramm zeigt den Entwicklerablauf für eine Komposition mit geprüften Quellen und Pins.
-Der [öffentliche Ring-1-Schnellstart](#schnellstart-und-cli-nutzung) endet derzeit bei der Prüfung.
+Der [öffentliche `marker`-Schnellstart](#schnellstart-und-cli-nutzung) ist verfügbar; die fünf Ring-1-Mitglieder bleiben blockiert.
 
 ```mermaid
 sequenceDiagram
@@ -406,14 +406,17 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 Mit Python 3.10 oder neuer kannst du die Befehle aus dem Quellcode prüfen. Die Belegprüfung
 von `ocean inspect` braucht zusätzlich `cryptography>=41`.
 
-**Ring 1 ist derzeit blockiert.** Mit den aktuellen öffentlichen Checkouts des Installers und
-der Bundles weichen fünf Ring-1-Prüfsummen von den Pins in
-[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) ab.
-Die Prüfung bricht vor dem Abruf und der Aktivierung ab. Ein öffentlich nutzbares
-Installationsbeispiel braucht öffentliche Rezepte und passende Pins. Die fünf Manifeste
-deklarieren derzeit private Sichtbarkeit und Entwurfsstatus. `plan` und `up` brauchen ausdrückliche Pfadangaben
-für den Bundle-Checkout, das Systemmanifest, den Modulkatalog, die Skills-Registry und den
-Arbeitsordner. Das empfohlene Bundle `marker` ist in Vorbereitung.
+Das öffentliche `marker`-Bundle aus [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) ist der verfügbare öffentliche Weg. Die fünf in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) als Ring-1-Mitglieder aufgeführten Bundles bleiben blockiert: Ihre Manifeste sind hier als privat und im Entwurfsstatus beschrieben, und ihre Prüfsummen weichen von den Pins ab. `marker` ist in diesem Skeleton nicht als Ring-1-Mitglied aufgeführt.
+
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
+
+```bash
+python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
+  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
+python ocean.py start --workspace <workspace>
+```
+
+`plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.

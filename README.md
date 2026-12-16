@@ -145,7 +145,7 @@ flowchart TD
 ## Installation & Rollback Lifecycle
 
 This diagram shows the developer workflow for a composition with verified sources and pins.
-The [public Ring 1 quickstart](#quickstart--usage) currently stops at verification.
+The [public `marker` quickstart](#quickstart--usage) is available; the five Ring 1 member bundles remain blocked.
 
 ```mermaid
 sequenceDiagram
@@ -404,14 +404,17 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 Use Python 3.10+ to inspect the source checkout. Receipt verification in `ocean inspect` also
 requires `cryptography>=41`.
 
-**Ring 1 is currently blocked.** With the current public installer and bundles checkouts, five
-Ring 1 bundle hashes differ from the pins in
-[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json).
-Verification stops before fetching or activating components. A public installation example
-requires public recipes and matching pins. These five manifests currently declare private
-visibility and draft status. The public `plan` and `up` commands take explicit paths to the bundle
-checkout, system manifest, module catalog, skills registry and workspace.
-The recommended `marker` bundle is still in preparation.
+The public `marker` bundle from [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) is the available public route. The five bundles listed as Ring 1 members in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) remain blocked: their manifests are described here as private drafts, and their hashes differ from the pins. `marker` is not listed as a Ring 1 member in that skeleton.
+
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+
+```bash
+python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
+  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
+python ocean.py start --workspace <workspace>
+```
+
+`plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.
