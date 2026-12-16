@@ -145,7 +145,7 @@ flowchart TD
 ## Installation & Rollback Lifecycle
 
 This diagram shows the developer workflow for a composition with verified sources and pins.
-The [public Ring 1 quickstart](#quickstart--usage) currently stops at verification.
+The [public `marker` quickstart](#quickstart--usage) is available; the other Ring 1 bundles remain blocked.
 
 ```mermaid
 sequenceDiagram
@@ -404,14 +404,11 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 Use Python 3.10+ to inspect the source checkout. Receipt verification in `ocean inspect` also
 requires `cryptography>=41`.
 
-**Ring 1 is currently blocked.** With the current public installer and bundles checkouts, five
-Ring 1 bundle hashes differ from the pins in
-[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json).
-Verification stops before fetching or activating components. A public installation example
-requires public recipes and matching pins. These five manifests currently declare private
-visibility and draft status. The public `plan` and `up` commands take explicit paths to the bundle
-checkout, system manifest, module catalog, skills registry and workspace.
-The recommended `marker` bundle is still in preparation.
+The public `marker` bundle from [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) is the available public route. The five bundles listed as Ring 1 members in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) remain blocked: their manifests are described here as private drafts, and their hashes differ from the pins. `marker` is not listed as a Ring 1 member in that skeleton.
+
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`. On a fresh machine, `up --apply` is expected to exit with code 4 and print the `ocean env ... --apply` command because FastAPI is not installed yet. Run that environment command, then run `ocean start`. The marker recipe lock is `marker/python-lock.txt`; its SHA-256 is `54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79`.
+
+`plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.

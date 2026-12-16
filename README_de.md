@@ -406,14 +406,11 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 Mit Python 3.10 oder neuer kannst du die Befehle aus dem Quellcode prüfen. Die Belegprüfung
 von `ocean inspect` braucht zusätzlich `cryptography>=41`.
 
-**Ring 1 ist derzeit blockiert.** Mit den aktuellen öffentlichen Checkouts des Installers und
-der Bundles weichen fünf Ring-1-Prüfsummen von den Pins in
-[`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) ab.
-Die Prüfung bricht vor dem Abruf und der Aktivierung ab. Ein öffentlich nutzbares
-Installationsbeispiel braucht öffentliche Rezepte und passende Pins. Die fünf Manifeste
-deklarieren derzeit private Sichtbarkeit und Entwurfsstatus. `plan` und `up` brauchen ausdrückliche Pfadangaben
-für den Bundle-Checkout, das Systemmanifest, den Modulkatalog, die Skills-Registry und den
-Arbeitsordner. Das empfohlene Bundle `marker` ist in Vorbereitung.
+Das öffentliche `marker`-Bundle aus [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) ist der verfügbare öffentliche Weg. Die fünf in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) als Ring-1-Mitglieder aufgeführten Bundles bleiben blockiert: Ihre Manifeste sind hier als privat und im Entwurfsstatus beschrieben, und ihre Prüfsummen weichen von den Pins ab. `marker` ist in diesem Skeleton nicht als Ring-1-Mitglied aufgeführt.
+
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`. Auf einem frischen Rechner endet `up --apply` erwartungsgemäß mit Exit-Code 4 und gibt den Befehl `ocean env ... --apply` aus, weil FastAPI noch nicht installiert ist. Führe diesen Umgebungsbefehl aus und danach `ocean start`. Der Lock des Marker-Rezepts ist `marker/python-lock.txt`; seine SHA-256 lautet `54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79`.
+
+`plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
