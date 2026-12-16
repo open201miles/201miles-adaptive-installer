@@ -185,6 +185,8 @@ sequenceDiagram
     Dev-->>Operator: Ergebnis des Rollbacks melden
 ```
 
+Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. `--json` gibt eine versionierte Quittung aus. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die Quittung `env_required: true`; `ocean env --apply` startest du separat.
+
 ---
 
 ## Garantien
@@ -473,7 +475,7 @@ Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für A
 ## Was im Repository liegt
 
 ```
-ocean.py                        Lebenszyklus-CLI (17 Befehle: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        Lebenszyklus-CLI (18 Befehle: plan/env/up/module/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  ein Einstiegspunkt: Resolve -> Verify -> Fetch/Place -> Activate,
                                 standardmäßig Probelauf, --apply für echte Schreibzugriffe, --rollback

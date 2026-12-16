@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "81c4b7296fa4041b3b0b997003a733d70a8eecbc49f1adfebb62d97cc1113fd4",
+      "source_sha256": "fb0b8ed62d9e70376d43115ebf32dce15ddde058bd10d390ea25f46134445dc3",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "c94f8ca876db1e823487fc0f9f339a4a8d66cd015d3dd47ca8517cad48fbfda1",
+          "target_sha256": "f8d979eb1b706653c6c9d5230c8987f645927476a3d01b6676be9e8ac1228bd5",
           "verified_not_older_than_source": true
         }
       },
@@ -69,6 +69,8 @@
           "python ocean.py --help",
           "python ocean.py plan --help",
           "python ocean.py up --help",
+          "python ocean.py module install --help",
+          "python ocean.py module remove --help",
           "python ocean.py status --help",
           "python ocean.py down --help",
           "python tools/ocean_dev.py --help"
@@ -76,13 +78,16 @@
         "module_imports": [
           "tools.ocean_dev",
           "tools.resolve_bundles",
-          "tools.fetch_place"
+          "tools.fetch_place",
+          "tools.module_cli"
         ],
         "relative_repo_paths": [
           "README.md",
           "README_de.md",
           "CHANGELOG.md",
           "CHANGELOG_de.md",
+          "tools/module_cli.py",
+          "tests/test_module_cli.py",
           "SECURITY.md",
           "llms.txt",
           "THIRD_PARTY_LICENSES.md",

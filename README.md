@@ -184,6 +184,8 @@ sequenceDiagram
     Dev-->>Operator: Return the rollback result
 ```
 
+Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. `--json` returns a versioned receipt. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the receipt reports `env_required: true`; run `ocean env --apply` separately.
+
 ---
 
 ## Guarantees

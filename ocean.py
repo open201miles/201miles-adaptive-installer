@@ -32,6 +32,7 @@ from tools.ocean_inspect import (
 from tools.ocean_pyenv import PyenvError, ensure_env
 from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
 from tools.source_pins import DEFAULT_SOURCE_PINS
+from tools.module_cli import execute_module_command, module_input_defaults
 
 
 DEFAULT_OCEAN_PORT = 8810
@@ -158,6 +159,33 @@ def build_parser() -> argparse.ArgumentParser:
             "ein belasteter Host kann laenger brauchen, ohne dass der Start wirklich haengt)"
         ),
     )
+    module = commands.add_parser("module", help="einzelne Katalogmodule sicher installieren oder entfernen")
+    module_actions = module.add_subparsers(dest="module_action", metavar="ACTION", required=True)
+    module_defaults = module_input_defaults()
+    for action_name, action_help in (
+        ("install", "gepinnte Katalog-ID vorschauen oder installieren"),
+        ("remove", "Receipt-eigenes Modul vorschauen oder entfernen"),
+    ):
+        module_action = module_actions.add_parser(action_name, help=action_help)
+        module_action.add_argument("catalog_id", help="exakte ID aus dem gepinnten Modulkatalog")
+        module_action.add_argument("--bundles-root", type=Path, required=True)
+        module_action.add_argument("--system-manifest", type=Path, required=True)
+        module_action.add_argument("--modules-catalog", type=Path, required=True)
+        module_action.add_argument(
+            "--component-bindings", type=Path, default=module_defaults["component_bindings"],
+            help="geprüftes mile201-Integrations-Overlay",
+        )
+        module_action.add_argument(
+            "--source-pins", type=Path, default=module_defaults["source_pins"],
+            help="gehashter Vertrag der Rezept- und Registry-Quellen",
+        )
+        module_action.add_argument(
+            "--skills-registry", type=Path, default=module_defaults["skills_registry"],
+            help="Skills Registry zur vollständigen Source-Pin-Prüfung",
+        )
+        module_action.add_argument("--workspace", type=Path, required=True)
+        module_action.add_argument("--apply", action="store_true", help="Änderung wirklich anwenden")
+        module_action.add_argument("--json", action="store_true", help="stabile JSON-Quittung ausgeben")
     start = commands.add_parser(
         "start",
         help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
@@ -617,6 +645,17 @@ def main(argv: list[str] | None = None) -> int:
             return exc.exit_code
         print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
         return 0
+    if args.command == "module":
+        report, exit_code = execute_module_command(args)
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(f"ocean module {args.module_action}: {report['module']['id']} — {report['result']}")
+            if report.get("message"):
+                print(report["message"])
+            if report.get("env_required"):
+                print("Python-Pakete fehlen oder sind nicht belegt; nächster Schritt: ocean env --apply")
+        return exit_code
     if args.command == "env":
         try:
             report = ensure_env(
