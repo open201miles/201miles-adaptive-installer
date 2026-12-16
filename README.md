@@ -145,7 +145,7 @@ flowchart TD
 ## Installation & Rollback Lifecycle
 
 This diagram shows the developer workflow for a composition with verified sources and pins.
-The [public `marker` quickstart](#quickstart--usage) is available; the other Ring 1 bundles remain blocked.
+The [public `marker` quickstart](#quickstart--usage) is available; the five Ring 1 member bundles remain blocked.
 
 ```mermaid
 sequenceDiagram
@@ -406,7 +406,13 @@ requires `cryptography>=41`.
 
 The public `marker` bundle from [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) is the available public route. The five bundles listed as Ring 1 members in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) remain blocked: their manifests are described here as private drafts, and their hashes differ from the pins. `marker` is not listed as a Ring 1 member in that skeleton.
 
-Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`. On a fresh machine, `up --apply` is expected to exit with code 4 and print the `ocean env ... --apply` command because FastAPI is not installed yet. Run that environment command, then run `ocean start`. The marker recipe lock is `marker/python-lock.txt`; its SHA-256 is `54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79`.
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+
+```bash
+python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
+  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
+python ocean.py start --workspace <workspace>
+```
 
 `plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
