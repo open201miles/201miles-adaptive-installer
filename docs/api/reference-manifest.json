@@ -1,8 +1,8 @@
 {
   "schema": "ellmos.api-cli-reference.v1",
   "product": "open-ocean",
-  "cli_command_count": 17,
-  "cli_subcommand_count": 16,
+  "cli_command_count": 18,
+  "cli_subcommand_count": 18,
   "http_route_count": 3,
   "module_binding_count": 11,
   "cli_commands": [
@@ -109,6 +109,12 @@
         "--component-bindings",
         "--json"
       ]
+    },
+    {
+      "command": "module",
+      "prog": "ocean module",
+      "help": "einzelne Katalogmodule sicher installieren oder entfernen",
+      "options": []
     },
     {
       "command": "plan",
@@ -347,6 +353,56 @@
       ]
     },
     {
+      "command": "module install",
+      "prog": "ocean module install",
+      "help": "gepinnte Katalog-ID vorschauen oder installieren",
+      "options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
+        "--workspace",
+        "--apply",
+        "--json"
+      ],
+      "arguments": [
+        "catalog_id"
+      ],
+      "required_options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--workspace"
+      ]
+    },
+    {
+      "command": "module remove",
+      "prog": "ocean module remove",
+      "help": "Receipt-eigenes Modul vorschauen oder entfernen",
+      "options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
+        "--workspace",
+        "--apply",
+        "--json"
+      ],
+      "arguments": [
+        "catalog_id"
+      ],
+      "required_options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--workspace"
+      ]
+    },
+    {
       "command": "sessions list",
       "prog": "ocean sessions list",
       "help": "Session-Snapshots auflisten",
@@ -557,5 +613,5 @@
       "bound": true
     }
   ],
-  "sha256": "b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594"
+  "sha256": "2b7851993d51a46a3227bbd0c72cbda2a49d04b538a2544b017cef7120b15418"
 }
