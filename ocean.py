@@ -167,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("remove", "Receipt-eigenes Modul vorschauen oder entfernen"),
     ):
         module_action = module_actions.add_parser(action_name, help=action_help)
-        module_action.add_argument("catalog_id", help="exakte ID aus dem gepinnten Modulkatalog")
+        module_action.add_argument("catalog_id", help="exakte ID aus dem Modulkatalog")
         module_action.add_argument("--bundles-root", type=Path, required=True)
         module_action.add_argument("--system-manifest", type=Path, required=True)
         module_action.add_argument("--modules-catalog", type=Path, required=True)

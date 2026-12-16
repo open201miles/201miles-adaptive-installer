@@ -258,6 +258,9 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    if args and args[0] == "status" and "--no-optional-locks" not in args:
+        args = ["--no-optional-locks", *args]
     # A deterministic platform normalization keeps a checkout created with
     # the caller's usual autocrlf setting clean without trusting that setting
     # for repository identity or status evidence.

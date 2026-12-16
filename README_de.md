@@ -185,7 +185,26 @@ sequenceDiagram
     Dev-->>Operator: Ergebnis des Rollbacks melden
 ```
 
-Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. `--json` gibt eine versionierte Quittung aus. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die Quittung `env_required: true`; `ocean env --apply` startest du separat.
+Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
+
+Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`; das gespeicherte Ownership-Receipt hat die getrennte Kennung `ellmos.open-ocean.module-install-receipt.v1`.
+
+| JSON-Feld | Bedeutung |
+|---|---|
+| `schema`, `module`, `pin`, `source` | CLI-Schema, Katalog-ID, erwarteter Commit und Repository; `source` steht auch in der Vorschau. |
+| `target`, `action`, `result`, `receipt_path` | Kanonische Workspace-Pfade und Ergebnis der Aktion. |
+| `env_required`, `env_hint`, `changes`, `foreign_content`, `message`, `quarantine_path` | Umgebungshinweis, geplante/ausgeführte Änderungen, Erhaltungsgrund und Diagnose. |
+
+| Exit | `result` | Bedeutung |
+|---:|---|---|
+| 0 | `planned`, `noop`, `installed`, `removed` | Vorschau, No-op oder abgeschlossene Aktion. |
+| 2 | `failed` | Ungültige oder unbekannte Katalog-ID. |
+| 3 | `failed` | Quellen, Bindings oder Pin ungültig; lokale `resolved_source`-Einträge werden derzeit abgelehnt. |
+| 4 | `failed` | Fetch oder sonstiger Vorgangsfehler. |
+| 5 | `preserved` | Fremde Inhalte oder lokale Git-Daten bleiben erhalten. |
+| 6 | `blocked` | Workspace-Lock oder aktiver Lifecycle-Start-Lock gefunden. |
+| 7 | `failed` | Sicherheitsprüfung des Workspace- oder Modulpfads fehlgeschlagen. |
+| 8 | `preserved` | Entfernen/Rollback konnte nicht sicher abgeschlossen werden; `quarantine_path` oder `message` prüfen. |
 
 ---
 

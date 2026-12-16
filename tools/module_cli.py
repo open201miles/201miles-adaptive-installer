@@ -25,13 +25,14 @@ from typing import Any
 
 from tools.fetch_place import (
     FetchError,
+    _run_git_workspace_proof,
     _safe_catalog_id,
     force_rmtree,
     plan_and_fetch,
     resolve_pin_for_module,
     verify_fetched_workspace_module,
 )
-from tools.ocean_lifecycle import LifecycleError, _start_lock
+from tools.ocean_lifecycle import START_LOCK, LifecycleError, _start_lock
 from tools.ocean_pyenv import workspace_python
 from tools.resolve_bundles import (
     DEFAULT_COMPONENT_BINDINGS,
@@ -45,16 +46,25 @@ from tools.resolve_bundles import (
 from tools.source_pins import DEFAULT_SOURCE_PINS, verify_source_pins
 
 
+CLI_SCHEMA = "ellmos.open-ocean.module-command.v1"
 RECEIPT_SCHEMA = "ellmos.open-ocean.module-install-receipt.v1"
 RECEIPT_DIRNAME = ".ocean-module-receipts"
 _REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
 class ModuleCommandError(RuntimeError):
-    def __init__(self, message: str, *, exit_code: int, result: str = "failed") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int,
+        result: str = "failed",
+        quarantine_path: Path | None = None,
+    ) -> None:
         super().__init__(message)
         self.exit_code = exit_code
         self.result = result
+        self.quarantine_path = quarantine_path
 
 
 def _now() -> str:
@@ -71,29 +81,33 @@ def _canonical_hash(value: dict[str, Any]) -> str:
 def _report(
     module_id: str,
     action: str,
-    target: Path,
-    receipt_path: Path,
+    target: Path | None,
+    receipt_path: Path | None,
     *,
     pin: str | None = None,
+    repository: str | None = None,
     result: str = "failed",
     changes: list[dict[str, str]] | None = None,
     env_required: bool | None = None,
     message: str | None = None,
     foreign_content: bool = False,
+    quarantine_path: Path | None = None,
 ) -> dict[str, Any]:
     return {
-        "schema": RECEIPT_SCHEMA,
+        "schema": CLI_SCHEMA,
         "module": {"id": module_id},
         "pin": {"kind": "git-commit", "value": pin} if pin else None,
-        "target": str(target),
+        "source": {"repository": repository, "pin": pin} if repository and pin else None,
+        "target": str(target) if target is not None else None,
         "action": action,
         "result": result,
-        "receipt_path": str(receipt_path),
+        "receipt_path": str(receipt_path) if receipt_path is not None else None,
         "env_required": env_required,
         "env_hint": "ocean env --apply" if env_required else None,
         "changes": changes or [],
         "foreign_content": foreign_content,
         "message": message,
+        "quarantine_path": str(quarantine_path) if quarantine_path is not None else None,
     }
 
 
@@ -142,18 +156,20 @@ def _unredirected_directory(path: Path, *, allow_missing: bool = False) -> tuple
     return info.st_dev, info.st_ino
 
 
-def _assert_directory_chain(path: Path, *, allow_leaf_missing: bool = False) -> None:
-    absolute = Path(os.path.abspath(path))
-    chain = list(reversed((absolute, *absolute.parents)))
-    for index, item in enumerate(chain):
-        missing_ok = allow_leaf_missing and index == len(chain) - 1
-        _unredirected_directory(item, allow_missing=missing_ok)
+def _resolve_workspace_once(argument: Path) -> Path:
     try:
-        resolved = absolute.resolve(strict=not allow_leaf_missing)
-    except OSError as exc:
-        raise ModuleCommandError(f"Workspace-Pfad kann nicht aufgelöst werden: {absolute}: {exc}", exit_code=7) from exc
-    if os.path.normcase(str(resolved)) != os.path.normcase(str(absolute)):
-        raise ModuleCommandError(f"Workspace-Pfad wird umgeleitet: {absolute}", exit_code=7)
+        return Path(argument).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ModuleCommandError(f"Workspace-Pfad kann nicht aufgelöst werden: {exc}", exit_code=7) from exc
+
+
+def _assert_resolved_workspace(workspace: Path) -> None:
+    """Check the canonical workspace and its parents without resolving it again."""
+    if not workspace.is_absolute() or Path(os.path.abspath(workspace)) != workspace:
+        raise ModuleCommandError("Workspace-Pfad ist nicht kanonisch aufgelöst.", exit_code=7)
+    chain = list(reversed((workspace, *workspace.parents)))
+    for item in chain:
+        _unredirected_directory(item)
 
 
 def _assert_tree_has_no_reparse_points(root: Path) -> None:
@@ -201,22 +217,27 @@ def _tree_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
-def _write_receipt(path: Path, value: dict[str, Any]) -> None:
+def _write_receipt(path: Path, value: dict[str, Any], *, before_mutation=None) -> None:
+    check = before_mutation or (lambda: None)
     parent = path.parent
+    check()
     parent.mkdir(parents=True, exist_ok=True)
     _unredirected_directory(parent)
     temporary = parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     encoded = (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     try:
+        check()
         with temporary.open("xb") as stream:
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
+        check()
         os.replace(temporary, path)
-    except OSError:
+    except (ModuleCommandError, OSError):
         try:
+            check()
             temporary.unlink()
-        except OSError:
+        except (ModuleCommandError, OSError):
             pass
         raise
 
@@ -258,6 +279,34 @@ def _read_receipt(path: Path, module_id: str, target_relative: str) -> dict[str,
     return value
 
 
+def _assert_no_local_git_state(repository_root: Path) -> None:
+    """Reject Git state that a fresh commit checkout cannot contain."""
+    status = _run_git_workspace_proof(
+        ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"], cwd=repository_root,
+    )
+    stash = _run_git_workspace_proof(["rev-parse", "--verify", "--quiet", "refs/stash"], cwd=repository_root)
+    refs = _run_git_workspace_proof(["for-each-ref", "--format=%(refname)"], cwd=repository_root)
+    worktrees = _run_git_workspace_proof(["worktree", "list", "--porcelain"], cwd=repository_root)
+    if any(result.returncode != 0 for result in (status, refs, worktrees)) or stash.returncode not in {0, 1}:
+        raise ModuleCommandError("Lokaler Git-Zustand kann nicht sicher geprüft werden.",
+                                 exit_code=5, result="preserved")
+    worktree_roots = [line[9:] for line in worktrees.stdout.splitlines() if line.startswith("worktree ")]
+    try:
+        expected_root = os.path.normcase(str(repository_root.resolve(strict=True)))
+        one_expected_worktree = (
+            len(worktree_roots) == 1
+            and os.path.normcase(str(Path(worktree_roots[0]).resolve(strict=True))) == expected_root
+        )
+    except (OSError, RuntimeError):
+        one_expected_worktree = False
+    if status.stdout.strip() or stash.returncode == 0 or refs.stdout.strip() or not one_expected_worktree:
+        raise ModuleCommandError(
+            "Lokale Git-Daten (Stash, zusätzliche Refs, weiterer Arbeitsbaum oder Änderungen) bleiben erhalten.",
+            exit_code=5,
+            result="preserved",
+        )
+
+
 def _validate_owned_placement(
     *,
     target: Path,
@@ -285,6 +334,7 @@ def _validate_owned_placement(
     except FetchError as exc:
         raise ModuleCommandError(f"Modul-Pin oder Repository stimmt nicht mit dem Receipt überein: {exc}",
                                  exit_code=5, result="preserved") from exc
+    _assert_no_local_git_state(target)
     return identity
 
 
@@ -294,7 +344,12 @@ def _workspace_locks(workspace: Path) -> list[Path]:
     except OSError as exc:
         raise ModuleCommandError(f"Workspace-Locks können nicht gelesen werden: {exc}", exit_code=6) from exc
     return sorted(
-        (path for path in entries if path.name.casefold().startswith("lock") and path.suffix.casefold() == ".txt"),
+        (
+            path for path in entries
+            if path.name.casefold() != START_LOCK.casefold()
+            and path.name.casefold().startswith("lock")
+            and path.suffix.casefold() == ".txt"
+        ),
         key=lambda item: item.name.casefold(),
     )
 
@@ -323,6 +378,53 @@ def _check_workspace_locks(workspace: Path) -> None:
         )
 
 
+def _check_start_lock_readonly(workspace: Path) -> None:
+    """Probe the lifecycle lock without creating or changing its lock file."""
+    lock_path = workspace / START_LOCK
+    try:
+        handle = lock_path.open("r+b")
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ModuleCommandError(f"Workspace-Start-Lock-Status ist unbestimmt: {exc}",
+                                 exit_code=6, result="blocked") from exc
+    locked = False
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            locked = True
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            locked = False
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            locked = False
+    except OSError as exc:
+        raise ModuleCommandError("Workspace ist durch einen laufenden up/start belegt oder der Lock-Status ist unbestimmt.",
+                                 exit_code=6, result="blocked") from exc
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        handle.close()
+
+
 def _catalog_entry(modules_catalog: Path, module_id: str) -> dict[str, Any]:
     if not _safe_catalog_id(module_id):
         raise ModuleCommandError("Ungültige Katalog-ID.", exit_code=2)
@@ -335,7 +437,7 @@ def _catalog_entry(modules_catalog: Path, module_id: str) -> dict[str, Any]:
         raise ModuleCommandError("Modulkatalog enthält keine Modulliste.", exit_code=3)
     matches = [row for row in rows if isinstance(row, dict) and row.get("id") == module_id]
     if len(matches) != 1:
-        raise ModuleCommandError(f"Katalog-ID ist nicht eindeutig im gepinnten Modulkatalog: {module_id}",
+        raise ModuleCommandError(f"Katalog-ID ist nicht eindeutig im Modulkatalog: {module_id}",
                                  exit_code=2)
     return matches[0]
 
@@ -359,6 +461,11 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str,
         reason = component.detail.get("reason", "Modul ist nicht aufgelöst.")
         raise ModuleCommandError(f"Modul kann nicht aufgelöst werden: {reason}", exit_code=3)
     detail = component.detail
+    if detail.get("resolved_source"):
+        raise ModuleCommandError(
+            "Lokale resolved_source-Katalogeinträge werden von diesem Befehl noch nicht unterstützt.",
+            exit_code=3,
+        )
     source_type = detail.get("source_type")
     if source_type != "git-repository":
         raise ModuleCommandError("Modulquelle ist nicht als gepinntes Git-Repository deklariert.", exit_code=3)
@@ -452,17 +559,17 @@ def _resolve_preview(
                         and receipt["repository"] == repository):
                     _validate_owned_placement(target=target, workspace=args.workspace, module_id=module_id,
                                               receipt=receipt)
-                    return _report(module_id, action, target, receipt_path, pin=pin, result="noop",
+                    return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="noop",
                                    env_required=_env_required(target, args.workspace),
                                    message="Modul ist bereits am selben Pin installiert."), 0
             raise ModuleCommandError("Ziel enthält fremde, unbekannte oder abweichende Inhalte; nichts wird geändert.",
                                      exit_code=5, result="preserved")
         except ModuleCommandError as exc:
-            return _report(module_id, action, target, receipt_path, pin=pin, result=exc.result,
+            return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result=exc.result,
                            message=str(exc), foreign_content=True), exc.exit_code
 
     if action == "remove":
-        return _report(module_id, action, target, receipt_path, pin=pin, result="noop",
+        return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="noop",
                        message="Zielverzeichnis ist nicht vorhanden."), 0
 
     component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
@@ -474,7 +581,7 @@ def _resolve_preview(
         reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
         raise ModuleCommandError(f"Vorschau konnte nicht verifiziert werden: {reason}", exit_code=3)
     return _report(
-        module_id, action, target, receipt_path, pin=pin, result="planned",
+        module_id, action, target, receipt_path, pin=pin, repository=repository, result="planned",
         changes=[{"kind": "directory", "path": str(target), "change": "create"}],
         message="Nur Vorschau; mit --apply wird das gepinnte Modul installiert.",
     ), 0
@@ -490,9 +597,11 @@ def _install_apply(
 ) -> tuple[dict[str, Any], int]:
     workspace = args.workspace
     modules_root = workspace / "modules"
+    _check_workspace_locks(workspace)
     if modules_root.exists() or modules_root.is_symlink():
         _unredirected_directory(modules_root)
     else:
+        _check_workspace_locks(workspace)
         modules_root.mkdir()
         _unredirected_directory(modules_root)
     prior_receipt = _read_receipt(receipt_path, module_id, f"modules/{module_id}")
@@ -510,63 +619,106 @@ def _install_apply(
         raise ModuleCommandError("Ziel enthält fremde, unbekannte oder abweichende Inhalte; nichts wird überschrieben.",
                                  exit_code=5, result="preserved")
 
+    _check_workspace_locks(workspace)
     stage_root = Path(tempfile.mkdtemp(prefix=".ocean-module-stage-", dir=modules_root))
     stage_identity = _unredirected_directory(stage_root)
-    promoted_identity: tuple[int, int] | None = None
     stage_target = stage_root / "modules" / module_id
+    module_identity: tuple[int, int] | None = None
+    tree_sha256: str | None = None
+    promoted = False
     try:
         component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
         resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
+        _check_workspace_locks(workspace)
         outcomes = plan_and_fetch([component], args.modules_catalog, stage_root, apply=True)
         outcome = outcomes[0] if outcomes else None
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
             reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)
-        if outcome.detail.get("sha") not in (None, pin) and outcome.detail.get("head") != pin:
+        if outcome.detail.get("sha") != pin or outcome.detail.get("head") != pin:
             raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3)
         _unredirected_directory(stage_target)
         _assert_tree_has_no_reparse_points(stage_target)
         verify_fetched_workspace_module(stage_target, stage_root, module_id, repository, pin)
         tree_sha256 = _tree_sha256(stage_target)
-        identity = _unredirected_directory(stage_target)
-        if identity is None:
+        module_identity = _unredirected_directory(stage_target)
+        if module_identity is None:
             raise ModuleCommandError("Temporäres Modulverzeichnis ist verschwunden.", exit_code=4)
         if target.exists() or target.is_symlink():
             raise ModuleCommandError("Ziel ist während der Installation entstanden; fremde Inhalte bleiben erhalten.",
                                      exit_code=5, result="preserved")
+        _check_workspace_locks(workspace)
+        # Capture the mkdtemp-owned checkout identity before os.replace; never
+        # authorize rollback with an identity observed after promotion.
         os.replace(stage_target, target)
-        promoted_identity = _unredirected_directory(target)
-        if promoted_identity != identity:
-            raise ModuleCommandError("Modulverzeichnis änderte sich während der atomaren Übernahme.", exit_code=7)
+        promoted = True
+        current_identity = _unredirected_directory(target)
+        if current_identity != module_identity:
+            raise ModuleCommandError(
+                f"Modulverzeichnis änderte sich während der Übernahme; nichts gelöscht. Fundort: {target}",
+                exit_code=5, result="preserved",
+            )
         verify_fetched_workspace_module(target, workspace, module_id, repository, pin)
         _assert_tree_has_no_reparse_points(target)
-        receipt = _receipt_payload(module_id, pin, repository, f"modules/{module_id}", identity, tree_sha256)
+        _assert_no_local_git_state(target)
+        _check_workspace_locks(workspace)
+        # mkdtemp created this staging root exclusively for this transaction;
+        # its original root identity is therefore sufficient for cleanup.
+        if _unredirected_directory(stage_root) != stage_identity:
+            raise ModuleCommandError(f"Staging-Verzeichnis änderte sich; Fundort: {stage_root}",
+                                     exit_code=8, result="preserved")
+        _check_workspace_locks(workspace)
+        force_rmtree(stage_root)
+        receipt = _receipt_payload(module_id, pin, repository, f"modules/{module_id}", module_identity, tree_sha256)
+        _check_workspace_locks(workspace)
         try:
-            _write_receipt(receipt_path, receipt)
+            _write_receipt(receipt_path, receipt, before_mutation=lambda: _check_workspace_locks(workspace))
         except OSError as exc:
             raise ModuleCommandError(f"Installations-Receipt konnte nicht geschrieben werden: {exc}", exit_code=4) from exc
         env_required = _env_required(target, workspace)
-        return _report(module_id, "install", target, receipt_path, pin=pin, result="installed",
+        return _report(module_id, "install", target, receipt_path, pin=pin, repository=repository, result="installed",
                        changes=[{"kind": "directory", "path": str(target), "change": "created"}],
                        env_required=env_required), 0
     except (ModuleCommandError, FetchError, OSError) as exc:
-        # Roll back only the exact checkout this transaction promoted.
-        if promoted_identity is not None:
+        # Roll back only the exact checkout staged before the atomic promotion.
+        if promoted and module_identity is not None:
             try:
+                _check_workspace_locks(workspace)
                 current = _unredirected_directory(target)
-                if current == promoted_identity:
-                    verify_fetched_workspace_module(target, workspace, module_id, repository, pin)
-                    if _tree_sha256(target) == tree_sha256:
-                        force_rmtree(target)
-            except (ModuleCommandError, FetchError, OSError):
-                pass  # The changed or unverifiable tree is preserved for inspection.
+                if current != module_identity:
+                    raise ModuleCommandError(
+                        f"Rollback verweigert: Identität weicht vom Staging-Verzeichnis ab. Fundort: {target}",
+                        exit_code=5, result="preserved",
+                    )
+                verify_fetched_workspace_module(target, workspace, module_id, repository, pin)
+                if tree_sha256 is None or _tree_sha256(target) != tree_sha256:
+                    raise ModuleCommandError(
+                        f"Rollback verweigert: Inhalt weicht ab. Fundort: {target}",
+                        exit_code=5, result="preserved",
+                    )
+                _check_workspace_locks(workspace)
+                force_rmtree(target)
+            except ModuleCommandError as rollback_error:
+                if rollback_error.result == "preserved":
+                    raise rollback_error from exc
+                if rollback_error.result == "blocked":
+                    raise ModuleCommandError(
+                        f"Rollback durch Workspace-Lock blockiert; Modul bleibt erhalten. Fundort: {target}",
+                        exit_code=8, result="preserved",
+                    ) from exc
+            except (FetchError, OSError) as rollback_error:
+                raise ModuleCommandError(
+                    f"Rollback fehlgeschlagen; Modul bleibt erhalten: {rollback_error}. Fundort: {target}",
+                    exit_code=8, result="preserved",
+                ) from exc
         if isinstance(exc, ModuleCommandError):
             raise
         raise ModuleCommandError(f"Installation fehlgeschlagen: {exc}", exit_code=4) from exc
     finally:
         try:
-            if _unredirected_directory(stage_root) == stage_identity:
+            if stage_root.exists() and _unredirected_directory(stage_root) == stage_identity:
+                _check_workspace_locks(workspace)
                 force_rmtree(stage_root)
         except (ModuleCommandError, OSError):
             pass
@@ -584,55 +736,81 @@ def _remove_apply(
     repository = receipt["repository"]
     _validate_owned_placement(target=target, workspace=workspace, module_id=module_id, receipt=receipt)
     modules_root = workspace / "modules"
+    _check_workspace_locks(workspace)
     quarantine = Path(tempfile.mkdtemp(prefix=".ocean-module-remove-", dir=modules_root))
     quarantine_identity = _unredirected_directory(quarantine)
     quarantine_target = quarantine / "modules" / module_id
+    _check_workspace_locks(workspace)
     (quarantine / "modules").mkdir()
     moved = False
-    receipt_written = False
     try:
         if target.exists() or target.is_symlink():
             _validate_owned_placement(target=target, workspace=workspace, module_id=module_id, receipt=receipt)
+            _check_workspace_locks(workspace)
             os.replace(target, quarantine_target)
             moved = True
-        _unredirected_directory(quarantine_target)
-        if _unredirected_directory(quarantine_target) != (
+        current_identity = _unredirected_directory(quarantine_target)
+        expected_identity = (
             receipt["placement_identity"]["device"], receipt["placement_identity"]["inode"]
-        ):
-            raise ModuleCommandError("Modul änderte sich während des Verschiebens; Inhalte bleiben erhalten.",
-                                     exit_code=5, result="preserved")
+        )
+        if current_identity != expected_identity:
+            raise ModuleCommandError(
+                f"Modul änderte seine Identität; Baum bleibt in Quarantäne. Fundort: {quarantine_target}",
+                exit_code=8, result="preserved", quarantine_path=quarantine_target,
+            )
         _assert_tree_has_no_reparse_points(quarantine_target)
         if _tree_sha256(quarantine_target) != receipt["tree_sha256"]:
-            raise ModuleCommandError("Modul änderte sich während des Verschiebens; Inhalte bleiben erhalten.",
-                                     exit_code=5, result="preserved")
+            raise ModuleCommandError(
+                f"Modulinhalt änderte sich; Baum bleibt in Quarantäne. Fundort: {quarantine_target}",
+                exit_code=8, result="preserved", quarantine_path=quarantine_target,
+            )
         verify_fetched_workspace_module(
             quarantine_target, quarantine, module_id, repository, pin,
         )
+        _assert_no_local_git_state(quarantine_target)
+        _check_workspace_locks(workspace)
+        try:
+            force_rmtree(quarantine_target)
+        except OSError as exc:
+            if quarantine_target.exists():
+                raise ModuleCommandError(
+                    f"Löschen fehlgeschlagen; Baum bleibt in Quarantäne: {exc}. Fundort: {quarantine_target}",
+                    exit_code=8, result="preserved", quarantine_path=quarantine_target,
+                ) from exc
+        if quarantine_target.exists():
+            raise ModuleCommandError(
+                f"Quarantänebaum wurde nicht vollständig gelöscht. Fundort: {quarantine_target}",
+                exit_code=8, result="preserved", quarantine_path=quarantine_target,
+            )
         removed = dict(receipt)
         removed.pop("content_hash", None)
         removed["result"] = "removed"
         removed["removed_at"] = _now()
         removed["content_hash"] = _canonical_hash(removed)
-        _write_receipt(receipt_path, removed)
-        receipt_written = True
-        force_rmtree(quarantine_target)
-        return _report(module_id, "remove", target, receipt_path, pin=pin, result="removed",
+        _check_workspace_locks(workspace)
+        _write_receipt(receipt_path, removed, before_mutation=lambda: _check_workspace_locks(workspace))
+        return _report(module_id, "remove", target, receipt_path, pin=pin, repository=repository, result="removed",
                        changes=[{"kind": "directory", "path": str(target), "change": "removed"}]), 0
     except (ModuleCommandError, FetchError, OSError) as exc:
-        if moved and quarantine_target.exists() and not target.exists():
-            try:
-                if _tree_sha256(quarantine_target) == receipt["tree_sha256"]:
-                    os.replace(quarantine_target, target)
-                    if receipt_written:
-                        _write_receipt(receipt_path, receipt)
-            except OSError:
-                pass
+        if moved and quarantine_target.exists():
+            if isinstance(exc, ModuleCommandError) and exc.quarantine_path is not None:
+                raise
+            if isinstance(exc, ModuleCommandError) and exc.result == "blocked":
+                raise ModuleCommandError(
+                    f"Entfernen durch Workspace-Lock blockiert; Baum bleibt in Quarantäne. Fundort: {quarantine_target}",
+                    exit_code=8, result="preserved", quarantine_path=quarantine_target,
+                ) from exc
+            raise ModuleCommandError(
+                f"Entfernen abgebrochen; Baum bleibt in Quarantäne. Fundort: {quarantine_target}",
+                exit_code=8, result="preserved", quarantine_path=quarantine_target,
+            ) from exc
         if isinstance(exc, ModuleCommandError):
             raise
         raise ModuleCommandError(f"Entfernen fehlgeschlagen: {exc}", exit_code=4) from exc
     finally:
         try:
             if not quarantine_target.exists() and _unredirected_directory(quarantine) == quarantine_identity:
+                _check_workspace_locks(workspace)
                 force_rmtree(quarantine)
         except (ModuleCommandError, OSError):
             pass
@@ -641,65 +819,97 @@ def _remove_apply(
 def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
     module_id = args.catalog_id
     action = args.module_action
-    workspace_path = Path(os.path.abspath(args.workspace))
+    workspace: Path | None = None
     safe_target_id = module_id if _safe_catalog_id(module_id) else "__invalid_catalog_id__"
-    target = workspace_path / "modules" / safe_target_id
-    receipt_path = workspace_path / RECEIPT_DIRNAME / f"{safe_target_id}.json"
+    target: Path | None = None
+    receipt_path: Path | None = None
+    pin: str | None = None
+    repository: str | None = None
     try:
         if action not in {"install", "remove"}:
             raise ModuleCommandError("Aktion muss install oder remove sein.", exit_code=2)
         if not _safe_catalog_id(module_id):
             raise ModuleCommandError("Ungültige Katalog-ID.", exit_code=2)
-        workspace = workspace_path
-        _assert_directory_chain(workspace)
-        modules_root = workspace / "modules"
-        _unredirected_directory(modules_root, allow_missing=True)
-        receipt_root = workspace / RECEIPT_DIRNAME
-        _unredirected_directory(receipt_root, allow_missing=True)
-        if target.exists() or target.is_symlink():
-            if target.is_symlink():
-                raise ModuleCommandError("Modulziel ist ein Symlink oder Reparse-Point.", exit_code=7)
-            _unredirected_directory(target)
-        entry, pin, repository, _bindings = _verify_inputs(args, module_id)
-        _check_workspace_locks(workspace)
-        receipt = _read_receipt(receipt_path, module_id, f"modules/{module_id}")
-        if action == "remove":
-            if not (target.exists() or target.is_symlink()):
-                if receipt is not None and receipt.get("result") == "removed":
+
+        # Resolve exactly once; every later lock, staging, quarantine, receipt,
+        # and report path is derived from this canonical workspace.
+        workspace = _resolve_workspace_once(args.workspace)
+        args.workspace = workspace
+        target = workspace / "modules" / safe_target_id
+        receipt_path = workspace / RECEIPT_DIRNAME / f"{safe_target_id}.json"
+
+        def prepare() -> dict[str, Any] | None:
+            nonlocal pin, repository
+            _assert_resolved_workspace(workspace)
+            _check_workspace_locks(workspace)
+            modules_root = workspace / "modules"
+            receipt_root = workspace / RECEIPT_DIRNAME
+            _unredirected_directory(modules_root, allow_missing=True)
+            _unredirected_directory(receipt_root, allow_missing=True)
+            if target.exists() or target.is_symlink():
+                if target.is_symlink():
+                    raise ModuleCommandError("Modulziel ist ein Symlink oder Reparse-Point.", exit_code=7)
+                _unredirected_directory(target)
+            _entry, pin, repository, _bindings = _verify_inputs(args, module_id)
+            _check_workspace_locks(workspace)
+            return _read_receipt(receipt_path, module_id, f"modules/{module_id}")
+
+        def run_prepared(receipt: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
+            assert target is not None and receipt_path is not None and workspace is not None
+            assert pin is not None and repository is not None
+            if action == "remove":
+                if not (target.exists() or target.is_symlink()):
+                    if receipt is not None and receipt.get("result") == "removed":
+                        return _report(module_id, action, target, receipt_path, pin=receipt["pin"]["value"],
+                                       repository=receipt["repository"], result="noop",
+                                       message="Modul wurde bereits entfernt."), 0
+                    return _report(module_id, action, target, receipt_path, pin=pin, repository=repository,
+                                   result="noop", message="Zielverzeichnis ist nicht vorhanden."), 0
+                if receipt is None or receipt.get("result") != "installed":
+                    return _report(module_id, action, target, receipt_path, pin=pin, repository=repository,
+                                   result="preserved", message="Kein gültiges eigenes Receipt; Inhalte bleiben erhalten.",
+                                   foreign_content=True), 5
+                _validate_owned_placement(target=target, workspace=workspace, module_id=module_id, receipt=receipt)
+                if not args.apply:
+                    _check_workspace_locks(workspace)
+                    _check_start_lock_readonly(workspace)
                     return _report(module_id, action, target, receipt_path, pin=receipt["pin"]["value"],
-                                   result="noop", message="Modul wurde bereits entfernt."), 0
-                return _report(module_id, action, target, receipt_path, pin=pin, result="noop",
-                               message="Zielverzeichnis ist nicht vorhanden."), 0
-            if receipt is None or receipt.get("result") != "installed":
-                return _report(module_id, action, target, receipt_path, pin=pin, result="preserved",
-                               message="Kein gültiges eigenes Receipt; Inhalte bleiben erhalten.",
-                               foreign_content=True), 5
-            if _validate_owned_placement(target=target, workspace=workspace, module_id=module_id,
-                                         receipt=receipt) is None:
-                raise ModuleCommandError("Eigenes Placement konnte nicht bestätigt werden.", exit_code=5,
-                                         result="preserved")
+                                   repository=receipt["repository"], result="planned",
+                                   changes=[{"kind": "directory", "path": str(target), "change": "remove"}]), 0
+                return _remove_apply(args, module_id, target, receipt_path, receipt)
+
+            if not (target.exists() or target.is_symlink()):
+                _unredirected_directory(workspace / "modules", allow_missing=True)
             if not args.apply:
-                return _report(module_id, action, target, receipt_path, pin=receipt["pin"]["value"],
-                               result="planned", changes=[{"kind": "directory", "path": str(target),
-                                                           "change": "remove"}]), 0
+                report, code = _resolve_preview(args, module_id, action, target, receipt_path, pin, repository)
+                _check_workspace_locks(workspace)
+                _check_start_lock_readonly(workspace)
+                return report, code
+            return _install_apply(args, module_id, target, receipt_path, pin, repository)
+
+        if args.apply:
+            # The lifecycle lock is held from the first workspace check through
+            # placement/removal and the final receipt write.
             with _module_write_lock(workspace):
                 _check_workspace_locks(workspace)
-                report, code = _remove_apply(args, module_id, target, receipt_path, receipt)
-                return report, code
+                receipt = prepare()
+                _check_workspace_locks(workspace)
+                return run_prepared(receipt)
 
-        if not (target.exists() or target.is_symlink()):
-            _unredirected_directory(workspace / "modules", allow_missing=True)
-        if not args.apply:
-            return _resolve_preview(args, module_id, action, target, receipt_path, pin, repository)
-        with _module_write_lock(workspace):
-            _check_workspace_locks(workspace)
-            report, code = _install_apply(args, module_id, target, receipt_path, pin, repository)
-            return report, code
+        # Preview observes both lock mechanisms without creating or changing files.
+        _assert_resolved_workspace(workspace)
+        _check_workspace_locks(workspace)
+        _check_start_lock_readonly(workspace)
+        receipt = prepare()
+        _check_workspace_locks(workspace)
+        _check_start_lock_readonly(workspace)
+        return run_prepared(receipt)
     except ModuleCommandError as exc:
-        return _report(module_id, action, target, receipt_path, pin=locals().get("pin"), result=exc.result,
-                       message=str(exc), foreign_content=exc.result == "preserved"), exc.exit_code
+        return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result=exc.result,
+                       message=str(exc), foreign_content=exc.result == "preserved",
+                       quarantine_path=exc.quarantine_path), exc.exit_code
     except Exception as exc:
-        return _report(module_id, action, target, receipt_path, pin=locals().get("pin"), result="failed",
+        return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="failed",
                        message=f"Modulaktion fail-closed abgebrochen: {type(exc).__name__}: {exc}"), 4
 
 
