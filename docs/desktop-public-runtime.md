@@ -42,6 +42,37 @@ einem neuen Laufzeitordner. Die Datenbank liegt dauerhaft im Workspace. Der
 Workspace ist an den Paketindex gebunden. Ein anderer Index benötigt einen
 eigenen Workspace, bis ein geprüfter öffentlicher Updatepfad vorliegt.
 
-Die Vorbereitung liefert Backend und öffentliche Artefaktkomposition. Die
-Assembly des Desktop-Frontends, MSIX-Signierung, Installation des signierten
-Pakets und Store-Veröffentlichung gehören zur separaten Desktop-Auslieferung.
+## Unsigniertes MSIX bauen
+
+Der Build benötigt vier Eingaben:
+
+- die gebaute Windows-Shell mit `AppxManifest.xml` und den dort genannten
+  PNG-Dateien unter `Assets/`,
+- den vorbereiteten Ordner `ocean-runtime` mit Interpreter, Abhängigkeiten und
+  den Artefakten aus der Tabelle oben,
+- ein Dateiinventar, dessen SHA-256 aus einem separaten vertrauenswürdigen
+  Build-Eingang kommt,
+- `MakeAppx.exe` aus dem Windows SDK.
+
+Das Inventar hat das Schema `mile201.desktop-msix-inputs.v1` und die Felder
+`architecture` (`x86`, `x64` oder `arm64`) und `files`. `files` ordnet jedem
+Paketpfad seinen SHA-256 zu. Nur die dort genannten Dateien gelangen ins Paket.
+
+```powershell
+python -m tools.package_desktop_runtime `
+  --resources C:\build\ocean-runtime --public-runtime-sha256 $indexHash `
+  --msix-shell-root C:\build\shell --msix-inventory C:\build\msix-inputs.json `
+  --msix-inventory-sha256 $inventoryHash --makeappx $makeAppxExe `
+  --msix-output C:\build\mile201.msix
+```
+
+Der Build bricht ab, wenn eine Datei nicht zum Inventar passt, ein Modul unter
+`site-packages/tools` aus einer anderen Version dieses Repositorys stammt, eine
+EXE oder DLL eine andere Architektur hat oder der eingebettete Python-Suchpfad
+aus dem Paket herausführt. Danach vergleicht er jede Datei im fertigen Paket
+mit dem Inventar.
+
+Ob die Shell mit dem Feature `windows-integrated-runtime` gebaut wurde, prüft
+dieser Schritt nicht. Das Paket ist unsigniert und lässt sich so nicht
+installieren. Signierung, Installation und Store-Einreichung sind eigene
+Schritte.

@@ -435,8 +435,26 @@ def main() -> int:
         help="GUI-Referenzklon für ZIP-Pakete ohne gebündeltes GUI-Git-Repository oder privaten GUI-Pin.",
     )
     parser.add_argument("--public-runtime-sha256", help="Externer SHA-256-Pin für den öffentlichen Desktop-Index")
+    parser.add_argument("--msix-shell-root", type=Path, help="Quellordner mit AppxManifest, Shell-EXE und Assets")
+    parser.add_argument("--msix-inventory", type=Path, help="Dateiinventar des unsignierten MSIX")
+    parser.add_argument("--msix-inventory-sha256", help="Externer SHA-256-Pin für das MSIX-Dateiinventar")
+    parser.add_argument("--makeappx", type=Path, help="Absoluter Pfad zu MakeAppx.exe aus dem Windows SDK")
+    parser.add_argument("--msix-output", type=Path, help="Neue absolute .msix-Ausgabedatei")
     args = parser.parse_args()
+    msix_options = (args.msix_shell_root, args.msix_inventory, args.msix_inventory_sha256,
+                    args.makeappx, args.msix_output)
     try:
+        if any(value is not None for value in msix_options):
+            if not all(msix_options) or args.public_runtime_sha256 is None:
+                parser.error("Der MSIX-Bau benötigt alle MSIX-Optionen und --public-runtime-sha256.")
+            from tools.desktop_msix import assemble_public_msix
+
+            print(json.dumps(assemble_public_msix(
+                resources=args.resources, public_index_sha256=args.public_runtime_sha256,
+                shell_root=args.msix_shell_root, inventory=args.msix_inventory,
+                inventory_sha256=args.msix_inventory_sha256, makeappx=args.makeappx, output=args.msix_output,
+            )))
+            return 0
         if args.public_runtime_sha256 is not None:
             print(json.dumps(prepare_public_resources(args.resources, index_sha256=args.public_runtime_sha256)))
             return 0
