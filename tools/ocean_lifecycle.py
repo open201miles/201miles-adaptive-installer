@@ -1601,8 +1601,9 @@ def _chat_settings(base_url: Any, model: Any) -> dict[str, str]:
     try:
         url = urlsplit(base_url)
         valid = (
-            url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost", "::1") and bool(url.port)
-            and url.path == "/v1" and not (url.username or url.password or url.query or url.fragment)
+            url.scheme == "http" and url.hostname in ("127.0.0.1", "::1") and bool(url.port)
+            and url.path == "/v1" and url.username is None and url.password is None
+            and not (url.query or url.fragment)
             and not any(char.isspace() for char in base_url)
         )
     except (AttributeError, TypeError, ValueError):

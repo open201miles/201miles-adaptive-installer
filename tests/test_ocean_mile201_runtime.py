@@ -191,6 +191,8 @@ def test_a_running_host_keeps_its_chat_settings(installed):
     {"chat_model": "m", "chat_base_url": "http://127.0.0.1:11434"},
     {"chat_model": "m", "chat_base_url": "http://user:pw@127.0.0.1:11434/v1"},
     {"chat_model": "m", "chat_base_url": "http://127.0.0.1:99999/v1"},
+    {"chat_model": "m", "chat_base_url": "http://localhost:11434/v1"},
+    {"chat_model": "m", "chat_base_url": "http://@127.0.0.1:11434/v1"},
     {"chat_model": " "},
     {"chat_model": "a\nb"},
     {"chat_base_url": "http://127.0.0.1:11434/v1"},
