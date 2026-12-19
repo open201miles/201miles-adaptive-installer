@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-19
+
+### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
+
+- Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.
+- Ein Skill-Register, das Git für Windows mit CRLF auscheckt, wird angenommen, wenn es mit LF-Zeilenenden zu seiner Prüfsumme passt. Jede andere Abweichung stoppt `plan` und `up` weiterhin.
+- Die README nennt die vollständigen Befehle samt den nötigen Commits und dem GUI-Archiv.
+
 ## Unreleased — 2026-12-12
 
 ### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host

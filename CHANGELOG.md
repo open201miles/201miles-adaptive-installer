@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — 2026-12-19
+
+### Fixed: the public quickstart works as documented
+
+- New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.
+- A Skills Registry checked out by Git for Windows (CRLF) is accepted if it matches its pin with LF line ends. Any other difference still stops `plan` and `up`.
+- README names the complete commands, including the commits to check out and the GUI archive.
+
 ## Unreleased — 2026-12-12
 
 ### Added: `ocean env`, a hash-locked Python environment for the host

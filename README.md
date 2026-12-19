@@ -406,12 +406,38 @@ requires `cryptography>=41`.
 
 The public `marker` bundle from [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) is the available public route. The five bundles listed as Ring 1 members in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) remain blocked: their manifests are described here as private drafts, and their hashes differ from the pins. `marker` is not listed as a Ring 1 member in that skeleton.
 
-Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+Python 3.12 and Git are required for this route. Run all commands in the directory of this repository. First get the recipe and the skills registry next to it, at exactly the commits named in [`architecture/marker.source-pins.v1.json`](architecture/marker.source-pins.v1.json):
 
 ```bash
-python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
+git clone https://github.com/open201miles/201miles-bundles.git ../bundles
+git -C ../bundles checkout a237b4655fbfe4aae66bb031cea9c9609c37f092
+git clone https://github.com/open201miles/skills.git ../skills
+git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
+```
+
+Download the [GUI archive v0.2.44](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.44/ellmos-system-gui-0.2.44-96d5f0e6088f.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
+
+```bash
+python ocean.py plan --bundles-root ../bundles \
+  --system-manifest ../bundles/marker/system.v1.json \
+  --modules-catalog ../bundles/marker/modules.catalog.json \
+  --component-bindings ../bundles/marker/component-bindings.json \
+  --skills-registry ../skills/registry/components.json \
+  --source-pins architecture/marker.source-pins.v1.json \
+  --gui-archive ../ellmos-system-gui-0.2.44-96d5f0e6088f.zip \
+  --gui-source-commit 96d5f0e6088f23df163b7524c31bf659ffc9b4fa \
+  --gui-archive-sha256 a1223e9a9965c70dd6d2dae7636a54644c1b289948af8c2903e864d1cc0caf09 \
+  --workspace ../mile201-workspace
+```
+
+Before the first `up`, the plan lists the components as missing because nothing has been downloaded yet.
+
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+
+```bash
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
-python ocean.py start --workspace <workspace>
+python ocean.py start --workspace ../mile201-workspace
 ```
 
 `plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
