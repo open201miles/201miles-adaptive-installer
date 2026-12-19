@@ -7,6 +7,11 @@
 - `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.
 - Die Wahl steht in `<workspace>/mile201.chat.json` und gilt für jeden späteren Start. Erlaubt sind nur lokale Adressen; ein laufender Host behält seine Einstellung.
 
+### Neu: Reservierungsverlauf einer Aufgabe
+
+- `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).
+- Die Antwort wird Feld für Feld geprüft. Unbekannte Felder, Einträge einer anderen Aufgabe oder eine fehlende Quelle führen zu 503, nie zu einer unvollständigen Liste; Abfrageparameter werden mit 422 abgelehnt.
+
 ## Unreleased — 2026-12-12
 
 ### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host
