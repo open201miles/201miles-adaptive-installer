@@ -68,6 +68,8 @@ OCEAN_OPERATOR_CONFIG = "unified-gui.config.json"
 JSON_READ_ATTEMPTS = 20
 JSON_READ_RETRY_SECONDS = 0.05
 MILE201_REPOSITORY = "https://github.com/open201miles/mile201"
+MILE201_CHAT_CONFIG = "mile201.chat.json"
+DEFAULT_CHAT_BASE_URL = "http://127.0.0.1:11434/v1"  # Ollama
 
 
 class LifecycleError(RuntimeError):
@@ -1594,6 +1596,35 @@ def _host_python(workspace: Path) -> Path:
     return workspace_python(workspace) or Path(sys.executable).absolute()
 
 
+def _chat_settings(base_url: Any, model: Any) -> dict[str, str]:
+    """Apply the host's own rules early, so a typo is not reported as a failed start."""
+    try:
+        url = urlsplit(base_url)
+        valid = (
+            url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost", "::1") and bool(url.port)
+            and url.path == "/v1" and not (url.username or url.password or url.query or url.fragment)
+            and not any(char.isspace() for char in base_url)
+        )
+    except (AttributeError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise LifecycleError(
+            f"Die Chat-Adresse muss ein lokaler Modelldienst sein, zum Beispiel {DEFAULT_CHAT_BASE_URL}.", exit_code=2
+        )
+    if not isinstance(model, str) or model != model.strip() or not 0 < len(model) <= 200 or not model.isprintable():
+        raise LifecycleError("Das Chat-Modell braucht einen Namen mit 1 bis 200 Zeichen.", exit_code=2)
+    return {"base_url": base_url, "model": model}
+
+
+def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
+    path = workspace / MILE201_CHAT_CONFIG
+    saved = _read_json(path, missing={})
+    if not saved:
+        return None
+    _workspace_owned_path(workspace, path.parent.resolve() / path.name, "mile201-Chat-Einstellung")
+    return _chat_settings(saved.get("base_url"), saved.get("model"))
+
+
 def _mile201_runtime_spec(
     provider: RuntimeProvider, components: list[dict[str, Any]], workspace: Path, host: str, port: int,
 ) -> dict[str, Any]:
@@ -1635,6 +1666,8 @@ def _mile201_runtime_spec(
     if not entrypoint.is_file():
         raise LifecycleError("Im gebundenen mile201-Quellbaum fehlt der Python-Modul-Einstieg.")
     gui_args = _mile201_gui_arguments(components, workspace_root)
+    if chat := _saved_chat_settings(workspace_root):
+        gui_args += [f"--gui-chat-base-url={chat['base_url']}", f"--gui-chat-model={chat['model']}"]
 
     state = workspace_root / "state"
     database = state / "mile201.db"
@@ -2283,9 +2316,14 @@ def start_installed_runtime(
     host: str | None = None,
     port: int | None = None,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
+    chat_model: str | None = None,
+    chat_base_url: str | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
-    return _start_installed_runtime_impl(workspace, host=host, port=port, health_timeout=health_timeout)
+    return _start_installed_runtime_impl(
+        workspace, host=host, port=port, health_timeout=health_timeout,
+        chat_model=chat_model, chat_base_url=chat_base_url,
+    )
 
 
 def _start_installed_runtime_locked(
@@ -2307,6 +2345,8 @@ def _start_installed_runtime_impl(
     host: str | None = None,
     port: int | None = None,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
+    chat_model: str | None = None,
+    chat_base_url: str | None = None,
     _lock_owned: bool = False,
 ) -> dict[str, Any]:
     """Shared start logic; update transactions may already hold the workspace lock."""
@@ -2345,7 +2385,23 @@ def _start_installed_runtime_impl(
     if not 1 <= selected_port <= 65535:
         raise LifecycleError(f"Ungültiger mile201-Port: {selected_port}", exit_code=2)
 
+    new_chat = None
+    if chat_model is not None or chat_base_url is not None:
+        if select_runtime_provider(components).id != "mile201":
+            raise LifecycleError("Die Chat-Einstellung gibt es nur für den mile201-Host.", exit_code=2)
+        saved = _saved_chat_settings(workspace) or {}
+        new_chat = _chat_settings(
+            chat_base_url if chat_base_url is not None else saved.get("base_url", DEFAULT_CHAT_BASE_URL),
+            chat_model if chat_model is not None else saved.get("model"),
+        )
+        if new_chat == saved:
+            new_chat = None
+
     live = status_for_workspace(workspace)
+    if new_chat is not None:
+        if live["runtime"]["control"] == "running":
+            raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
+        _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
         current_url = str(live["runtime"].get("url") or "")
         expected_base = f"http://{selected_host}:{selected_port}"

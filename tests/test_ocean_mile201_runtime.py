@@ -140,6 +140,69 @@ def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credential
     assert "must-not-be-inherited" not in env.values()
 
 
+@pytest.fixture
+def installed(runtime, monkeypatch):
+    """An installed, stopped workspace whose start only records the built launch command."""
+    workspace, component = runtime
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    (workspace / "sovereign.manifest.json").write_text("{}", encoding="utf-8")
+    (workspace / lifecycle.INSTALL_STATE).write_text(json.dumps({
+        "schema": "ellmos.open-ocean-install-state.v1", "plan": {"transaction": {"components": [component]}},
+    }), encoding="utf-8")
+    (workspace / lifecycle.RUNTIME_SPEC).write_text(
+        json.dumps({"bind": {"host": "127.0.0.1", "port": 8765}}), encoding="utf-8")
+    live = {"control": "stopped", "health": "unavailable", "id": "mile201", "url": "http://127.0.0.1:8765"}
+    commands = []
+
+    def fake_start(_provider, _components, _workspace, _manifest, **_options):
+        commands.append(build_spec(runtime)["command"])
+        return {"status": "running", "runtime_url": live["url"], "instance_id": "test"}
+
+    monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
+    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    return workspace, live, commands
+
+
+def test_start_saves_the_chat_model_for_every_later_start(installed):
+    workspace, _live, commands = installed
+    lifecycle.start_installed_runtime(workspace)
+    assert not any(arg.startswith("--gui-chat") for arg in commands[-1])
+    lifecycle.start_installed_runtime(workspace, chat_model="qwen3.8:27b")
+    expected = ["--gui-chat-base-url=http://127.0.0.1:11434/v1", "--gui-chat-model=qwen3.8:27b"]
+    assert [arg for arg in commands[-1] if arg.startswith("--gui-chat")] == expected
+    lifecycle.start_installed_runtime(workspace)
+    assert [arg for arg in commands[-1] if arg.startswith("--gui-chat")] == expected
+    lifecycle.start_installed_runtime(workspace, chat_base_url="http://127.0.0.1:1234/v1")
+    assert commands[-1][-2:] == ["--gui-chat-base-url=http://127.0.0.1:1234/v1", "--gui-chat-model=qwen3.8:27b"]
+
+
+def test_a_running_host_keeps_its_chat_settings(installed):
+    workspace, live, _commands = installed
+    lifecycle.start_installed_runtime(workspace, chat_model="one")
+    live.update(control="running", health="ok")
+    assert lifecycle.start_installed_runtime(workspace, chat_model="one")["reused"] is True
+    with pytest.raises(lifecycle.LifecycleError, match="ocean down"):
+        lifecycle.start_installed_runtime(workspace, chat_model="two")
+    assert json.loads((workspace / lifecycle.MILE201_CHAT_CONFIG).read_text(encoding="utf-8"))["model"] == "one"
+
+
+@pytest.mark.parametrize("settings", [
+    {"chat_model": "m", "chat_base_url": "https://api.example.com/v1"},
+    {"chat_model": "m", "chat_base_url": "http://127.0.0.1:11434"},
+    {"chat_model": "m", "chat_base_url": "http://user:pw@127.0.0.1:11434/v1"},
+    {"chat_model": "m", "chat_base_url": "http://127.0.0.1:99999/v1"},
+    {"chat_model": " "},
+    {"chat_model": "a\nb"},
+    {"chat_base_url": "http://127.0.0.1:11434/v1"},
+])
+def test_invalid_chat_settings_are_refused_before_writing(installed, settings):
+    workspace, _live, commands = installed
+    with pytest.raises(lifecycle.LifecycleError) as caught:
+        lifecycle.start_installed_runtime(workspace, **settings)
+    assert caught.value.exit_code == 2
+    assert not commands and not (workspace / lifecycle.MILE201_CHAT_CONFIG).exists()
+
+
 def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
     with pytest.raises(lifecycle.LifecycleError, match="127.0.0.1"):
         build_spec(runtime, host="0.0.0.0")

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-19
+
+### Neu: Chat-Modell beim Start wählen
+
+- `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.
+- Die Wahl steht in `<workspace>/mile201.chat.json` und gilt für jeden späteren Start. Erlaubt sind nur lokale Adressen; ein laufender Host behält seine Einstellung.
+
 ## Unreleased — 2026-12-12
 
 ### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host

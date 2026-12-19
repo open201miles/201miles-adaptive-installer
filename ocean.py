@@ -173,6 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="siehe 'ocean up --health-timeout'",
     )
     start.add_argument("--json", action="store_true")
+    start.add_argument("--chat-model", help="lokales Modell für den Chat der Oberfläche; bleibt im Workspace gespeichert")
+    start.add_argument("--chat-base-url",
+                       help="lokaler Modelldienst mit OpenAI-kompatibler /v1-Schnittstelle (Standard: Ollama)")
     start.add_argument("--manifest", action="append", default=[], help="roles[]-Modulmanifest; wiederholbar")
     start.add_argument("--provider", help="Anbieter für den Rollenstart")
     start.add_argument("--model", default="", help="optionales Modell nur für diesen Rollenstart")
@@ -700,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
                 host=args.host,
                 port=args.port,
                 health_timeout=args.health_timeout,
+                chat_model=args.chat_model,
+                chat_base_url=args.chat_base_url,
             )
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
