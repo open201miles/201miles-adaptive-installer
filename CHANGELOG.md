@@ -2,6 +2,14 @@
 
 ## Unreleased — 2026-12-19
 
+### Added: `ocean update`
+
+- `ocean update` moves an existing mile201 workspace to another recipe. Until now `plan` and `up` stopped with exit code 4, and only a new workspace could use a new recipe.
+- The new version is downloaded and checked next to the workspace while the old host runs. Then the host stops, the modules are switched, the Python environment is rebuilt from the new lock and the new host starts on the same port. Database, paired devices, tasks and `mile201.chat.json` stay.
+- If a step fails, the old version and its data are restored and started (exit code 4). After an interruption the next `start`, `up` or `update --apply` cleans up.
+- Changed or foreign content in `modules/` is refused, never overwritten. The replaced version stays in `<workspace>/.mile201-updates/.previous-generations`.
+- `plan` and `up` with another recipe on an existing workspace now name the situation and the command, followed by the failed components only instead of the whole plan.
+
 ### Added: lease history of a task
 
 - `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).

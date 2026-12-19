@@ -448,6 +448,21 @@ If mile201 is already running, stop it with `ocean down` before you choose anoth
 python ocean.py start --workspace <workspace> --chat-model <model-name>
 ```
 
+To move an existing workspace to another recipe, use `ocean update`. Check out the new recipe, then run it with the
+options of `plan`, the same `--workspace`, and the new lock if you created the environment with `ocean env`:
+
+```bash
+python ocean.py update <options of plan, with the new recipe> \
+  --lock ../bundles/marker/python-lock.txt --lock-sha256 <sha256 of the new lock>
+```
+
+Without `--apply` it only lists the modules that would change. With `--apply` it downloads and checks the new version while
+the old one keeps running, stops the host, switches, rebuilds the Python environment and starts the new version on the same
+port. The database, paired devices, tasks and `mile201.chat.json` stay. If a step fails, the old version with its data runs
+again and the command exits with code 4; an interrupted update is cleaned up by the next `ocean start`, `ocean up` or
+`ocean update --apply`. Changed or foreign content in `modules/` stops the update before anything changes. The replaced
+version, including a copy of the database, stays in `<workspace>/.mile201-updates/.previous-generations`; you can delete it.
+
 `plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
@@ -488,8 +503,7 @@ of the recorded placements. `start`, `status` and `down` manage that workspace's
 The separate `tools/ocean_dev.py --rollback LOG` operation uses an activation receipt to reverse
 recorded changes. The public CLI has no general uninstall or guided onboarding command.
 
-Native mile201 updates have been tested in isolated development workspaces. That update path
-is pending public integration. See the [CLI reference](docs/api/cli-reference.md) for the
+`update` moves an existing mile201 workspace to another recipe and keeps its data. See the [CLI reference](docs/api/cli-reference.md) for the
 commands in the public source.
 
 
@@ -506,7 +520,7 @@ without echo and never passed as process arguments (`--password-stdin` for autom
 ## What is in the repository
 
 ```
-ocean.py                        user-facing lifecycle CLI (17 commands: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        user-facing lifecycle CLI (18 commands: plan/env/up/update/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  single entry point: Resolve -> Verify -> Fetch/Place -> Activate,
                                 dry-run by default, --apply for real writes, --rollback

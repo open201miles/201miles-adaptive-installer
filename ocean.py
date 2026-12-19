@@ -158,6 +158,16 @@ def build_parser() -> argparse.ArgumentParser:
             "ein belasteter Host kann laenger brauchen, ohne dass der Start wirklich haengt)"
         ),
     )
+    update = commands.add_parser(
+        "update", help="vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen)",
+    )
+    _add_composition_arguments(update)
+    update.add_argument("--lock", type=Path, help="Lock-Datei des neuen Rezepts; Pflicht, wenn 'ocean env' benutzt wurde")
+    update.add_argument("--lock-sha256", help="erwarteter SHA-256 der Lock-Datei")
+    update.add_argument("--python", type=Path, help="Interpreter für die neue Umgebung (Standard: der bisherige)")
+    update.add_argument("--wheelhouse", type=Path, help="Wheels nur aus diesem Ordner installieren, ohne Netzwerk")
+    update.add_argument("--health-timeout", type=float, default=DEFAULT_HEALTH_TIMEOUT, help="siehe 'ocean up --health-timeout'")
+    update.add_argument("--apply", action="store_true", help="laden, prüfen, Host kurz stoppen, austauschen und starten")
     start = commands.add_parser(
         "start",
         help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
@@ -619,6 +629,27 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
         print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        return 0
+    if args.command == "update":
+        from tools.mile201_update import update_from_paths
+
+        try:
+            report = update_from_paths(**{
+                name: value for name, value in vars(args).items() if name not in {"command", "json"}
+            })
+        except LifecycleError as exc:
+            print(str(exc), file=sys.stderr)
+            return exc.exit_code
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        elif report["status"] == "planned":
+            print(f"Update geplant, geänderte Module: {', '.join(report['changed']) or 'keine'}. Zum Ausführen: --apply.")
+        elif report["status"] == "updated":
+            print(f"mile201 ist aktualisiert und läuft: {report['runtime']['url']}")
+        if report["status"] == "rolled-back":
+            print(f"Update fehlgeschlagen: {report['update_error']}", file=sys.stderr)
+            print(f"Der bisherige Stand läuft wieder: {report['runtime']['url']}", file=sys.stderr)
+            return 4
         return 0
     if args.command == "env":
         try:

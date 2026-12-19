@@ -450,6 +450,23 @@ nur lokale Adressen. Läuft mile201 schon, beende es vor einer neuen Wahl mit `o
 python ocean.py start --workspace <workspace> --chat-model <modellname>
 ```
 
+Einen bestehenden Arbeitsordner bringst du mit `ocean update` auf ein anderes Rezept. Checke das neue Rezept aus und rufe
+den Befehl mit den Optionen von `plan` und demselben `--workspace` auf, dazu mit dem neuen Lock, wenn du die Umgebung mit
+`ocean env` angelegt hast:
+
+```bash
+python ocean.py update <Optionen von plan, mit dem neuen Rezept> \
+  --lock ../bundles/marker/python-lock.txt --lock-sha256 <sha256 des neuen Locks>
+```
+
+Ohne `--apply` nennt der Befehl nur die Module, die sich ändern würden. Mit `--apply` lädt und prüft er die neue Version,
+während die alte weiterläuft, stoppt dann den Host, tauscht aus, baut die Python-Umgebung neu und startet die neue Version
+auf demselben Port. Datenbank, gekoppelte Geräte, Aufgaben und `mile201.chat.json` bleiben erhalten. Scheitert ein Schritt,
+läuft die alte Version mit ihren Daten wieder und der Befehl endet mit Code 4; nach einem unterbrochenen Update räumt der
+nächste Aufruf von `ocean start`, `ocean up` oder `ocean update --apply` auf. Veränderter oder fremder Inhalt in `modules/`
+stoppt das Update, bevor sich etwas ändert. Die ersetzte Version samt einer Kopie der Datenbank bleibt in
+`<workspace>/.mile201-updates/.previous-generations`; du kannst sie löschen.
+
 `plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
@@ -495,8 +512,7 @@ und erhält Dateien und Daten. Der separate Befehl `tools/ocean_dev.py --rollbac
 protokollierte Änderungen anhand des Aktivierungsbelegs rückgängig. Einen allgemeinen
 Deinstallationsbefehl oder eine geführte Einrichtung bietet die öffentliche CLI derzeit nicht.
 
-Native mile201-Updates wurden in isolierten Entwicklungsumgebungen erprobt. Die öffentliche
-Integration des Updatepfads steht noch aus. Die [CLI-Referenz](docs/api/cli-reference.md)
+`update` bringt einen bestehenden mile201-Arbeitsordner auf ein anderes Rezept und behält seine Daten. Die [CLI-Referenz](docs/api/cli-reference.md)
 führt die Befehle des öffentlichen Quellcodes auf.
 
 Alle Argumente zeigt `python ocean.py --help` samt Unterbefehls-Hilfe. Passwörter werden ohne
@@ -507,7 +523,7 @@ Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für A
 ## Was im Repository liegt
 
 ```
-ocean.py                        Lebenszyklus-CLI (17 Befehle: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        Lebenszyklus-CLI (18 Befehle: plan/env/up/update/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
 tools/
   ocean_dev.py                  ein Einstiegspunkt: Resolve -> Verify -> Fetch/Place -> Activate,
                                 standardmäßig Probelauf, --apply für echte Schreibzugriffe, --rollback

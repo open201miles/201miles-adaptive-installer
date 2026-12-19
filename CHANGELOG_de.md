@@ -2,6 +2,14 @@
 
 ## Unreleased — 2026-12-19
 
+### Neu: `ocean update`
+
+- `ocean update` bringt einen bestehenden mile201-Arbeitsordner auf ein anderes Rezept. Bisher endeten `plan` und `up` dabei mit Code 4, ein neues Rezept ging nur mit einem neuen Arbeitsordner.
+- Die neue Version wird neben dem Arbeitsordner geladen und geprüft, während der alte Host läuft. Danach stoppt der Host, die Module werden ausgetauscht, die Python-Umgebung wird aus dem neuen Lock gebaut und der neue Host startet auf demselben Port. Datenbank, gekoppelte Geräte, Aufgaben und `mile201.chat.json` bleiben erhalten.
+- Scheitert ein Schritt, werden die alte Version und ihre Daten wiederhergestellt und gestartet (Code 4). Nach einer Unterbrechung räumt der nächste Aufruf von `start`, `up` oder `update --apply` auf.
+- Veränderter oder fremder Inhalt in `modules/` wird abgelehnt, nie überschrieben. Die ersetzte Version bleibt in `<workspace>/.mile201-updates/.previous-generations`.
+- `plan` und `up` mit einem anderen Rezept auf einem bestehenden Arbeitsordner nennen jetzt die Lage und den Befehl, danach nur die gescheiterten Komponenten statt des ganzen Plans.
+
 ### Neu: Reservierungsverlauf einer Aufgabe
 
 - `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).

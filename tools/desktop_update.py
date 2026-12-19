@@ -1,7 +1,9 @@
-"""Journaled promotion of a fully composed desktop runtime generation.
+"""Journaled promotion of a fully composed runtime generation.
 
 This module deliberately accepts a separately composed candidate workspace. It
-does not fetch or trust package inputs itself; desktop_backend owns that step.
+does not fetch or trust package inputs itself; desktop_backend owns that step,
+and tools/mile201_update.py does for workspaces set up with ``ocean up``
+(``mile201=True``).
 The active workspace is changed only while its lifecycle start lock is held.
 """
 from __future__ import annotations
@@ -27,6 +29,7 @@ _PROFILE_FILES = ("package.gitconfig", "modules.catalog.json", "component-bindin
 _RUNTIME_FILES = ("ocean.runtime.json", "ocean.runtime-spec.json")
 _CATALOG_REL = Path("state/data/catalog/.MODULES/modules.catalog.json")
 _GENERATION_HISTORY = ".previous-generations"
+MILE201_PROFILE = ".mile201-updates"
 
 
 class DesktopUpdateError(RuntimeError):
@@ -174,6 +177,9 @@ def _retain_previous_generation(
     *, backup: Path, profile: Path, stage_root: Path, journal: dict[str, Any], journal_path: Path,
 ) -> None:
     """Keep the replaced generation with a verifiable manifest instead of discarding unknown local content."""
+    for item in journal["items"]:
+        if item["kind"] == "environment" and Path(item["backup"]).exists():
+            shutil.rmtree(item["backup"])  # rebuilt from its lock at any time, and its symlinks cannot be archived
     history = profile / _GENERATION_HISTORY
     history.mkdir(exist_ok=True)
     if history.is_symlink() or history.resolve(strict=True) != history.absolute():
@@ -287,11 +293,12 @@ def _rewrite_paths(value: Any, pairs: tuple[tuple[str, str], ...]) -> Any:
 
 
 def _rewrite_candidate_metadata(candidate_workspace: Path, candidate_profile: Path,
-                                workspace: Path, profile: Path) -> None:
+                                workspace: Path, profile: Path, *, mile201: bool = False) -> None:
     pairs = ((str(candidate_workspace), str(workspace)), (str(candidate_profile), str(profile)))
     paths = [candidate_workspace / name for name in _WORKSPACE_FILES]
-    paths += [candidate_workspace / "state" / "data" / "catalog" / ".MODULES" / "modules.catalog.json"]
-    paths += [candidate_profile / name for name in _PROFILE_FILES if name.endswith(".json")]
+    if not mile201:
+        paths += [candidate_workspace / "state" / "data" / "catalog" / ".MODULES" / "modules.catalog.json"]
+        paths += [candidate_profile / name for name in _PROFILE_FILES if name.endswith(".json")]
     for path in paths:
         if not path.is_file():
             if path.name in {"ocean.gui-bridge.json", "ocean-dev.activation-log.json"}:
@@ -320,41 +327,53 @@ def _matches_identity(path: Path, identity: dict[str, int]) -> bool:
         return False
 
 
-def _promotion_items(workspace: Path, candidate_workspace: Path,
-                     profile: Path, candidate_profile: Path, backup: Path) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    pairs: list[tuple[Path, Path, str]] = [
-        (workspace / "modules", candidate_workspace / "modules", "directory"),
-        (workspace / "skills", candidate_workspace / "skills", "directory"),
-        (workspace / _CATALOG_REL, candidate_workspace / _CATALOG_REL, "file"),
-    ]
+def _promotion_paths(workspace: Path, candidate_workspace: Path, profile: Path,
+                     candidate_profile: Path, *, mile201: bool) -> list[tuple[Path, Path | None, str]]:
+    """Everything one update replaces, in journal order. A kind without candidate is only moved away."""
+    pairs: list[tuple[Path, Path | None, str]] = [(workspace / "modules", candidate_workspace / "modules", "directory")]
+    if not mile201:
+        pairs.append((workspace / "skills", candidate_workspace / "skills", "directory"))
+        pairs.append((workspace / _CATALOG_REL, candidate_workspace / _CATALOG_REL, "file"))
     for name in _WORKSPACE_FILES:
         pairs.append((workspace / name, candidate_workspace / name, "file"))
-    for name in _PROFILE_FILES:
-        pairs.append((profile / name, candidate_profile / name, "file"))
+    if not mile201:
+        for name in _PROFILE_FILES:
+            pairs.append((profile / name, candidate_profile / name, "file"))
     for name in _RUNTIME_FILES:
-        pairs.append((workspace / name, candidate_workspace / ".candidate-does-not-exist" / name, "backup-only"))
+        pairs.append((workspace / name, None, "backup-only"))
+    if mile201:
+        # A venv cannot be moved into place: the new one is built at its final path before the start.
+        pairs.append((workspace / "pyenv", None, "environment"))
+    return pairs
 
+
+def _promotion_items(workspace: Path, candidate_workspace: Path,
+                     profile: Path, candidate_profile: Path, backup: Path, *,
+                     mile201: bool = False) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    pairs = _promotion_paths(workspace, candidate_workspace, profile, candidate_profile, mile201=mile201)
     for index, (active, staged, kind) in enumerate(pairs):
-        if kind != "backup-only" and (not staged.exists() or staged.is_symlink()):
+        if staged is not None and (not staged.exists() or staged.is_symlink()):
             if active.name in {"ocean.gui-bridge.json", "ocean-dev.activation-log.json", "skills"} and not staged.exists():
-                kind = "remove"
+                kind, staged = "remove", None
             else:
                 raise DesktopUpdateError(f"Update-Kandidat fehlt oder ist umgeleitet: {staged}")
         if active.is_symlink():
             raise DesktopUpdateError(f"Aktiver Update-Pfad ist umgeleitet: {active}")
-        if kind == "directory" and active.exists() and not active.is_dir():
+        if kind in {"directory", "environment"} and active.exists() and not active.is_dir():
             raise DesktopUpdateError(f"Aktiver Modulpfad ist kein Verzeichnis: {active}")
-        if kind != "directory" and active.exists() and not active.is_file():
+        if kind not in {"directory", "environment"} and active.exists() and not active.is_file():
             raise DesktopUpdateError(f"Aktive Metadaten sind keine Datei: {active}")
         items.append({
             "active": str(active),
-            "candidate": str(staged) if kind not in {"backup-only", "remove"} else None,
+            "candidate": str(staged) if staged is not None else None,
             "backup": str(backup / f"item-{index}"),
             "kind": kind,
             "old_exists": active.exists(),
-            "candidate_identity": _candidate_identity(staged) if kind not in {"backup-only", "remove"} else None,
+            "candidate_identity": _candidate_identity(staged) if staged is not None else None,
         })
+        if mile201 and kind == "directory":
+            items[-1]["restage"] = True
     return items
 
 
@@ -395,7 +414,10 @@ def _rollback_items(items: list[dict[str, Any]]) -> None:
                 if active.exists():
                     if candidate is not None and not _matches_identity(active, item["candidate_identity"]):
                         raise DesktopUpdateError(f"Rollback-Ziel änderte sich unerwartet: {active}")
-                    if active.is_dir():
+                    if candidate is not None and item.get("restage"):
+                        candidate.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(active, candidate)  # holds read-only git files; the stage cleanup removes them
+                    elif active.is_dir():
                         shutil.rmtree(active)
                     else:
                         active.unlink()
@@ -414,14 +436,19 @@ def _rollback_items(items: list[dict[str, Any]]) -> None:
         raise DesktopUpdateError("Rollback unvollständig; Backup und Journal bleiben erhalten: " + "; ".join(errors))
 
 
-def _cleanup_owned(path: Path, owner_root: Path) -> None:
+def _cleanup_owned(path: Path, owner_root: Path, *, force: bool = False) -> None:
     if not path.exists():
         return
     if path.is_symlink() or path.parent.resolve(strict=True) != owner_root.resolve(strict=True):
         raise DesktopUpdateError(f"Update-Aufräumpfad liegt außerhalb seines Eigentümers: {path}")
     if path.is_dir():
         _safe_tree(path)
-        shutil.rmtree(path)
+        if force:
+            from tools.fetch_place import force_rmtree
+
+            force_rmtree(path)
+        else:
+            shutil.rmtree(path)
     else:
         path.unlink()
 
@@ -436,6 +463,8 @@ def promote_staged_generation(
     start_previous_after_rollback: Callable[[], dict[str, Any]],
     health_timeout: float,
     parent_closed: Callable[[], bool] = lambda: False,
+    mile201: bool = False,
+    before_start: Callable[[], Any] = lambda: None,
 ) -> dict[str, Any]:
     """Promote a composed candidate and restore the old exact generation on failure.
 
@@ -443,6 +472,7 @@ def promote_staged_generation(
     validation, and composition completeness checks. No runtime is started in
     the staging workspace. A live candidate is started only after the active
     generation switch, while the lifecycle start lock remains held.
+    ``before_start`` runs between switch and start; its failure rolls back too.
     """
     from tools import ocean_lifecycle as lifecycle
     from tools.install_binding import binding_for_runtime
@@ -459,7 +489,7 @@ def promote_staged_generation(
     if candidate_workspace.is_relative_to(workspace) or workspace.is_relative_to(candidate_workspace):
         raise DesktopUpdateError("Kandidat und aktiver Workspace dürfen einander nicht enthalten.")
     stage_root = candidate_workspace.parent
-    expected_profile = workspace.with_name(workspace.name + "-desktop")
+    expected_profile = workspace / MILE201_PROFILE if mile201 else workspace.with_name(workspace.name + "-desktop")
     if (
         stage_root.parent != workspace.parent
         or not stage_root.name.startswith(".ocean-update-")
@@ -485,10 +515,10 @@ def promote_staged_generation(
     readiness = (candidate_install.get("plan") or {}).get("readiness") or {}
     if readiness.get("full_composition") is not True or readiness.get("required_components_missing"):
         raise DesktopUpdateError("Die neue Paketkomposition ist nicht vollständig.")
-    if candidate_install.get("desktop_package", {}).get("schema") != "ellmos.ocean-desktop-package.v1":
+    if not mile201 and candidate_install.get("desktop_package", {}).get("schema") != "ellmos.ocean-desktop-package.v1":
         raise DesktopUpdateError("Dem Paketkandidaten fehlt die geprüfte Ressourcenidentität.")
 
-    _rewrite_candidate_metadata(candidate_workspace, candidate_profile, workspace, profile)
+    _rewrite_candidate_metadata(candidate_workspace, candidate_profile, workspace, profile, mile201=mile201)
     candidate_install, candidate_bytes = _read_json_snapshot(candidate_install_path)
     if binding_for_runtime(candidate_install, candidate_bytes, workspace) is None:
         raise DesktopUpdateError("Die neue Installationsquittung lässt sich nicht an den Zielworkspace binden.")
@@ -529,7 +559,7 @@ def promote_staged_generation(
             backup.mkdir(parents=True)
             try:
                 _copy_state_snapshot(workspace / "state", backup / "state-snapshot")
-                items = _promotion_items(workspace, candidate_workspace, profile, candidate_profile, backup)
+                items = _promotion_items(workspace, candidate_workspace, profile, candidate_profile, backup, mile201=mile201)
             except BaseException:
                 _cleanup_owned(backup, profile)
                 raise
@@ -566,7 +596,7 @@ def promote_staged_generation(
                 _save_journal(journal_path, journal)
                 if parent_closed():
                     _cleanup_owned(backup, profile)
-                    _cleanup_owned(stage_root, stage_root.parent)
+                    _cleanup_owned(stage_root, stage_root.parent, force=mile201)
                     journal_path.unlink(missing_ok=True)
                     return {"closed": True, "reused": False}
                 previous = start_previous_after_rollback()
@@ -575,12 +605,13 @@ def promote_staged_generation(
                 previous["update_rolled_back"] = True
                 previous["update_error"] = str(promote_error)
                 _cleanup_owned(backup, profile)
-                _cleanup_owned(stage_root, stage_root.parent)
+                _cleanup_owned(stage_root, stage_root.parent, force=mile201)
                 journal_path.unlink(missing_ok=True)
                 return previous
             journal["phase"] = "starting"
             _save_journal(journal_path, journal)
             try:
+                before_start()
                 started = lifecycle._start_installed_runtime_locked(workspace, health_timeout=health_timeout)
                 if started.get("reused") is not False:
                     raise DesktopUpdateError("Die Desktop-App hat keine eigene neue Runtime-Instanz erhalten.")
@@ -594,7 +625,7 @@ def promote_staged_generation(
                 _save_journal(journal_path, journal)
                 if parent_closed():
                     _cleanup_owned(backup, profile)
-                    _cleanup_owned(stage_root, stage_root.parent)
+                    _cleanup_owned(stage_root, stage_root.parent, force=mile201)
                     journal_path.unlink(missing_ok=True)
                     return {"closed": True, "reused": False}
                 try:
@@ -610,7 +641,7 @@ def promote_staged_generation(
                 previous["update_rolled_back"] = True
                 previous["update_error"] = str(start_error)
                 _cleanup_owned(backup, profile)
-                _cleanup_owned(stage_root, stage_root.parent)
+                _cleanup_owned(stage_root, stage_root.parent, force=mile201)
                 journal_path.unlink(missing_ok=True)
                 return previous
             journal["phase"] = "committed"
@@ -632,13 +663,13 @@ def promote_staged_generation(
         raise
 
 
-def recover_interrupted_update(workspace: Path) -> bool:
+def recover_interrupted_update(workspace: Path, *, mile201: bool = False) -> bool:
     """Roll back an uncommitted interrupted generation before normal startup."""
     from tools import ocean_lifecycle as lifecycle
     from tools.install_binding import runtime_binding_matches
 
     workspace = workspace.resolve(strict=True)
-    profile = workspace.with_name(workspace.name + "-desktop")
+    profile = workspace / MILE201_PROFILE if mile201 else workspace.with_name(workspace.name + "-desktop")
     journal_path = profile / JOURNAL_NAME
     if not journal_path.exists():
         return False
@@ -662,6 +693,8 @@ def recover_interrupted_update(workspace: Path) -> bool:
     if not isinstance(items, list):
         raise DesktopUpdateError("Update-Journal enthält keine gültige Dateiliste.")
     with lifecycle._start_lock(workspace):
+        if mile201 and (not journal_path.exists() or journal_path.read_bytes() != _raw):
+            raise DesktopUpdateError("Ein anderes Update hat diesen Workspace gerade verändert; bitte erneut aufrufen.")
         if phase in {"committed", "rolled-back", "committed-retaining", "archived"}:
             expected_receipt = (
                 journal.get("candidate_receipt_sha256")
@@ -723,26 +756,18 @@ def recover_interrupted_update(workspace: Path) -> bool:
             candidate_root = Path(str(journal.get("candidate_root", "")))
             if candidate_root.parent != workspace.parent or not candidate_root.name.startswith(".ocean-update-"):
                 raise DesktopUpdateError("Update-Journal verweist auf ein ungültiges Stagingziel.")
-            _cleanup_owned(candidate_root, workspace.parent)
+            _cleanup_owned(candidate_root, workspace.parent, force=mile201)
             journal_path.unlink(missing_ok=True)
             return True
         candidate_root = Path(str(journal.get("candidate_root", "")))
         if candidate_root.parent != workspace.parent or not candidate_root.name.startswith(".ocean-update-"):
             raise DesktopUpdateError("Update-Journal verweist auf ein ungültiges Stagingziel.")
-        candidate_workspace = candidate_root / "workspace"
-        candidate_profile = candidate_root / "profile"
-        expected_active = [workspace / "modules", workspace / "skills", workspace / _CATALOG_REL]
-        expected_active.extend(workspace / name for name in _WORKSPACE_FILES)
-        expected_active.extend(profile / name for name in _PROFILE_FILES)
-        expected_active.extend(workspace / name for name in _RUNTIME_FILES)
-        expected_candidates = [candidate_workspace / "modules", candidate_workspace / "skills", candidate_workspace / _CATALOG_REL]
-        expected_candidates.extend(candidate_workspace / name for name in _WORKSPACE_FILES)
-        expected_candidates.extend(candidate_profile / name for name in _PROFILE_FILES)
-        expected_candidates.extend([None, None])
-        if len(items) != len(expected_active):
+        expected = _promotion_paths(
+            workspace, candidate_root / "workspace", profile, candidate_root / "profile", mile201=mile201,
+        )
+        if len(items) != len(expected):
             raise DesktopUpdateError("Update-Journal hat eine unerwartete Anzahl an Zielen.")
-        for item, active_expected, candidate_expected, index in zip(items, expected_active, expected_candidates,
-                                                                  range(len(items)), strict=True):
+        for index, (item, (active_expected, candidate_expected, _kind)) in enumerate(zip(items, expected, strict=True)):
             if item.get("active") != str(active_expected) or item.get("backup") != str(backup / f"item-{index}"):
                 raise DesktopUpdateError("Update-Journal enthält einen fremden aktiven oder Backup-Pfad.")
             candidate_value = item.get("candidate")
@@ -762,7 +787,7 @@ def recover_interrupted_update(workspace: Path) -> bool:
             if not isinstance(stopped, dict) or stopped.get("stopped") is not True:
                 raise DesktopUpdateError("Recovery erhielt keine Stop-Bestätigung; Backup bleibt erhalten.")
         accepted_receipts = {journal["candidate_receipt_sha256"]}
-        if journal.get("phase") in {"prepared", "moving"}:
+        if mile201 or journal.get("phase") in {"prepared", "moving"}:  # a killed rollback may be past the receipt
             accepted_receipts.add(journal["old_receipt_sha256"])
         _assert_runtime_stopped(
             workspace, accepted_receipts,
@@ -776,7 +801,10 @@ def recover_interrupted_update(workspace: Path) -> bool:
             )
         if _sha256(workspace / lifecycle.INSTALL_STATE) != journal.get("old_receipt_sha256"):
             raise DesktopUpdateError("Recovery konnte die frühere Installationsquittung nicht bestätigen.")
+        if mile201:  # killed during the cleanup below, the next call must not restore from a half-deleted snapshot
+            journal["phase"] = "rolled-back"
+            _save_journal(journal_path, journal)
         _cleanup_owned(backup, profile)
-        _cleanup_owned(candidate_root, workspace.parent)
+        _cleanup_owned(candidate_root, workspace.parent, force=mile201)
         journal_path.unlink(missing_ok=True)
     return True

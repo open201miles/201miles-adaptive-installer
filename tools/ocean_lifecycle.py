@@ -144,9 +144,10 @@ def run_transaction(
         errors="replace",
     )
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+        hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
         raise LifecycleError(
-            f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {detail}",
+            (hint + "\n" if hint else "")
+            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {_transaction_failure(proc)}",
             exit_code=proc.returncode,
         )
     try:
@@ -156,6 +157,43 @@ def run_transaction(
     if not isinstance(report, dict):
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
     return report
+
+
+def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
+    """Only the failed entries of a transaction report, never the whole plan."""
+    try:
+        report = json.loads(proc.stdout)
+        blocked = (report.get("preflight") or {}).get("blocking_required_components") or []
+        reasons = {item["ref"]: item["reason"] for item in blocked}
+        for item in [*report["fetch"], *report["activate"]]:
+            if item.get("action") == "failed":
+                reasons[item.get("ref")] = (item.get("detail") or {}).get("error") or "failed"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        reasons = {}
+    if reasons:
+        return "".join(f"\n- {ref}: {reason}" for ref, reason in reasons.items())
+    return proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+
+
+def _other_recipe_hint(workspace: Path, source_pins: Path, gui_archive_sha256: str | None) -> str | None:
+    """Name the updating command when this workspace holds a mile201 installed from another recipe."""
+    try:
+        install = json.loads((workspace / INSTALL_STATE).read_text(encoding="utf-8"))
+        if install.get("desktop_package") is not None or install["plan"]["runtime"]["id"] != "mile201":
+            return None
+        transaction = install["plan"]["transaction"]
+        installed_gui = {(item.get("detail") or {}).get("archive_sha256") for item in transaction["components"]}
+        # run_transaction resolves relative inputs from the project root, too.
+        requested = json.loads((TOOLS_DIR.parent / source_pins).read_text(encoding="utf-8"))["content_hash"]
+        same_recipe = transaction["source_pins"]["content_hash"] == requested
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if same_recipe and (gui_archive_sha256 is None or gui_archive_sha256 in installed_gui):
+        return None
+    return (
+        f"In {workspace} ist mile201 aus einem anderen Rezept installiert; 'plan' und 'up' ändern es nicht, "
+        "'ocean update' mit denselben Angaben und --apply aktualisiert es."
+    )
 
 
 def select_runtime_provider(components: list[dict[str, Any]]) -> RuntimeProvider:
@@ -2231,7 +2269,14 @@ def up_from_paths(
         raise LifecycleError("Lock-Cache-Bindung benötigt ein gemeinsames GUI-Release.", exit_code=3)
     # Placements and their proofs are compared by path, so both need the same spelling.
     workspace = workspace.resolve(strict=False)
-    _assert_runtime_start_available(workspace, host=host, port=port)
+    finish_interrupted_update(workspace)
+    try:
+        _assert_runtime_start_available(workspace, host=host, port=port)
+    except LifecycleError as exc:
+        hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
+        if hint is None:
+            raise
+        raise LifecycleError(f"{hint}\n{exc}", exit_code=exc.exit_code) from exc
     transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
         modules_catalog=modules_catalog,
         transaction_options={
@@ -2313,6 +2358,20 @@ def up_from_paths(
     }
 
 
+def finish_interrupted_update(workspace: Path) -> None:
+    """Take back (or complete) an ``ocean update`` that was killed, before anything uses the workspace."""
+    from tools import desktop_update
+
+    if not (workspace / desktop_update.MILE201_PROFILE / desktop_update.JOURNAL_NAME).exists():
+        return
+    try:
+        recovered = desktop_update.recover_interrupted_update(workspace, mile201=True)
+    except (desktop_update.DesktopUpdateError, OSError, ValueError, KeyError, TypeError) as exc:
+        raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
+    if recovered:
+        print("Ein unterbrochenes Update wurde bereinigt.", file=sys.stderr)
+
+
 def start_installed_runtime(
     workspace: Path,
     *,
@@ -2323,6 +2382,7 @@ def start_installed_runtime(
     chat_base_url: str | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
+    finish_interrupted_update(workspace)
     return _start_installed_runtime_impl(
         workspace, host=host, port=port, health_timeout=health_timeout,
         chat_model=chat_model, chat_base_url=chat_base_url,
