@@ -140,6 +140,59 @@ def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credential
     assert "must-not-be-inherited" not in env.values()
 
 
+@pytest.fixture
+def running(runtime, monkeypatch):
+    """A running host; records the command instead of starting it."""
+    workspace, _component = runtime
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    spec = build_spec(runtime)
+    (workspace / lifecycle.RUNTIME_SPEC).write_text(json.dumps(spec), encoding="utf-8")
+    live = {"id": "mile201", "control": "running", "health": "ok", "url": "http://127.0.0.1:8765"}
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
+    monkeypatch.setattr(lifecycle.subprocess, "run", run)
+    monkeypatch.setattr(lifecycle.sys.stdout, "isatty", lambda: True, raising=False)
+    return workspace, spec, live, calls
+
+
+def test_pair_uses_the_interpreter_sources_and_database_of_the_running_host(running):
+    workspace, spec, _live, calls = running
+    assert lifecycle.pair_device_for_workspace(workspace) == "http://127.0.0.1:8765/token-dashboard"
+    [(command, options)] = calls
+    serve = spec["command"].index("serve")
+    assert command == [
+        *spec["command"][:serve], "devices", "pair", "--db", str(workspace / "state" / "mile201.db"),
+    ]
+    assert options["env"]["HOME"] == spec["env"]["HOME"]
+    # The one-time code must reach the terminal only, never this process.
+    assert not {"capture_output", "stdout", "stderr"} & set(options)
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"control": "stopped", "health": "unavailable"}, "ocean start"),
+    ({"id": "bach"}, "nur für den mile201-Host"),
+])
+def test_pair_needs_a_running_mile201_host(running, change, message):
+    workspace, _spec, live, calls = running
+    live.update(change)
+    with pytest.raises(lifecycle.LifecycleError, match=message):
+        lifecycle.pair_device_for_workspace(workspace)
+    assert not calls
+
+
+def test_pair_shows_no_code_outside_a_terminal(running, monkeypatch):
+    workspace, _spec, _live, calls = running
+    monkeypatch.setattr(lifecycle.sys.stdout, "isatty", lambda: False, raising=False)
+    with pytest.raises(lifecycle.LifecycleError, match="interaktiven Terminal"):
+        lifecycle.pair_device_for_workspace(workspace)
+    assert not calls
+
+
 def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monkeypatch):
     """A relative path used to fail after the whole download: proof and placement differed."""
     seen = []

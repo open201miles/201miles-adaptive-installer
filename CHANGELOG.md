@@ -15,6 +15,13 @@
 - If the replaced version cannot be archived, for example because its paths are too long for Windows, the new version starts anyway. Archive names are shorter, and workspaces that were already blocked start again.
 - Going back to the old version failed on Windows when the new modules contained read-only Git files. It works now, and the data written by the new version is kept next to the workspace.
 
+### Added: `ocean pair`, sign in a browser
+
+- `ocean pair --workspace <dir>` shows a one-time code of the running mile201 host and the page that takes it. Before, this needed a long call of the host's own Python. The code appears only in an interactive terminal and is not captured or logged by the installer.
+- `ocean up` and `ocean start` name the command after the address. The hint goes to stderr; stdout still contains only the address.
+- `ocean up` and `ocean env --apply` say at the beginning that they take several minutes.
+- `ocean plan` separates components that `up` will download from those that are really missing.
+
 ### Fixed: the public quickstart works as documented
 
 - New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.

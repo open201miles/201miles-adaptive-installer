@@ -1,8 +1,8 @@
 # 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
-- **Hauptbefehle:** `18`
+- **Hauptbefehle:** `19`
 - **Unterbefehle:** `16`
-- **Manifest-SHA256:** `bf9dd45294b458132467bb5eb862883304623c4e9e5daca13bf53cc37ddca171`
+- **Manifest-SHA256:** `72db0599b2a90679ae51f43542dc30ed253b354883e42bd44cb794c009724ce6`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -14,6 +14,7 @@
 | `env` | `ocean env` | Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen | `--workspace`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--apply`, `--verify`, `--json` |
 | `gui` | `ocean gui` | gepinntes System-GUI-Kit prüfen oder lokal bereitstellen | `--archive`, `--dist-root`, `--receipt`, `--brand-config`, `--workspace`, `--universal-fallback`, `--host`, `--port`, `--serve`, `--json` |
 | `inspect` | `ocean inspect` | installierte Komponenten mit nativer System-Explorer-Evidenz rein lesend prüfen | `--workspace`, `--resolution`, `--receipt`, `--trust-store`, `--trust-store-sha256`, `--expected-instance-id`, `--expected-host-id`, `--root-only-resolution`, `--evaluated-at`, `--expected-provider-version`, `--component-bindings`, `--json` |
+| `pair` | `ocean pair` | Einmalcode anzeigen, um einen Browser bei mile201 anzumelden | `--workspace` |
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |
 | `sessions` | `ocean sessions` | Session-Snapshots und Transkripte einsehen und übergeben | — |
 | `stack-status` | `ocean stack-status` | Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen | `--json` |

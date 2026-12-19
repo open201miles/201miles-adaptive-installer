@@ -1,7 +1,7 @@
 {
   "schema": "ellmos.api-cli-reference.v1",
   "product": "open-ocean",
-  "cli_command_count": 18,
+  "cli_command_count": 19,
   "cli_subcommand_count": 16,
   "http_route_count": 3,
   "module_binding_count": 11,
@@ -108,6 +108,14 @@
         "--expected-provider-version",
         "--component-bindings",
         "--json"
+      ]
+    },
+    {
+      "command": "pair",
+      "prog": "ocean pair",
+      "help": "Einmalcode anzeigen, um einen Browser bei mile201 anzumelden",
+      "options": [
+        "--workspace"
       ]
     },
     {
@@ -583,5 +591,5 @@
       "bound": true
     }
   ],
-  "sha256": "bf9dd45294b458132467bb5eb862883304623c4e9e5daca13bf53cc37ddca171"
+  "sha256": "72db0599b2a90679ae51f43542dc30ed253b354883e42bd44cb794c009724ce6"
 }
