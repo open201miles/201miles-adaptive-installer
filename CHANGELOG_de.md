@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-19
+
+### Neu: Reservierungsverlauf einer Aufgabe
+
+- `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).
+- Die Antwort wird Feld für Feld geprüft. Unbekannte Felder, Einträge einer anderen Aufgabe oder eine fehlende Quelle führen zu 503, nie zu einer unvollständigen Liste; Abfrageparameter werden mit 422 abgelehnt.
+
 ## Unreleased — 2026-12-12
 
 ### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host
