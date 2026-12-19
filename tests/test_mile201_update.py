@@ -77,8 +77,9 @@ def _patch(setter, *, events: list[str], broken: str = "", kill_at: str = "") ->
         if point == kill_at:
             os._exit(9)
 
-    def start(provider, _components, workspace, _manifest, *, host, port, install_binding, **_options):
+    def start(provider, _components, workspace, _manifest, *, host, port, install_binding, startup_timeout, **_options):
         version = _version(workspace)
+        assert version == "new" or startup_timeout >= lifecycle.DEFAULT_HEALTH_TIMEOUT
         database = workspace / "state" / "mile201.db"
         database.write_bytes(database.read_bytes() + f"|{version} started".encode())
         if broken == "start" and version == "new":
@@ -220,7 +221,7 @@ def test_a_failure_after_the_switch_restores_and_restarts_the_old_generation(ins
     workspace, events = installed
     data = _user_data(workspace)
     _patch(monkeypatch.setattr, events=events, broken=broken)
-    report = _update(workspace)
+    report = _update(workspace, health_timeout=0.01)  # the old host still gets its full deadline
     assert report["status"] == "rolled-back" and report["update_error"]
     assert events[-1] == f"start old {USED_PORT}"
     assert (workspace / "state" / "mile201.db").read_bytes() == data["state/mile201.db"] + b"|old started"
