@@ -189,13 +189,14 @@ def _update(
                 candidate_profile=stage / "profile", expected_previous_receipt_sha256=receipt_sha256,
                 health_timeout=health_timeout, mile201=True,
                 before_start=build_environment,
+                # A deadline too short for the new host must not keep the old one from coming back.
                 start_previous_after_rollback=lambda: lifecycle._start_installed_runtime_locked(
-                    workspace, health_timeout=health_timeout,
+                    workspace, health_timeout=max(health_timeout, lifecycle.DEFAULT_HEALTH_TIMEOUT),
                 ),
             )
         except BaseException:
             if was_running and not journal.exists():  # stopped, but nothing moved
-                lifecycle.start_installed_runtime(workspace, health_timeout=health_timeout)
+                lifecycle.start_installed_runtime(workspace)
             raise
         status = "rolled-back" if result.get("update_rolled_back") else "updated"
         return {**result, "status": status, "changed": difference}
