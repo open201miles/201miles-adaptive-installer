@@ -7,6 +7,11 @@
 - `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).
 - The answer is checked field by field. Unknown fields, records of another task or a missing source give 503, never a partial list; query parameters are rejected with 422.
 
+### Added: choose the chat model when you start
+
+- `ocean start --chat-model <name>` passes the local model for the GUI chat to the mile201 host, optionally with `--chat-base-url` (default: Ollama at `http://127.0.0.1:11434/v1`). There was no way to do this before, so the chat stayed "not configured" after an installation.
+- The choice is stored in `<workspace>/mile201.chat.json` and applies to every later start. Only local addresses are accepted; a running host keeps its setting.
+
 ## Unreleased — 2026-12-12
 
 ### Added: `ocean env`, a hash-locked Python environment for the host
