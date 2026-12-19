@@ -408,12 +408,38 @@ von `ocean inspect` braucht zusätzlich `cryptography>=41`.
 
 Das öffentliche `marker`-Bundle aus [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) ist der verfügbare öffentliche Weg. Die fünf in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) als Ring-1-Mitglieder aufgeführten Bundles bleiben blockiert: Ihre Manifeste sind hier als privat und im Entwurfsstatus beschrieben, und ihre Prüfsummen weichen von den Pins ab. `marker` ist in diesem Skeleton nicht als Ring-1-Mitglied aufgeführt.
 
-Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
+Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner dieses Repositorys aus. Hole zuerst das Rezept und das Skill-Register daneben, und zwar genau mit den Commits aus [`architecture/marker.source-pins.v1.json`](architecture/marker.source-pins.v1.json):
 
 ```bash
-python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
+git clone https://github.com/open201miles/201miles-bundles.git ../bundles
+git -C ../bundles checkout dea89c0479ee862831fa9cd2ad0ea3af8871eccc
+git clone https://github.com/open201miles/skills.git ../skills
+git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
+```
+
+Lade das [GUI-Archiv v0.2.44](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.44/ellmos-system-gui-0.2.44-96d5f0e6088f.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
+
+```bash
+python ocean.py plan --bundles-root ../bundles \
+  --system-manifest ../bundles/marker/system.v1.json \
+  --modules-catalog ../bundles/marker/modules.catalog.json \
+  --component-bindings ../bundles/marker/component-bindings.json \
+  --skills-registry ../skills/registry/components.json \
+  --source-pins architecture/marker.source-pins.v1.json \
+  --gui-archive ../ellmos-system-gui-0.2.44-96d5f0e6088f.zip \
+  --gui-source-commit 96d5f0e6088f23df163b7524c31bf659ffc9b4fa \
+  --gui-archive-sha256 a1223e9a9965c70dd6d2dae7636a54644c1b289948af8c2903e864d1cc0caf09 \
+  --workspace ../mile201-workspace
+```
+
+Vor dem ersten `up` nennt der Plan die Komponenten als fehlend, weil noch nichts heruntergeladen ist.
+
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
+
+```bash
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
-python ocean.py start --workspace <workspace>
+python ocean.py start --workspace ../mile201-workspace
 ```
 
 Der Chat der Oberfläche braucht ein lokales Modell. Gib es beim Start einmal an; die Wahl bleibt im Workspace gespeichert

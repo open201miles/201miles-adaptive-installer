@@ -12,6 +12,13 @@
 - `ocean start --chat-model <name>` passes the local model for the GUI chat to the mile201 host, optionally with `--chat-base-url` (default: Ollama at `http://127.0.0.1:11434/v1`). There was no way to do this before, so the chat stayed "not configured" after an installation.
 - The choice is stored in `<workspace>/mile201.chat.json` and applies to every later start. Only local addresses are accepted; a running host keeps its setting.
 
+### Fixed: the public quickstart works as documented
+
+- New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.
+- A Skills Registry checked out by Git for Windows (CRLF) is accepted if it matches its pin with LF line ends. Any other difference still stops `plan` and `up`.
+- `ocean up` accepts a relative `--workspace` and one behind a link. It used to stop after the whole download with `benötigt einen verifizierten v2-Provider-Pin`.
+- README names the complete commands, including the commits to check out and the GUI archive.
+
 ## Unreleased — 2026-12-12
 
 ### Added: `ocean env`, a hash-locked Python environment for the host
