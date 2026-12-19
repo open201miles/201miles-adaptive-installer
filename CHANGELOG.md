@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — 2026-12-19
+
+### Added: lease history of a task
+
+- `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).
+- The answer is checked field by field. Unknown fields, records of another task or a missing source give 503, never a partial list; query parameters are rejected with 422.
+
 ## Unreleased — 2026-12-12
 
 ### Added: `ocean env`, a hash-locked Python environment for the host

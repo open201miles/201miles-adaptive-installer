@@ -95,6 +95,32 @@ class BachNativeProvider:
             return NativeResponse(422, {"detail": "invalid_task_id"})
         return await self._request(request, "GET", f"/api/tasks/{task_id}")
 
+    async def task_lease_events(self, request, task_id: int) -> NativeResponse:
+        if type(task_id) is not int or not 1 <= task_id <= 2_147_483_647:
+            return NativeResponse(422, {"detail": "invalid_task_id"})
+        response = await self._request(request, "GET", f"/api/agent-history/tasks/{task_id}/lease-events")
+        if response.status_code in {401, 403}:
+            return NativeResponse(response.status_code, {"detail": "native_lease_events_denied"})
+        if response.status_code == 404 and response.body == {"detail": {"code": "task_not_found"}}:
+            return NativeResponse(404, {"detail": "task_not_found"})
+        body = response.body
+        if (response.status_code != 200 or not isinstance(body, dict)
+                or set(body) != {"schema", "task_id", "events", "has_more"}
+                or body["schema"] != "bach.task-lease-events.v1"
+                or type(body["task_id"]) is not int or body["task_id"] != task_id
+                or type(body["has_more"]) is not bool
+                or not isinstance(body["events"], list) or len(body["events"]) > 50):
+            raise BridgeUnavailable("Native lease event source is unavailable")
+        for event in body["events"]:
+            if (not isinstance(event, dict) or set(event) != {"id", "task_id", "action", "occurred_at", "source"}
+                    or type(event["id"]) is not int or event["id"] < 1
+                    or type(event["task_id"]) is not int or event["task_id"] != task_id
+                    or event["action"] != "lease_acquire" or event["source"] != "task_history"
+                    or not isinstance(event["occurred_at"], str)
+                    or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z", event["occurred_at"])):
+                raise BridgeUnavailable("Native lease event source is unavailable")
+        return response
+
     async def acquire_task_lease(self, request, payload: Any, *, task_id: int | None = None) -> NativeResponse:
         """One typed existing BACH action: acquire a task lease, never start work."""
         if not isinstance(payload, dict):
