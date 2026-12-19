@@ -1631,10 +1631,26 @@ def _mile201_runtime_spec(
         raise LifecycleError("Der mile201-Provider stimmt nicht mit seinem gespeicherten Verifikationsbeleg überein.")
 
     source_root = _workspace_owned_path(workspace_root, module_root / "src", "mile201-Quellcode")
-    entrypoint = _workspace_owned_path(workspace_root, source_root / "mile201" / "__main__.py", "mile201-Einstieg")
+    gui_args = _mile201_gui_arguments(components, workspace_root)
+    return _mile201_source_runtime_spec(
+        source_root, workspace_root, provider.id, host, port, gui_args,
+        executable=_host_python(workspace_root), components=components,
+    )
+
+
+def _mile201_source_runtime_spec(
+    source_root: Path, workspace_root: Path, runtime_id: str, host: str, port: int, gui_args: list[str],
+    *, executable: Path, components: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the same launch for a verified workspace checkout or Desktop projection.
+
+    The Desktop projection has no composed components and passes its bundled interpreter.
+    """
+    if host != "127.0.0.1":
+        raise LifecycleError("Der mile201-Adapter bindet ausschließlich an 127.0.0.1.")
+    entrypoint = _workspace_owned_path(source_root, source_root / "mile201" / "__main__.py", "mile201-Einstieg")
     if not entrypoint.is_file():
         raise LifecycleError("Im gebundenen mile201-Quellbaum fehlt der Python-Modul-Einstieg.")
-    gui_args = _mile201_gui_arguments(components, workspace_root)
 
     state = workspace_root / "state"
     database = state / "mile201.db"
@@ -1664,7 +1680,6 @@ def _mile201_runtime_spec(
 
     # Keep POSIX venv launchers intact. Isolated mode excludes the working
     # directory, host user-site packages and PYTHONPATH from the module search.
-    executable = _host_python(workspace_root)
     if not executable.is_file():
         raise LifecycleError("Der deklarierte mile201-Python-Interpreter ist keine erreichbare Datei.")
     python = [str(executable), "-I", "-B", "-X", "utf8"]
@@ -1686,7 +1701,7 @@ def _mile201_runtime_spec(
     ]
     base_url = f"http://{host}:{port}"
     return {
-        "runtime_id": provider.id,
+        "runtime_id": runtime_id,
         "inherit_env": False,
         "command": command,
         "cwd": str(workspace_root),
@@ -1905,6 +1920,16 @@ def _start_lock(workspace: Path):
         handle.close()
 
 
+def assert_mile201_update_clear(workspace: Path) -> None:
+    profile = workspace / ".mile201-updates"
+    journal = profile / ".desktop-update-transaction.json"
+    if (
+        profile.is_symlink() or (profile.exists() and profile.resolve() != workspace.resolve() / profile.name)
+        or journal.exists() or journal.is_symlink()
+    ):
+        raise LifecycleError("Eine unterbrochene mile201-Aktualisierung muss vor dem Start wiederhergestellt werden.", exit_code=4)
+
+
 DEFAULT_HEALTH_TIMEOUT = 60.0
 """How long start_runtime() waits for a green health status before giving up
 and tearing the child back down. Was 20.0 -- too tight for a real Python
@@ -2002,11 +2027,20 @@ def _start_runtime_locked(
     fetch_receipts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     _assert_runtime_start_available(workspace, host=host, port=port)
-    state_path = workspace / RUNTIME_STATE
-
     launch = _runtime_spec_for_provider(
         provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
     )
+    return _start_runtime_launch_locked(
+        launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
+    )
+
+
+def _start_runtime_launch_locked(
+    launch: dict[str, Any], workspace: Path, *, host: str, port: int, startup_timeout: float,
+    install_binding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Start an already admitted runtime spec under the caller's workspace lock."""
+    state_path = workspace / RUNTIME_STATE
     token = secrets.token_urlsafe(32)
     spec = {
         "schema": "ellmos.open-ocean-runtime-spec.v1",
