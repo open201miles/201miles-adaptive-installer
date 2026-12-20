@@ -256,14 +256,17 @@ def _schema_version(database: Path) -> int | None:
 def _stay_up(evidence: dict, shell) -> dict:
     """Ready for a moment is not enough: the app must keep its runtime."""
     deadline = time.monotonic() + STEADY_SECONDS
-    while time.monotonic() < deadline:
+    while True:
         _require(not shell.closed(), "Die aktivierte Fixture-Shell hat sich nach dem Start beendet.")
+        runtime = None
         with contextlib.suppress(OSError, ValueError, DesktopRuntimeError):  # The file may be replaced right now.
             runtime = _local_json(evidence["workspace"] / RUNTIME_STATE)
-            _require((runtime.get("status"), runtime.get("instance_id")) == ("running", evidence["instance_id"]),
-                     f"Die Laufzeit war nach {evidence['seconds']} s bereit und wurde kurz darauf beendet.")
+        _require(runtime is None or (runtime.get("status"), runtime.get("instance_id")) == ("running", evidence["instance_id"]),
+                 f"Die Laufzeit war nach {evidence['seconds']} s bereit und wurde kurz darauf beendet.")
+        if runtime is not None and time.monotonic() >= deadline:
+            return evidence
+        _require(time.monotonic() < deadline + 5, "Der Laufzeitstatus ist nach dem Start nicht mehr lesbar.")
         time.sleep(0.25)
-    return evidence
 
 
 def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> dict:

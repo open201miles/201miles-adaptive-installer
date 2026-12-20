@@ -750,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
             print("[FEHLER] 'ocean start' ohne Rolle benötigt --workspace.", file=sys.stderr)
             return 2
         _attach_stderr_log(args.workspace)
+        print("Module werden geprüft, dann startet mile201. Das kann eine Minute dauern.", file=sys.stderr, flush=True)
         try:
             report = start_installed_runtime(
                 args.workspace,

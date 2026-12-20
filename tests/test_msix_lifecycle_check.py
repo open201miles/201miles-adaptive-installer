@@ -174,6 +174,10 @@ def test_an_app_that_drops_its_ready_runtime_fails(tmp_path, monkeypatch):
         state.write_text(json.dumps(changed))
         with pytest.raises(check.CycleError, match="kurz darauf beendet"):
             check._stay_up(evidence, shell)
+    state.unlink()
+    monkeypatch.setattr(check, "STEADY_SECONDS", -5)
+    with pytest.raises(check.CycleError, match="nicht mehr lesbar"):
+        check._stay_up(evidence, shell)
 
 
 def test_close_continues_until_the_start_page_is_closed_too():
