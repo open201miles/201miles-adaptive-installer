@@ -17,6 +17,7 @@ from tools.gui_consumer import (
 INDEX = "composition/desktop-public-runtime.json"
 HOST_ARCHIVE = "composition/mile201.zip"
 GUI_ARCHIVE = "composition/gui.zip"
+ROLE_LIBRARY = "composition/roles.json"
 INDEX_SCHEMA = "mile201.desktop-public-artifacts.v1"
 PUBLIC_HOST = "https://github.com/open201miles/mile201"
 HOST_MANIFEST = "ellmos-module.v2.json"
@@ -99,6 +100,7 @@ class DesktopArtifacts:
     host_commit: str
     host: dict[str, bytes]
     gui: VerifiedGuiRelease
+    role_library_sha256: str
 
     def materialize(self, stage: Path) -> tuple[Path, Path, str]:
         source_root, gui_root = stage / "source", stage / "gui"
@@ -115,7 +117,8 @@ class DesktopArtifacts:
         return source_root, gui_root, sha256(self.gui.payload[MANIFEST]).hexdigest()
 
 
-def verify(index_path: Path, host_path: Path, gui_path: Path, *, index_sha256: str | None) -> DesktopArtifacts:
+def verify(index_path: Path, host_path: Path, gui_path: Path, roles_path: Path, *,
+           index_sha256: str | None) -> DesktopArtifacts:
     raw = _bounded(index_path, 16 * 1024)
     actual = sha256(raw).hexdigest()
     if index_sha256 is not None and (not HEX_64.fullmatch(index_sha256) or actual != index_sha256):
@@ -124,18 +127,21 @@ def verify(index_path: Path, host_path: Path, gui_path: Path, *, index_sha256: s
         index = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_object)
     except (UnicodeError, ValueError) as exc:
         raise DesktopArtifactError("Der öffentliche Desktop-Index ist ungültig.") from exc
-    expected = {"schema", "host_commit", "host_archive_sha256", "gui_commit", "gui_archive_sha256"}
+    expected = {"schema", "host_commit", "host_archive_sha256", "gui_commit", "gui_archive_sha256",
+                "role_library_sha256"}
     if (not isinstance(index, dict) or set(index) != expected or index["schema"] != INDEX_SCHEMA
             or any(not isinstance(index[key], str) or not HEX_40.fullmatch(index[key])
                    for key in ("host_commit", "gui_commit"))
             or any(not isinstance(index[key], str) or not HEX_64.fullmatch(index[key])
-                   for key in ("host_archive_sha256", "gui_archive_sha256"))):
+                   for key in ("host_archive_sha256", "gui_archive_sha256", "role_library_sha256"))):
         raise DesktopArtifactError("Dem öffentlichen Desktop-Index fehlen gültige Archivbindungen.")
     host = _host_package(host_path, commit=index["host_commit"], archive_sha256=index["host_archive_sha256"])
+    if sha256(_bounded(roles_path, MAX_MEMBER_BYTES)).hexdigest() != index["role_library_sha256"]:
+        raise DesktopArtifactError("Die SHA-256-Prüfsumme der mitgelieferten Rollen stimmt nicht.")
     if not gui_path.is_file() or gui_path.stat().st_nlink != 1:
         raise DesktopArtifactError("Das GUI-Archiv muss eine reguläre Einzeldatei sein.")
     try:
         gui = verify_gui_archive(gui_path, index["gui_commit"], index["gui_archive_sha256"])
     except GuiReleaseError as exc:
         raise DesktopArtifactError(f"Das öffentliche GUI-Archiv ist ungültig ({exc.reason}).") from exc
-    return DesktopArtifacts(actual, index["host_commit"], host, gui)
+    return DesktopArtifacts(actual, index["host_commit"], host, gui, index["role_library_sha256"])

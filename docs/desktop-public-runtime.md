@@ -16,12 +16,13 @@ folgende Artefakte vor der Vorbereitung bereit.
 |---|---|
 | `composition/mile201.zip` | `git archive --format=zip <vollständiger Commit>` aus dem öffentlichen mile201-Repository mit erhaltenem ZIP-Kommentar |
 | `composition/gui.zip` | Originales offizielles Release-Archiv der gemeinsamen GUI |
-| `composition/desktop-public-runtime.json` | Bindung beider Archive an ihre Quellcommits und SHA-256-Werte |
+| `composition/roles.json` | Rollen der Module, geschrieben von `mile201 export-roles`. Das Paket enthält keine Modulquellen und kein Git |
+| `composition/desktop-public-runtime.json` | Bindung der Archive an ihre Quellcommits und aller drei Dateien an ihre SHA-256-Werte |
 
 Der öffentliche Index hat das Schema
-`mile201.desktop-public-artifacts.v1` und die vier Felder `host_commit`,
-`host_archive_sha256`, `gui_commit` und `gui_archive_sha256` zusätzlich zum
-Feld `schema`. Die Paketvorbereitung erwartet den SHA-256 des Index aus einem
+`mile201.desktop-public-artifacts.v1` und die fünf Felder `host_commit`,
+`host_archive_sha256`, `gui_commit`, `gui_archive_sha256` und
+`role_library_sha256` zusätzlich zum Feld `schema`. Die Paketvorbereitung erwartet den SHA-256 des Index aus einem
 separaten vertrauenswürdigen Build-Eingang.
 
 ```powershell
@@ -64,7 +65,9 @@ nächsten Schritt als JSON aus. Die erlaubten Stände stehen im Repository:
 Das marker-Rezept aus `201miles-bundles` legt die Commits von mile201 und allen
 Modulen fest, dazu die Python-Pakete mit Prüfsummen. Der Aufruf baut die Module
 aus diesen Commits und verwendet dafür nur Pakete, deren Prüfsumme stimmt. Reine
-Bauwerkzeuge wie setuptools gelangen nicht ins Paket.
+Bauwerkzeuge wie setuptools gelangen nicht ins Paket. Zum Schluss schreibt
+mile201 die Rollen aus denselben Modulständen in `composition/roles.json`. Fehlt
+einer Rolle ihr Text, bricht der Aufruf ab.
 
 Der Microsoft Store verlangt eine Paketversion mit vier Zahlen. Die erste darf
 nicht 0 sein, die letzte bleibt 0. Andere Versionen lehnt der Aufruf ab. Für

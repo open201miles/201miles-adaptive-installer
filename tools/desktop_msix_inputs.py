@@ -23,6 +23,8 @@ PYTHON = (3, 12)
 SITE_PACKAGES = "Lib/site-packages"
 RECIPE = "marker"
 HOST = "mile201"
+EXPORT_ROLES = ("import sys; sys.path[:0] = sys.argv[1:3]; del sys.argv[1:3]; "
+                "from mile201.cli import main; raise SystemExit(main())")
 FIXTURE = re.compile(r"OPEN201\.[A-Za-z0-9.-]*Fixture[A-Za-z0-9.-]*")
 
 
@@ -64,6 +66,7 @@ def _git(repository: Path, *arguments: str) -> None:
 def _checkout(target: Path, url: str, commit: str) -> Path:
     target.mkdir(parents=True)
     _git(target, "init", "--quiet")
+    _git(target, "remote", "add", "origin", url)  # mile201 reads roles only from a checkout that names its origin
     _git(target, "fetch", "--quiet", "--depth", "1", url, commit)
     _git(target, "checkout", "--quiet", "--detach", commit)
     return target
@@ -75,17 +78,28 @@ def _pip(command: str, *arguments: object) -> None:
                     *map(str, arguments)], check=True, stdin=subprocess.DEVNULL, stdout=sys.stderr)
 
 
-def _recipe(work: Path, packages: Path, recipe: dict) -> tuple[Path, str]:
+def _export_roles(output: Path, workspace: Path, host: Path, packages: Path, commits: dict[str, str]) -> None:
+    """Write the roles of all modules into one file. The package itself has no module checkouts and no Git."""
+    modules = workspace / "modules"
+    pins = [f"--role-module={name}={commit}" for name, commit in commits.items()
+            if json.loads((modules / name / artifacts.HOST_MANIFEST).read_text(encoding="utf-8")).get("roles")]
+    # -B: this imports from the folder that becomes the package.
+    subprocess.run([sys.executable, "-I", "-B", "-c", EXPORT_ROLES, str(host / "src"), str(packages), "export-roles",
+                    "--workspace", str(workspace), "--output", str(output), *pins],
+                   check=True, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+
+
+def _recipe(work: Path, packages: Path, recipe: dict, roles: Path) -> tuple[Path, str]:
     """Install the modules of the pinned recipe with its locked packages. Return the mile201 checkout and commit."""
     import tomllib  # Python 3.11 or newer, stage() requires 3.12
 
     source = _checkout(work / "recipe", f"https://github.com/{recipe['repository']}", recipe["commit"]) / RECIPE
     bindings = json.loads((source / "component-bindings.json").read_text(encoding="utf-8"))["bindings"].values()
     commits = {item["catalog_id"]: item["commit"] for item in bindings}
-    checkouts = {item["catalog_id"]: _checkout(work / "src" / item["catalog_id"], item["repository"], item["commit"])
+    checkouts = {item["catalog_id"]: _checkout(work / "workspace" / "modules" / item["catalog_id"], item["repository"], item["commit"])
                  for item in bindings}
     host = checkouts.pop(HOST)
-    locked, built = work / "locked", work / "modules"
+    locked, built = work / "locked", work / "wheels"
     _pip("download", "--no-deps", "--only-binary", ":all:", "--require-hashes", "--dest", locked,
          "-r", source / "python-lock.txt")
     # From here on pip sees only the verified files. It leaves out what only the build needed.
@@ -95,6 +109,7 @@ def _recipe(work: Path, packages: Path, recipe: dict) -> tuple[Path, str]:
     needed = tomllib.loads((host / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
     _pip("install", "--no-index", "--find-links", locked, "--find-links", built, "--only-binary", ":all:",
          "--no-compile", "--target", packages, *modules, *needed)
+    _export_roles(roles, work / "workspace", host, packages, commits)
     return host, commits[HOST]
 
 
@@ -108,19 +123,20 @@ def _runtime(target: Path, work: Path, pins: dict, *, python_archive: Path, gui_
     path_file = next(python.glob("python3*._pth"))
     path_file.write_text(f"{path_file.stem}.zip\n.\n{SITE_PACKAGES}\n", encoding="ascii", newline="\n")
     packages = python / SITE_PACKAGES
-    host_source, host_commit = _recipe(work, packages, pins["recipe"])
+    host, roles = target / artifacts.HOST_ARCHIVE, target / artifacts.ROLE_LIBRARY
+    host.parent.mkdir()
+    host_source, host_commit = _recipe(work, packages, pins["recipe"], roles)
     shutil.rmtree(packages / "bin", ignore_errors=True)  # console launchers, unused and bound to the build path
     (packages / "tools").mkdir()
     for name in msix.TRUSTED_BACKEND:
         shutil.copyfile(Path(__file__).with_name(name), packages / "tools" / name)
-    host = target / artifacts.HOST_ARCHIVE
-    host.parent.mkdir()
     _git(host_source, "archive", "--format=zip", "-o", str(host), host_commit)
     shutil.copyfile(gui_archive, target / artifacts.GUI_ARCHIVE)
     index = target / artifacts.INDEX
     index.write_text(json.dumps({
         "schema": artifacts.INDEX_SCHEMA, "host_commit": host_commit, "host_archive_sha256": _sha256(host),
         "gui_commit": gui["commit"], "gui_archive_sha256": gui["archive_sha256"],
+        "role_library_sha256": _sha256(roles),
     }, indent=2) + "\n", encoding="utf-8", newline="\n")
     return _sha256(index)
 

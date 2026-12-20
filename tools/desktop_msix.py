@@ -26,7 +26,7 @@ TOOLS = PYTHON_ROOT + "Lib/site-packages/tools/"
 ARCHITECTURES = {"x86": 0x014C, "x64": 0x8664, "arm64": 0xAA64}
 NATIVE_SUFFIXES = {".exe", ".dll", ".pyd"}
 RUNTIME_ARTIFACTS = {RUNTIME + path for path in (
-    desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, desktop_artifacts.GUI_ARCHIVE,
+    desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, desktop_artifacts.GUI_ARCHIVE, desktop_artifacts.ROLE_LIBRARY,
 )}
 # Every module the packaged backend loads; a test keeps the list in step with the real imports.
 TRUSTED_BACKEND = tuple(name + ".py" for name in (
@@ -220,7 +220,7 @@ def assemble_public_msix(
     architecture, files = _inventory(inventory, inventory_sha256)
     selected = _input_paths(shell_root, resources, files)
     desktop_artifacts.verify(*(selected[RUNTIME + name] for name in (
-        desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, desktop_artifacts.GUI_ARCHIVE,
+        desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, desktop_artifacts.GUI_ARCHIVE, desktop_artifacts.ROLE_LIBRARY,
     )), index_sha256=public_index_sha256)
     with tempfile.TemporaryDirectory(prefix=".mile201-msix-", dir=parent) as staging:
         stage = Path(staging)

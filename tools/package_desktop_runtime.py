@@ -390,6 +390,7 @@ def prepare_public_resources(resources: Path, *, index_sha256: str) -> dict:
         _package_child(resources, desktop_artifacts.INDEX),
         _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
         _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        _package_child(resources, desktop_artifacts.ROLE_LIBRARY),
         index_sha256=index_sha256,
     )
     output = resources / "desktop_backend.py"

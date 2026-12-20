@@ -588,6 +588,7 @@ def _public_artifacts(resources: Path, expected_sha256: str | None):
         _package_child(resources, desktop_artifacts.INDEX),
         _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
         _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        _package_child(resources, desktop_artifacts.ROLE_LIBRARY),
         index_sha256=expected_sha256,
     )
 
@@ -605,7 +606,7 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
     if state.exists() and not state.is_dir():
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
     _configure_environment(resources, state, public_artifacts=True)
-    from tools import ocean_lifecycle as lifecycle, windows_job
+    from tools import desktop_artifacts, ocean_lifecycle as lifecycle, windows_job
 
     _end_descendants_with_this_process()
 
@@ -644,7 +645,9 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 source, gui, manifest_sha256 = artifacts.materialize(staging)
                 launch = lifecycle._mile201_source_runtime_spec(
                     source, workspace, "mile201", "127.0.0.1", port,
-                    ["--gui-dist", str(gui), "--gui-manifest-sha256", manifest_sha256],
+                    ["--gui-dist", str(gui), "--gui-manifest-sha256", manifest_sha256,
+                     "--role-library", str(_package_child(resources, desktop_artifacts.ROLE_LIBRARY)),
+                     "--role-library-sha256", artifacts.role_library_sha256],
                     executable=Path(sys.executable).absolute(), components=[],
                 )
                 runtime = lifecycle._start_runtime_launch_locked(
