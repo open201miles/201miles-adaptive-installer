@@ -1471,6 +1471,10 @@ def _run_transaction_with_catalog_capture(
     return transaction, parsed, source_digest
 
 
+# The first import after an installation reads every package from disk, often through a virus scanner.
+DEPENDENCY_CHECK_TIMEOUT = 120.0
+
+
 def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtime_env: dict[str, str]) -> None:
     """Fail before launch if the isolated BACH interpreter lacks its web-server dependencies."""
     try:
@@ -1482,9 +1486,14 @@ def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtim
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=DEPENDENCY_CHECK_TIMEOUT,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise LifecycleError(
+            f"Die Python-Pakete von mile200 ließen sich nicht innerhalb von {DEPENDENCY_CHECK_TIMEOUT:g} Sekunden laden. "
+            "Der Rechner ist vermutlich stark ausgelastet; bitte erneut starten."
+        ) from exc
+    except OSError as exc:
         raise LifecycleError("Der isolierte mile200-Python-Interpreter ist nicht ausführbar.") from exc
     if proc.returncode != 0:
         diagnostic = (proc.stderr.strip() or proc.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
@@ -1598,10 +1607,15 @@ def _validate_mile201_dependencies(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=DEPENDENCY_CHECK_TIMEOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise LifecycleError(
+            f"Die Python-Pakete von mile201 ließen sich nicht innerhalb von {DEPENDENCY_CHECK_TIMEOUT:g} Sekunden laden. "
+            "Der Rechner ist vermutlich stark ausgelastet; bitte erneut starten."
+        ) from exc
+    except OSError as exc:
         raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
     if checked.returncode != 0:
         diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
