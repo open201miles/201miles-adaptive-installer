@@ -699,7 +699,8 @@ def recover_interrupted_update(workspace: Path, *, mile201: bool = False) -> boo
         candidate_root = Path(str(journal.get("candidate_root", "")))
         if candidate_root.parent != workspace.parent or not candidate_root.name.startswith(".ocean-update-"):
             raise DesktopUpdateError("Update-Journal verweist auf ein ungültiges Stagingziel.")
-        if phase == "starting" and _candidate_starts(workspace, journal):
+        # The archive is made once the new host is healthy: without a backup only the journal is out of date.
+        if phase == "starting" and (not backup.exists() or _candidate_starts(workspace, journal)):
             phase = journal["phase"] = "committed"
             _save_journal(journal_path, journal)
         if phase in {"committed", "rolled-back", "committed-retaining", "archived"}:

@@ -396,6 +396,32 @@ def test_a_program_that_reads_the_journal_does_not_undo_the_update(installed, mo
     assert _version(workspace) == "new" and b"|later task" in (workspace / "state" / "mile201.db").read_bytes()
 
 
+def test_a_journal_nobody_could_write_or_remove_never_takes_back_an_archived_update(installed, monkeypatch):
+    """Held open the whole time, it still says 'starting' after the old version went to the archive."""
+    workspace, events = installed
+    save = promotion._save_journal
+
+    def save_journal(path, journal):
+        if journal["phase"] == "committed":
+            raise PermissionError(13, "open in another program")
+        save(path, journal)
+
+    with monkeypatch.context() as held:
+        held.setattr(promotion, "_save_journal", save_journal)
+        held.setattr(promotion, "_settle", lambda *_args: None)
+        assert _update(workspace)["status"] == "updated"
+    assert json.loads(_journal(workspace).read_text(encoding="utf-8"))["phase"] == "starting"
+    _add_task(workspace)
+    lifecycle.down_for_workspace(workspace)
+    with monkeypatch.context() as once:  # for example because another program uses the port
+        _patch(once.setattr, events=events, broken="start")
+        with pytest.raises(lifecycle.LifecycleError, match="does not become healthy"):
+            lifecycle.start_installed_runtime(workspace)
+    lifecycle.start_installed_runtime(workspace)
+    assert _version(workspace) == "new" and not _journal(workspace).exists()
+    assert b"|later task" in (workspace / "state" / "mile201.db").read_bytes()
+
+
 def _limit_path_length(monkeypatch) -> None:
     """Windows without long paths: a file whose path has 260 characters or more cannot be read."""
     tree_sha256 = promotion._tree_sha256
