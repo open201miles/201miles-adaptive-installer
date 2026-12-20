@@ -2,6 +2,27 @@
 
 ## Unreleased — 2026-12-19
 
+### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
+
+- Die Quellbindung und beide READMEs nennen den Rezept-Commit `9ed3417` mit seinem neuen Python-Lock und Version 0.2.45 der gemeinsamen GUI. Ein neuer `marker`-Arbeitsordner bekommt damit die Notizseite, die Rollen seiner Module, Agenten, die Aufgaben bearbeiten und sich Merksätze notieren, und Zeitpläne, die diese Agenten starten.
+- Einen bestehenden Arbeitsordner bringt `ocean update` auf diesen Stand.
+
+### Geändert: `ocean update` lädt die Python-Pakete, bevor es den Host beendet
+
+- Die Pakete des neuen Locks werden geladen und geprüft, während die alte Version weiterläuft. Schlägt das fehl, wird die alte Version gar nicht erst beendet.
+
+### Behoben: Ein langsamer erster Start sieht nicht mehr nach einer kaputten Installation aus
+
+- Vor jedem Start werden die Python-Pakete des Hosts einmal geladen. Dafür sind jetzt 120 statt 15 Sekunden Zeit, und die Meldung nennt einen ausgelasteten Rechner als wahrscheinliche Ursache.
+
+### Behoben: Ein relativer `--workspace` funktioniert aus jedem Ordner
+
+- Ein relativer `--workspace` gilt jetzt ab dem Ordner, in dem der Befehl aufgerufen wurde. `ocean start` aus einem anderen Ordner wartet nicht mehr 90 Sekunden und scheitert dann.
+
+### Neu: Die Desktop-Laufzeit startet aus zwei geprüften öffentlichen Archiven
+
+- Die Laufzeit der Windows-App entpackt Host und GUI aus Archiven, die per SHA-256 gebunden sind. Git braucht sie nicht. Ein Store-Paket gibt es noch nicht.
+
 ### Geändert: Die Store-Dateien beschreiben mile201
 
 - Manifest und Store-Texte nennen mile201 statt des früheren Produkts, vorerst nur auf Deutsch. Die Texte sagen, welches Programm die App braucht und dass ein KI-Modell die Antworten schreibt.

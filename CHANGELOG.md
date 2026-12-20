@@ -2,6 +2,27 @@
 
 ## Unreleased — 2026-12-19
 
+### Changed: the `marker` recipe brings notes, roles, schedules and working agents
+
+- The source pins and both READMEs name recipe commit `9ed3417` with its new Python lock and version 0.2.45 of the shared GUI. A new `marker` workspace now gets the notes page, the roles of its modules, agents that work on tasks and keep notes, and schedules that start these agents.
+- `ocean update` brings an existing workspace there.
+
+### Changed: `ocean update` fetches the Python packages before it stops the host
+
+- The packages of the new lock are downloaded and checked while the old version keeps running. If that fails, the old version is never stopped.
+
+### Fixed: a slow first start no longer looks like a broken installation
+
+- Before every start, the host's Python packages are loaded once. The limit for this is now 120 instead of 15 seconds, and the message names a busy machine as the likely cause.
+
+### Fixed: a relative `--workspace` works from any folder
+
+- A relative `--workspace` is now read from the folder where the command was called; `ocean start` from another folder no longer waits 90 seconds and fails.
+
+### Added: the Desktop runtime starts from two verified public archives
+
+- The runtime for the Windows app unpacks host and GUI from archives that are bound by SHA-256. It needs no Git. There is no Store package yet.
+
 ### Changed: the Store files describe mile201
 
 - Manifest and Store texts name mile201 instead of the former product, in German only for now. The texts state what the app depends on and that an AI model writes the answers.
