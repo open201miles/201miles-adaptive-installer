@@ -44,7 +44,34 @@ eigenen Workspace, bis ein geprüfter öffentlicher Updatepfad vorliegt.
 
 ## Unsigniertes MSIX bauen
 
-Der Build benötigt vier Eingaben:
+`tools/desktop_msix_inputs.py` stellt alle Eingaben für den Paketbau zusammen:
+
+```powershell
+python -m tools.desktop_msix_inputs --output C:\build\in `
+  --shell-exe C:\build\ellmos-system-gui-desktop.exe --python-archive C:\build\python.zip `
+  --gui-archive C:\build\gui.zip --version 1.0.0.0
+```
+
+Der Aufruf benötigt Python 3.12 für Windows x64, Git und Zugriff auf GitHub und
+PyPI. Er schreibt einen neuen Ordner und gibt die Pfade und Prüfsummen für den
+nächsten Schritt als JSON aus. Die erlaubten Stände stehen im Repository:
+
+| Datei | Inhalt |
+|---|---|
+| `packaging/windows-store/desktop-msix-pins.v1.json` | Eingebettetes Python, Commit des marker-Rezepts und Commit der Shell |
+| `architecture/gui-consumer.v1.json` | Release-Archiv der Oberfläche |
+
+Das marker-Rezept aus `201miles-bundles` legt die Commits von mile201 und allen
+Modulen fest, dazu die Python-Pakete mit Prüfsummen. Der Aufruf baut die Module
+aus diesen Commits und verwendet dafür nur Pakete, deren Prüfsumme stimmt. Reine
+Bauwerkzeuge wie setuptools gelangen nicht ins Paket.
+
+Der Microsoft Store verlangt eine Paketversion mit vier Zahlen. Die erste darf
+nicht 0 sein, die letzte bleibt 0. Andere Versionen lehnt der Aufruf ab. Für
+Testpakete setzen `--fixture-name` und `--fixture-publisher` eine eigene
+Identität, die mit `OPEN201.` beginnt und `Fixture` enthält.
+
+Der Paketbau selbst benötigt vier Eingaben:
 
 - die gebaute Windows-Shell mit `AppxManifest.xml` und den dort genannten
   PNG-Dateien unter `Assets/`,

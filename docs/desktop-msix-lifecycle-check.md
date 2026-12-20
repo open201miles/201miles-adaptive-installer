@@ -58,3 +58,14 @@ Enthält B eine andere mile201-Version, lehnt die Laufzeit den vorhandenen
 Arbeitsordner bisher ab, und der Ablauf endet mit `held`. Dafür fehlt noch der
 Update-Weg für den Arbeitsordner. Ein Paar mit gleicher mile201-Version und
 höherer Paketversion lässt sich vollständig prüfen.
+
+## Prüflauf auf GitHub
+
+Der Workflow `Desktop MSIX check` (`.github/workflows/desktop-msix.yml`) startet
+nur von Hand. Er baut zwei Testpakete aus den festgelegten öffentlichen Ständen,
+signiert sie mit einem Zertifikat, das nur in diesem Lauf existiert, prüft den
+ganzen Ablauf und führt das Windows App Certification Kit aus. Er benutzt nie die
+Store-Identität.
+
+Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen, keine
+Pakete. Der Lauf nutzt Windows Server und ist kein Beleg für Windows 11.
