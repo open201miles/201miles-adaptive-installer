@@ -31,13 +31,14 @@ def requests(monkeypatch, *chunks):
     """Deliver the chunks one by one, then end of file; a callable runs between two reads."""
     pending = list(chunks)
 
-    def read(_fd, _size):
+    def waiting():
         while pending and callable(pending[0]):
             pending.pop(0)()
-        return pending.pop(0) if pending else b""
+        return len(pending[0]) if pending else None
 
     monkeypatch.setattr(desktop_backend.sys, "stdin", type("Pipe", (), {"fileno": lambda self: 0})())
-    monkeypatch.setattr(desktop_backend.os, "read", read)
+    monkeypatch.setattr(desktop_backend, "_waiting_bytes", waiting)
+    monkeypatch.setattr(desktop_backend.os, "read", lambda _fd, _size: pending.pop(0))
 
 
 def test_one_console_at_a_time_and_none_left_after_the_app_closes(monkeypatch):

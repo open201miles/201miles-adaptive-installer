@@ -116,6 +116,7 @@ def test_a_first_start_that_failed_before_the_marker_can_be_repeated(tmp_path, m
     monkeypatch.setattr(desktop_backend, "_current_package_root", lambda: None)
     monkeypatch.setattr(desktop_backend, "_configure_environment",
                         lambda _resources, state, **_options: state.mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(desktop_backend, "_end_descendants_with_this_process", lambda: None)  # this is pytest itself
     workspace = tmp_path / "workspace"
     marker = workspace / "mile201.desktop-artifacts.json"
 

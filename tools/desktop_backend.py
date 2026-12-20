@@ -17,7 +17,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import stat
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -37,6 +40,8 @@ INPUT_FILES = (
     "system.json",
 )
 HEALTH_TIMEOUT = 120.0
+WATCH_INTERVAL = 0.5
+SHUTDOWN_LIMIT = 60.0
 ERROR_INSUFFICIENT_BUFFER = 122
 APPMODEL_ERROR_NO_PACKAGE = 15700
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -446,8 +451,8 @@ def _stop_owned_runtime(workspace: Path, instance_id: str) -> None:
             raise DesktopRuntimeError("Die eigene mile201-Instanz konnte nicht bestätigt beendet werden.")
 
 
-def _parent_has_exited() -> bool:
-    """Check the desktop-owned Windows pipe without reading from Git's stdin."""
+def _waiting_bytes() -> int | None:
+    """Bytes waiting in the desktop-owned Windows pipe, or None once the app is gone. Never blocks or reads."""
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -458,7 +463,7 @@ def _parent_has_exited() -> bool:
     file_type.argtypes = [wintypes.HANDLE]
     file_type.restype = wintypes.DWORD
     if file_type(pipe) != 3:  # FILE_TYPE_PIPE
-        return True
+        return None
 
     peek = kernel.PeekNamedPipe
     peek.argtypes = [
@@ -466,12 +471,28 @@ def _parent_has_exited() -> bool:
         wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPDWORD,
     ]
     peek.restype = wintypes.BOOL
-    if peek(pipe, None, 0, None, None, None):
-        return False
+    waiting = wintypes.DWORD()
+    if peek(pipe, None, 0, None, ctypes.byref(waiting), None):
+        return waiting.value
     error = ctypes.get_last_error()
     if error in {109, 232, 233}:  # broken pipe, no data, or pipe disconnected
-        return True
+        return None
     raise ctypes.WinError(error)
+
+
+def _parent_has_exited() -> bool:
+    return _waiting_bytes() is None
+
+
+def _end_descendants_with_this_process() -> None:
+    """Whatever ends this process, even a crash, also ends the runtime it started.
+
+    An orphaned runtime would keep the workspace busy and block every later start of the app.
+    """
+    from tools import windows_job
+
+    job = windows_job.create_kill_on_close_job()  # the handle stays open until this process ends
+    windows_job.assign_and_resume(job, types.SimpleNamespace(_handle=-1), resume=False)  # -1: this process
 
 
 def _ready_origin(origin: str, *, status: str, health: str) -> str:
@@ -524,7 +545,8 @@ def _open_device_code_console(source: Path, workspace: Path, instance_id: str) -
 
 
 def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool],
-                    open_console: Callable[[], subprocess.Popen] | None = None) -> None:
+                    open_console: Callable[[], subprocess.Popen] | None = None,
+                    runtime_alive: Callable[[], bool] = lambda: True) -> None:
     if parent_closed():
         return
     print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
@@ -532,10 +554,14 @@ def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool]
     try:
         # Wait after startup, so the parent pipe cannot overlap
         # with launching a Git or runtime subprocess.
-        while request := os.read(sys.stdin.fileno(), 4096):
-            if open_console is None or DEVICE_CODE_REQUEST not in request:
-                continue
-            if console is None or console.poll() is not None:
+        while (waiting := _waiting_bytes()) is not None:
+            if not runtime_alive():
+                raise DesktopRuntimeError("mile201 wurde unerwartet beendet.")
+            request = os.read(sys.stdin.fileno(), waiting) if waiting else b""
+            if not request:
+                time.sleep(WATCH_INTERVAL)
+            elif (open_console is not None and DEVICE_CODE_REQUEST in request
+                    and (console is None or console.poll() is not None)):
                 try:
                     console = open_console()
                 except OSError:
@@ -579,7 +605,9 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
     if state.exists() and not state.is_dir():
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
     _configure_environment(resources, state, public_artifacts=True)
-    from tools import ocean_lifecycle as lifecycle
+    from tools import ocean_lifecycle as lifecycle, windows_job
+
+    _end_descendants_with_this_process()
 
     reply_stream = sys.stdout
     instance_id = None
@@ -609,6 +637,9 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                     reservation.bind(("127.0.0.1", 0))
                     port = reservation.getsockname()[1]
                 lifecycle._assert_runtime_start_available(workspace, host="127.0.0.1", port=port)
+                for leftover in state.glob("verified-runtime-*"):  # nothing runs here, so a crash left it behind
+                    if leftover != staging:
+                        shutil.rmtree(leftover, ignore_errors=True)
                 lifecycle._write_json_private(marker, identity)
                 source, gui, manifest_sha256 = artifacts.materialize(staging)
                 launch = lifecycle._mile201_source_runtime_spec(
@@ -622,12 +653,17 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 instance_id = runtime["instance_id"]
                 origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
             _reply_and_wait(reply_stream, origin, parent_closed,
-                            lambda: _open_device_code_console(source, workspace, instance_id))
+                            lambda: _open_device_code_console(source, workspace, instance_id),
+                            lambda: windows_job.process_is_alive(runtime["supervisor_pid"]))
         finally:
             if instance_id is not None:
+                # A stop that hangs must not keep the app from starting again.
+                limit = threading.Timer(SHUTDOWN_LIMIT, os._exit, (1,))
+                limit.daemon = True
+                limit.start()
                 with contextlib.redirect_stdout(sys.stderr):
                     _stop_owned_runtime(workspace, instance_id)
-            shutil.rmtree(staging)
+            shutil.rmtree(staging, ignore_errors=True)  # the next start removes what is still in use
 
 
 def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
