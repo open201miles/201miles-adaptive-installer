@@ -140,6 +140,17 @@ def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credential
     assert "must-not-be-inherited" not in env.values()
 
 
+@pytest.mark.parametrize("product,check", [
+    ("mile201", lambda folder: lifecycle._validate_mile201_dependencies([sys.executable], folder, folder, {})),
+    ("mile200", lambda folder: lifecycle._validate_bach_dependencies(lifecycle.Path(sys.executable), folder, {})),
+])
+def test_a_slow_package_check_is_not_reported_as_a_broken_interpreter(tmp_path, monkeypatch, product, check):
+    assert lifecycle.DEPENDENCY_CHECK_TIMEOUT >= 60  # 15 seconds were too short for a cold first start
+    monkeypatch.setattr(lifecycle, "DEPENDENCY_CHECK_TIMEOUT", 0.001)
+    with pytest.raises(lifecycle.LifecycleError, match=f"{product} ließen sich nicht innerhalb von 0.001 Sekunden laden"):
+        check(tmp_path)
+
+
 def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
     with pytest.raises(lifecycle.LifecycleError, match="127.0.0.1"):
         build_spec(runtime, host="0.0.0.0")
