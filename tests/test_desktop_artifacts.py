@@ -109,6 +109,41 @@ def test_desktop_rejects_artifacts_before_workspace_writes(tmp_path, monkeypatch
     assert not workspace.parent.exists()
 
 
+def test_a_first_start_that_failed_before_the_marker_can_be_repeated(tmp_path, monkeypatch):
+    resources = tmp_path / "resources"
+    index, *_ = _resources(resources)
+    _packaged_module(monkeypatch, resources)
+    monkeypatch.setattr(desktop_backend, "_current_package_root", lambda: None)
+    monkeypatch.setattr(desktop_backend, "_configure_environment",
+                        lambda _resources, state, **_options: state.mkdir(parents=True, exist_ok=True))
+    workspace = tmp_path / "workspace"
+    marker = workspace / "mile201.desktop-artifacts.json"
+
+    def start():
+        desktop_backend._serve(workspace, resources, lambda: False, public_runtime_sha256=_sha(index))
+
+    def killed_while_writing(path, _value):
+        path.with_name(f".{path.name}.1234.tmp").write_text("{", encoding="utf-8")
+        raise OSError("disk full")
+
+    with monkeypatch.context() as full_disk:
+        full_disk.setattr(ocean_lifecycle, "_write_json_private", killed_while_writing)
+        with pytest.raises(OSError, match="disk full"):
+            start()
+    assert (workspace / ocean_lifecycle.START_LOCK).exists() and not marker.exists()
+
+    def reached_the_launch(*_args, **_options):
+        raise RuntimeError("reached the launch")
+
+    monkeypatch.setattr(ocean_lifecycle, "_mile201_source_runtime_spec", reached_the_launch)
+    with pytest.raises(RuntimeError, match="reached the launch"):
+        start()
+    marker.unlink()
+    (workspace / "notes.txt").write_text("someone else's file", encoding="utf-8")
+    with pytest.raises(desktop_backend.DesktopRuntimeError, match="freien Workspace"):
+        start()
+
+
 def test_os_package_authority_applies_only_to_its_fixed_resource_path(tmp_path, monkeypatch):
     package_root = tmp_path / "app"
     resources = package_root / "ocean-runtime"

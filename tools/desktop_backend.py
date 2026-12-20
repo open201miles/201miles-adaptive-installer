@@ -533,7 +533,10 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
         if os.path.lexists(marker):
             if _package_child(workspace, marker.name) != marker or lifecycle._read_json(marker) != identity:
                 raise DesktopRuntimeError("Der Workspace ist an ein anderes öffentliches Desktop-Paket gebunden.")
-        elif workspace.exists() and (not workspace.is_dir() or any(workspace.iterdir())):
+        elif workspace.exists() and (not workspace.is_dir() or any(
+            # What a first start leaves behind when it fails before the marker is written.
+            path.name != lifecycle.START_LOCK and not path.match(f".{marker.name}.*.tmp") for path in workspace.iterdir()
+        )):
             raise DesktopRuntimeError("Das öffentliche Desktop-Paket benötigt einen eigenen freien Workspace.")
         for name in (lifecycle.START_LOCK, lifecycle.RUNTIME_STATE, lifecycle.RUNTIME_SPEC,
                      "logs", "logs/runtime.log", "logs/supervisor.log"):
