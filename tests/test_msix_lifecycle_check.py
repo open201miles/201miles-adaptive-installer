@@ -1,10 +1,12 @@
 """Hermetic gate tests. The native unsigned check is a separate Windows probe."""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import subprocess
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
 
@@ -140,7 +142,7 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     }))
     (workspace / "ocean.runtime.json").write_text(json.dumps({
         "runtime_id": "mile201", "status": "running", "instance_id": "owned",
-        "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970},
+        "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970, "token": "control-secret"},
     }))
     monkeypatch.setattr(check, "_tcp_open", lambda _: True)
     monkeypatch.setattr(check, "_health", lambda origin: origin == "http://127.0.0.1:8081")
@@ -148,8 +150,51 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     ready = check._read_ready(package, family, shell, 1)
     assert (ready["instance_id"], ready["ports"], ready["location"], ready["workspace"]) == (
         "owned", (8081, 9970), location, workspace)
-    with pytest.raises(check.CycleError, match="Health"):
+    with pytest.raises(check.CycleError, match="Health") as caught:
         check._read_ready(replace(package, index_sha256="0" * 64), family, shell, 1)
+    assert '"marker_differs_in": ["index_sha256"]' in str(caught.value) and '"runtime_status": "running"' in str(caught.value)
+    assert "control-secret" not in str(caught.value)
+
+
+def test_close_continues_until_the_start_page_is_closed_too():
+    windows = ["start page", "app"]
+    shell = type("Shell", (), {"request_close": lambda self: windows.pop(), "closed": lambda self: not windows})()
+    check._close(shell, None, 5)
+    assert not windows
+
+
+def test_failed_close_keeps_the_first_error():
+    with pytest.raises(check.CycleError) as caught:
+        try:
+            raise check.CycleError("not ready.")
+        finally:
+            check._close(type("Shell", (), {"request_close": lambda self: None, "closed": lambda self: False})(), None, 0)
+    assert check._message(caught.value).startswith("not ready. Shell-Ende")
+
+
+def test_only_real_windows_are_asked_to_close():
+    if check.os.name != "nt":
+        pytest.skip("native Windows messages")
+
+    def asked():
+        user, w = ctypes.WinDLL("user32", use_last_error=True), check.win.w
+        api = check.win._api
+        # Windows of this thread live on a desktop of their own, so nobody sees them.
+        desktop = api(user, "CreateDesktopW", w.HANDLE, w.LPCWSTR, w.LPCWSTR, w.LPVOID, w.DWORD, w.DWORD, w.LPVOID)(
+            "mile201-test", None, None, 0, 0x10000000, None)
+        assert desktop and api(user, "SetThreadDesktop", w.BOOL, w.HANDLE)(desktop)
+        create = api(user, "CreateWindowExW", w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4,
+                     w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID)
+        peek = api(user, "PeekMessageW", w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT, w.UINT)
+        made = {name: create(extended, "STATIC", name, style, 0, 0, 9, 9, None, None, None, None) for name, extended, style in (
+            ("app", 0, 0x10CF0000), ("internal", 0x80, 0x90000000), ("hidden", 0, 0x00CF0000))}
+        shell = object.__new__(check.win.OwnedShell)
+        shell.pid, shell.closed = check.os.getpid(), lambda: False
+        assert all(made.values()) and shell.request_close()
+        return [name for name, window in made.items() if peek(ctypes.byref(w.MSG()), window, 0x10, 0x10, 1)]
+
+    with ThreadPoolExecutor(1) as thread:
+        assert thread.submit(asked).result(30) == ["app"]
 
 
 @pytest.mark.parametrize(("staged_remains", "removal_deletes_data"), [(False, True), (False, False), (True, True)])

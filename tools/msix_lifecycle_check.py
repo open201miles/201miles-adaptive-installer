@@ -218,6 +218,18 @@ def _workspaces(family: str) -> dict[str, Path]:
             "profile": local / APP_DATA / WORKSPACE}
 
 
+def _observed(workspace: Path, expected: dict) -> dict:
+    """Names and states only: the runtime file holds a control token, and the protocol is public."""
+    found = {}
+    for key, name in (("marker", PUBLIC_MARKER), ("runtime", RUNTIME_STATE)):
+        try:
+            found[key] = _local_json(workspace / name)
+        except (OSError, ValueError, DesktopRuntimeError):
+            found[key] = {}
+    return {"entries": sorted(path.name for path in workspace.iterdir()), "runtime_status": found["runtime"].get("status"),
+            "marker_differs_in": sorted(key for key in expected if found["marker"].get(key) != expected[key])}
+
+
 def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> dict:
     expected = {"schema": PUBLIC_WORKSPACE, "package_version": package.version,
                 "index_sha256": package.index_sha256, "host_commit": package.host_commit}
@@ -239,15 +251,16 @@ def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> di
             except (OSError, ValueError, DesktopRuntimeError):
                 pass
         time.sleep(0.25)
-    raise CycleError("Die aktivierte Shell lieferte keinen bestätigten Health- und Generationsbeleg.")
+    observed = {name: _observed(path, expected) for name, path in _workspaces(family).items() if path.is_dir()}
+    raise CycleError("Die aktivierte Shell lieferte keinen bestätigten Health- und Generationsbeleg. "
+                     f"Gefunden: {json.dumps(observed)}.")
 
 
 def _close(shell, evidence: dict | None, timeout: int):
     deadline = time.monotonic() + timeout
-    requested = False
     while time.monotonic() < deadline:
-        if not requested:
-            requested = shell.request_close()
+        # Closing the app window leads back to the start page. Only closing that one ends the app.
+        shell.request_close()
         if shell.closed():
             if evidence is None:
                 # Without an admitted generation the attached shell's exit
@@ -343,6 +356,12 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                     report["fixture_cleanup_unconfirmed"] = True
 
 
+def _message(error: Exception) -> str:
+    """A failed close must not hide why the app was closed."""
+    earlier = error.__context__
+    return f"{earlier} {error}" if isinstance(earlier, CycleError) else str(error)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Prüft ein signiertes A/B-MSIX-Paar für eine frische OPEN201-Fixture.")
     for label in ("a", "b"):
@@ -368,7 +387,7 @@ def main(argv=None) -> int:
             apply_cycle(a, b, target=args.target_host, signtool=args.signtool, timeout=args.timeout, report=report)
             report["status"] = "passed"
     except (CycleError, DesktopRuntimeError, desktop_artifacts.DesktopArtifactError, win.WindowsProbeError) as error:
-        report.update(status="held", error=str(error))
+        report.update(status="held", error=_message(error))
     except (RuntimeError, ValueError, TypeError, OSError, KeyError, zipfile.BadZipFile,
             ElementTree.ParseError, subprocess.SubprocessError) as error:
         report.update(status="held", error=f"Nativer Prüfschritt fehlgeschlagen ({type(error).__name__}).")

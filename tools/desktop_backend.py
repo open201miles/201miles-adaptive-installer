@@ -242,6 +242,8 @@ def _configure_environment(resources: Path, state: Path, *, public_artifacts: bo
         for key in ("SYSTEMROOT", "WINDIR", "USERNAME", "USERDOMAIN", "COMSPEC")
         if key in os.environ
     }
+    if os.name == "nt" and "USERNAME" not in environment:
+        environment["USERNAME"] = os.getlogin()  # the app passes no user name, but protecting the state files needs it
     folders = {
         "HOME": state / "profile",
         "USERPROFILE": state / "profile",

@@ -3,10 +3,12 @@ import contextlib
 import ctypes
 import json
 import hashlib
+import os
 import shutil
 import subprocess
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -524,3 +526,13 @@ def test_desktop_update_retains_candidate_when_stop_is_unconfirmed(tmp_path, mon
     assert (workspace / "modules/wiki/module.txt").read_text(encoding="utf-8") == "old module"
     assert (workspace / "ocean.install.json").read_bytes() == _old_bytes
     assert not (profile / desktop_update.JOURNAL_NAME).exists()
+
+
+def test_the_few_variables_the_app_passes_are_enough_to_protect_the_state(tmp_path):
+    if os.name != "nt":
+        pytest.skip("Windows file protection")
+    windows = os.environ["SystemRoot"]
+    with patch.dict(os.environ, {"SystemRoot": windows, "WINDIR": windows, "PATH": windows + r"\System32"}, clear=True):
+        desktop_backend._configure_environment(tmp_path / "package", tmp_path / "state", public_artifacts=True)
+        ocean_lifecycle._write_json_private(tmp_path / "state" / "private.json", {"token": "x"})
+    assert json.loads((tmp_path / "state" / "private.json").read_text(encoding="utf-8")) == {"token": "x"}
