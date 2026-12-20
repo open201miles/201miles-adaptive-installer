@@ -24,6 +24,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 SCHEMA = "ellmos.ocean-desktop-runtime.v1"
+PUBLIC_MARKER = "mile201.desktop-artifacts.json"
+PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
 RESOURCE_SCHEMA = "ellmos.ocean-desktop-resources.v1"
 INPUT_FILES = (
     "bindings.template.json",
@@ -517,8 +519,8 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
         return
     if state == resources or state.is_relative_to(resources):
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand gehört außerhalb des Pakets.")
-    marker = workspace / "mile201.desktop-artifacts.json"
-    identity = {"schema": "mile201.desktop-artifact-workspace.v1",
+    marker = workspace / PUBLIC_MARKER
+    identity = {"schema": PUBLIC_WORKSPACE,
                 "index_sha256": artifacts.index_sha256, "host_commit": artifacts.host_commit}
     if state.exists() and not state.is_dir():
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")

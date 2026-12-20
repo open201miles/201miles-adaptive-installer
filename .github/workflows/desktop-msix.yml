@@ -1,0 +1,162 @@
+name: Desktop MSIX check
+
+# Manual only. Builds two test packages from pinned public sources on a throwaway runner, signs them with a
+# certificate that exists only in this job, then installs, starts, updates, starts and removes the app and
+# runs the Windows App Certification Kit. It never uses the Store identity and needs no repository secret.
+# Only the protocol is uploaded, not the packages. The runner is Windows Server: no proof for Windows 11.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-msix
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Build, install, update, remove, WACK
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONIOENCODING: utf-8
+      FIXTURE_NAME: OPEN201.UpdateFixture
+      FIXTURE_PUBLISHER: CN=OPEN201 Update Fixture
+      VERSION_A: 1.0.0.0
+      VERSION_B: 1.0.1.0
+      WORK: ${{ github.workspace }}\.msix
+      PROTOCOL: ${{ github.workspace }}\.msix\protocol
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the installer
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read the pinned sources
+        id: pins
+        run: |
+          $pins = Get-Content packaging/windows-store/desktop-msix-pins.v1.json -Raw | ConvertFrom-Json
+          $gui = Get-Content architecture/gui-consumer.v1.json -Raw | ConvertFrom-Json
+          $archive = "$($gui.id)-$($gui.version)-$($gui.source.commit.Substring(0, 12)).zip"
+          @(
+            "shell_repository=$($pins.shell.repository)"
+            "shell_commit=$($pins.shell.commit)"
+            "shell_feature=$($pins.shell.feature)"
+            "python_url=$($pins.python.url)"
+            "gui_url=https://github.com/$($gui.source.repository)/releases/download/v$($gui.version)/$archive"
+          ) >> $env:GITHUB_OUTPUT
+
+      - name: Check out the Desktop shell
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pins.outputs.shell_repository }}
+          ref: ${{ steps.pins.outputs.shell_commit }}
+          path: .msix/shell
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Build the Desktop shell
+        working-directory: .msix/shell/src-tauri
+        env:
+          SHELL_FEATURE: ${{ steps.pins.outputs.shell_feature }}
+        run: cargo build --release --locked --features $env:SHELL_FEATURE
+
+      - name: Stage and pack both versions
+        env:
+          PYTHON_URL: ${{ steps.pins.outputs.python_url }}
+          GUI_URL: ${{ steps.pins.outputs.gui_url }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory $env:PROTOCOL | Out-Null
+          Invoke-WebRequest $env:PYTHON_URL -OutFile $env:WORK\python.zip
+          Invoke-WebRequest $env:GUI_URL -OutFile $env:WORK\gui.zip
+          $makeappx = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe")[-1].FullName
+          $staged = python -m tools.desktop_msix_inputs --output $env:WORK\in `
+            --shell-exe $env:WORK\shell\src-tauri\target\release\ellmos-system-gui-desktop.exe `
+            --python-archive $env:WORK\python.zip --gui-archive $env:WORK\gui.zip `
+            --version $env:VERSION_A --version $env:VERSION_B `
+            --fixture-name $env:FIXTURE_NAME --fixture-publisher $env:FIXTURE_PUBLISHER | ConvertFrom-Json
+          foreach ($package in $staged.packages) {
+            python -m tools.package_desktop_runtime --resources $staged.resources `
+              --public-runtime-sha256 $staged.public_runtime_sha256 --msix-shell-root $package.shell_root `
+              --msix-inventory $package.inventory --msix-inventory-sha256 $package.inventory_sha256 `
+              --makeappx $makeappx --msix-output "$env:WORK\$($package.version).msix" |
+              Set-Content "$env:PROTOCOL\build-$($package.version).json"
+          }
+
+      # The key cannot be exported. The public part goes into the machine stores of this runner only:
+      # TrustedPeople for the installation, Root for SignTool. GitHub discards the machine after the job.
+      - name: Sign with a certificate of this job
+        id: sign
+        shell: powershell
+        run: |
+          $certificate = New-SelfSignedCertificate -Type Custom -Subject $env:FIXTURE_PUBLISHER `
+            -KeyUsage DigitalSignature -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) `
+            -CertStoreLocation Cert:\CurrentUser\My `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate.RawData)
+          foreach ($name in 'TrustedPeople', 'Root') {
+            $store = [Security.Cryptography.X509Certificates.X509Store]::new($name, 'LocalMachine')
+            $store.Open('ReadWrite')
+            $store.Add($public)
+            $store.Close()
+          }
+          $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe")[-1].FullName
+          foreach ($version in $env:VERSION_A, $env:VERSION_B) {
+            & $signtool sign /fd SHA256 /sha1 $certificate.Thumbprint "$env:WORK\$version.msix"
+            if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $version." }
+          }
+
+      - name: Install, start, update, start, remove
+        run: |
+          $a = "$env:WORK\$env:VERSION_A.msix"
+          $b = "$env:WORK\$env:VERSION_B.msix"
+          $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe")[-1].FullName
+          python -m tools.msix_lifecycle_check `
+            --package-a $a --sha256-a (Get-FileHash $a).Hash.ToLower() `
+            --package-b $b --sha256-b (Get-FileHash $b).Hash.ToLower() `
+            --fixture-name $env:FIXTURE_NAME --publisher $env:FIXTURE_PUBLISHER --signtool $signtool `
+            --timeout 300 --apply --target-host ([Net.Dns]::GetHostName()) |
+            Tee-Object "$env:PROTOCOL\lifecycle.json"
+          exit $LASTEXITCODE
+
+      - name: Windows App Certification Kit
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        run: |
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $appcert)) { throw 'The Windows App Certification Kit is not installed on this runner.' }
+          $report = "$env:PROTOCOL\wack.xml"
+          & $appcert reset
+          & $appcert test -appxpackagepath "$env:WORK\$env:VERSION_B.msix" -reportoutputpath $report
+          if (-not (Test-Path $report)) { throw "The kit wrote no report (exit $LASTEXITCODE)." }
+          $result = ([xml](Get-Content $report -Raw)).REPORT.OVERALL_RESULT
+          "WACK: $result" | Tee-Object "$env:PROTOCOL\wack.txt"
+          if ($result -ne 'PASS') { throw "Windows App Certification Kit: $result" }
+
+      - name: Write the summary
+        if: ${{ !cancelled() }}
+        run: |
+          $os = (Get-CimInstance Win32_OperatingSystem).Caption
+          "Tested on $os. This is no proof for Windows 11." >> $env:GITHUB_STEP_SUMMARY
+          foreach ($name in 'lifecycle.json', 'wack.txt') {
+            $path = Join-Path $env:PROTOCOL $name
+            $text = if (Test-Path $path) { Get-Content $path -Raw } else { "$name is missing." }
+            "``````text`n$text`n``````" >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Keep the protocol
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-msix-protocol
+          path: .msix/protocol
+          include-hidden-files: true
+          if-no-files-found: error
