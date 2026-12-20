@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -218,6 +219,13 @@ def _workspaces(family: str) -> dict[str, Path]:
             "profile": local / APP_DATA / WORKSPACE}
 
 
+def _log_trace(text: str) -> list[str]:
+    """Where a logged error happened and its type. Messages are left out: they can hold paths, ports or a token."""
+    frames = re.findall(r'^\s*File "(?:[^"\n]*[\\/])?([\w.-]+)", line (\d+), in ([\w<>]+)|^(?:\w+\.)*(\w+(?:Error|Exception|Expired))\b',
+                        text, re.MULTILINE)
+    return [error or f"{name}:{line} {function}" for name, line, function, error in frames][-12:]
+
+
 def _observed(workspace: Path, expected: dict) -> dict:
     """Names and states only: the runtime file holds a control token, and the protocol is public."""
     found = {}
@@ -226,7 +234,11 @@ def _observed(workspace: Path, expected: dict) -> dict:
             found[key] = _local_json(workspace / name)
         except (OSError, ValueError, DesktopRuntimeError):
             found[key] = {}
-    return {"entries": sorted(path.name for path in workspace.iterdir()), "runtime_status": found["runtime"].get("status"),
+    logs = {}
+    for path in sorted((workspace / "logs").glob("*.log")):
+        with contextlib.suppress(OSError):
+            logs[path.name] = {"bytes": path.stat().st_size, "trace": _log_trace(path.read_text(encoding="utf-8", errors="replace"))}
+    return {"entries": sorted(path.name for path in workspace.iterdir()), "runtime_status": found["runtime"].get("status"), "logs": logs,
             "marker_differs_in": sorted(key for key in expected if found["marker"].get(key) != expected[key])}
 
 

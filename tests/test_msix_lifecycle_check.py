@@ -144,6 +144,10 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
         "runtime_id": "mile201", "status": "running", "instance_id": "owned",
         "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970, "token": "control-secret"},
     }))
+    (workspace / "logs").mkdir()
+    (workspace / "logs" / "runtime.log").write_text(
+        'Traceback (most recent call last):\n  File "C:\\Users\\private-name\\src\\db.py", line 33, in open\n'
+        "    connect(path)\nsqlite3.OperationalError: C:\\Users\\private-name on port 8081 control-secret\n", encoding="utf-8")
     monkeypatch.setattr(check, "_tcp_open", lambda _: True)
     monkeypatch.setattr(check, "_health", lambda origin: origin == "http://127.0.0.1:8081")
     shell = type("Owned", (), {"closed": lambda self: False})()
@@ -153,7 +157,8 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     with pytest.raises(check.CycleError, match="Health") as caught:
         check._read_ready(replace(package, index_sha256="0" * 64), family, shell, 1)
     assert '"marker_differs_in": ["index_sha256"]' in str(caught.value) and '"runtime_status": "running"' in str(caught.value)
-    assert "control-secret" not in str(caught.value)
+    assert '"trace": ["db.py:33 open", "OperationalError"]' in str(caught.value)
+    assert not any(private in str(caught.value) for private in ("control-secret", "private-name", "8081"))
 
 
 def test_close_continues_until_the_start_page_is_closed_too():
