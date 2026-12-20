@@ -414,6 +414,14 @@ python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.
 python ocean.py start --workspace <workspace>
 ```
 
+The chat in the GUI needs a local model. Name it once when you start; the choice is saved in the workspace and applies to
+every later start. Without `--chat-base-url`, Ollama at `http://127.0.0.1:11434/v1` is used; only local addresses are accepted.
+If mile201 is already running, stop it with `ocean down` before you choose another model:
+
+```bash
+python ocean.py start --workspace <workspace> --chat-model <model-name>
+```
+
 `plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
