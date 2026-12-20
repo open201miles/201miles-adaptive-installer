@@ -150,6 +150,7 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
         "    connect(path)\nsqlite3.OperationalError: C:\\Users\\private-name on port 8081 control-secret\n", encoding="utf-8")
     monkeypatch.setattr(check, "_tcp_open", lambda _: True)
     monkeypatch.setattr(check, "_health", lambda origin: origin == "http://127.0.0.1:8081")
+    monkeypatch.setattr(check, "STEADY_SECONDS", 0)
     shell = type("Owned", (), {"closed": lambda self: False})()
     ready = check._read_ready(package, family, shell, 1)
     assert (ready["instance_id"], ready["ports"], ready["location"], ready["workspace"]) == (
@@ -159,6 +160,19 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     assert '"marker_differs_in": ["index_sha256"]' in str(caught.value) and '"runtime_status": "running"' in str(caught.value)
     assert '"trace": ["db.py:33 open", "OperationalError"]' in str(caught.value)
     assert not any(private in str(caught.value) for private in ("control-secret", "private-name", "8081"))
+
+
+def test_an_app_that_drops_its_ready_runtime_fails(tmp_path, monkeypatch):
+    evidence = {"instance_id": "owned", "workspace": tmp_path, "seconds": 1.0}
+    state = tmp_path / check.RUNTIME_STATE
+    shell = type("Owned", (), {"closed": lambda self: False})()
+    monkeypatch.setattr(check, "STEADY_SECONDS", 1)
+    state.write_text(json.dumps({"status": "running", "instance_id": "owned"}))
+    assert check._stay_up(evidence, shell) is evidence
+    for changed in ({"status": "stopped", "instance_id": "owned"}, {"status": "running", "instance_id": "other"}):
+        state.write_text(json.dumps(changed))
+        with pytest.raises(check.CycleError, match="kurz darauf beendet"):
+            check._stay_up(evidence, shell)
 
 
 def test_close_continues_until_the_start_page_is_closed_too():

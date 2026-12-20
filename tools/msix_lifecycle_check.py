@@ -35,6 +35,8 @@ MAX_METADATA = 64 * 1024
 APP_DATA = "ai.ellmos.system-gui.desktop"
 WORKSPACE = "mile201"
 DATABASE = "state/mile201.db"
+# After the runtime is ready, the shell asks it once more and stops it when the answer does not suit it.
+STEADY_SECONDS = 15
 
 
 class CycleError(RuntimeError):
@@ -242,6 +244,19 @@ def _observed(workspace: Path, expected: dict) -> dict:
             "marker_differs_in": sorted(key for key in expected if found["marker"].get(key) != expected[key])}
 
 
+def _stay_up(evidence: dict, shell) -> dict:
+    """Ready for a moment is not enough: the app must keep its runtime."""
+    deadline = time.monotonic() + STEADY_SECONDS
+    while time.monotonic() < deadline:
+        _require(not shell.closed(), "Die aktivierte Fixture-Shell hat sich nach dem Start beendet.")
+        with contextlib.suppress(OSError, ValueError, DesktopRuntimeError):  # The file may be replaced right now.
+            runtime = _local_json(evidence["workspace"] / RUNTIME_STATE)
+            _require((runtime.get("status"), runtime.get("instance_id")) == ("running", evidence["instance_id"]),
+                     f"Die Laufzeit war nach {evidence['seconds']} s bereit und wurde kurz darauf beendet.")
+        time.sleep(0.25)
+    return evidence
+
+
 def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> dict:
     expected = {"schema": PUBLIC_WORKSPACE, "package_version": package.version,
                 "index_sha256": package.index_sha256, "host_commit": package.host_commit}
@@ -257,9 +272,10 @@ def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> di
                     if all(_tcp_open(port) for port in ports) and _health(runtime["runtime_url"]):
                         _require(isinstance(runtime.get("instance_id"), str) and bool(runtime["instance_id"]),
                                  "Der Runtime-Instanzbeleg fehlt.")
-                        return {"instance_id": runtime["instance_id"], "ports": ports, "workspace": workspace,
-                                "location": location, "database": os.stat(workspace / DATABASE).st_ino,
-                                "seconds": round(time.monotonic() - started, 1)}
+                        return _stay_up({
+                            "instance_id": runtime["instance_id"], "ports": ports, "workspace": workspace,
+                            "location": location, "database": os.stat(workspace / DATABASE).st_ino,
+                            "seconds": round(time.monotonic() - started, 1)}, shell)
             except (OSError, ValueError, DesktopRuntimeError):
                 pass
         time.sleep(0.25)
