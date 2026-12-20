@@ -3,9 +3,20 @@ name: Desktop MSIX check
 # Manual only. Builds two test packages from pinned public sources on a throwaway runner, signs them with a
 # certificate that exists only in this job, then installs, starts, updates, starts and removes the app and
 # runs the Windows App Certification Kit. It never uses the Store identity and needs no repository secret.
-# Only the protocol is uploaded, not the packages. The runner is Windows Server: no proof for Windows 11.
+# Only the protocol is uploaded, not the packages. windows-latest is Windows Server. windows-11-arm is Windows 11 on
+# Arm64, where the x64 package runs in emulation.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Windows to test on
+        type: choice
+        options: [windows-latest, windows-11-arm]
+        default: windows-latest
+      previous:
+        description: Commit of this repository whose pins build the first package (empty = the same version twice)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -17,7 +28,7 @@ concurrency:
 jobs:
   check:
     name: Build, install, update, remove, WACK
-    runs-on: windows-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     env:
       PYTHONIOENCODING: utf-8
@@ -40,14 +51,11 @@ jobs:
         id: pins
         run: |
           $pins = Get-Content packaging/windows-store/desktop-msix-pins.v1.json -Raw | ConvertFrom-Json
-          $gui = Get-Content architecture/gui-consumer.v1.json -Raw | ConvertFrom-Json
-          $archive = "$($gui.id)-$($gui.version)-$($gui.source.commit.Substring(0, 12)).zip"
           @(
             "shell_repository=$($pins.shell.repository)"
             "shell_commit=$($pins.shell.commit)"
             "shell_feature=$($pins.shell.feature)"
             "python_url=$($pins.python.url)"
-            "gui_url=https://github.com/$($gui.source.repository)/releases/download/v$($gui.version)/$archive"
           ) >> $env:GITHUB_OUTPUT
 
       - name: Check out the Desktop shell
@@ -56,6 +64,14 @@ jobs:
           repository: ${{ steps.pins.outputs.shell_repository }}
           ref: ${{ steps.pins.outputs.shell_commit }}
           path: .msix/shell
+          persist-credentials: false
+
+      - name: Check out the installer of the previous version
+        if: ${{ inputs.previous != '' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.previous }}
+          path: .msix/previous
           persist-credentials: false
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -67,29 +83,46 @@ jobs:
         working-directory: .msix/shell/src-tauri
         env:
           SHELL_FEATURE: ${{ steps.pins.outputs.shell_feature }}
-        run: cargo build --release --locked --features $env:SHELL_FEATURE
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --locked --target x86_64-pc-windows-msvc --features $env:SHELL_FEATURE
 
       - name: Stage and pack both versions
         env:
           PYTHON_URL: ${{ steps.pins.outputs.python_url }}
-          GUI_URL: ${{ steps.pins.outputs.gui_url }}
+          PREVIOUS: ${{ inputs.previous }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory $env:PROTOCOL | Out-Null
           Invoke-WebRequest $env:PYTHON_URL -OutFile $env:WORK\python.zip
-          Invoke-WebRequest $env:GUI_URL -OutFile $env:WORK\gui.zip
           $makeappx = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe")[-1].FullName
-          $staged = python -m tools.desktop_msix_inputs --output $env:WORK\in `
-            --shell-exe $env:WORK\shell\src-tauri\target\release\ellmos-system-gui-desktop.exe `
-            --python-archive $env:WORK\python.zip --gui-archive $env:WORK\gui.zip `
-            --version $env:VERSION_A --version $env:VERSION_B `
-            --fixture-name $env:FIXTURE_NAME --fixture-publisher $env:FIXTURE_PUBLISHER | ConvertFrom-Json
-          foreach ($package in $staged.packages) {
-            python -m tools.package_desktop_runtime --resources $staged.resources `
-              --public-runtime-sha256 $staged.public_runtime_sha256 --msix-shell-root $package.shell_root `
-              --msix-inventory $package.inventory --msix-inventory-sha256 $package.inventory_sha256 `
-              --makeappx $makeappx --msix-output "$env:WORK\$($package.version).msix" |
-              Set-Content "$env:PROTOCOL\build-$($package.version).json"
+          # Both packages contain the same shell. A previous version brings its own host, modules and GUI.
+          $builds = if ($env:PREVIOUS) {
+            @{ root = "$env:WORK\previous"; output = 'old'; versions = @($env:VERSION_A) }
+            @{ root = $PWD.Path; output = 'in'; versions = @($env:VERSION_B) }
+          } else {
+            @{ root = $PWD.Path; output = 'in'; versions = @($env:VERSION_A, $env:VERSION_B) }
+          }
+          foreach ($build in $builds) {
+            Push-Location $build.root
+            $gui = Get-Content architecture/gui-consumer.v1.json -Raw | ConvertFrom-Json
+            $archive = "$($gui.id)-$($gui.version)-$($gui.source.commit.Substring(0, 12)).zip"
+            Invoke-WebRequest "https://github.com/$($gui.source.repository)/releases/download/v$($gui.version)/$archive" `
+              -OutFile "$env:WORK\$archive"
+            $versions = $build.versions | ForEach-Object { '--version'; $_ }
+            $staged = python -m tools.desktop_msix_inputs --output "$env:WORK\$($build.output)" `
+              --shell-exe $env:WORK\shell\src-tauri\target\x86_64-pc-windows-msvc\release\ellmos-system-gui-desktop.exe `
+              --python-archive $env:WORK\python.zip --gui-archive "$env:WORK\$archive" @versions `
+              --fixture-name $env:FIXTURE_NAME --fixture-publisher $env:FIXTURE_PUBLISHER | ConvertFrom-Json
+            foreach ($package in $staged.packages) {
+              python -m tools.package_desktop_runtime --resources $staged.resources `
+                --public-runtime-sha256 $staged.public_runtime_sha256 --msix-shell-root $package.shell_root `
+                --msix-inventory $package.inventory --msix-inventory-sha256 $package.inventory_sha256 `
+                --makeappx $makeappx --msix-output "$env:WORK\$($package.version).msix" |
+                Set-Content "$env:PROTOCOL\build-$($package.version).json"
+            }
+            Pop-Location
           }
 
       # The key cannot be exported. The public part goes into the machine stores of this runner only:
@@ -120,16 +153,32 @@ jobs:
           $a = "$env:WORK\$env:VERSION_A.msix"
           $b = "$env:WORK\$env:VERSION_B.msix"
           $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe")[-1].FullName
+          # A running runtime does not prove that the app shows its page. The pictures do.
+          $screens = Start-ThreadJob {
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            foreach ($number in 1..60) {
+              Start-Sleep 5
+              $area = [Windows.Forms.SystemInformation]::VirtualScreen
+              $image = [Drawing.Bitmap]::new($area.Width, $area.Height)
+              [Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+              $image.Save(("$env:PROTOCOL\screen-{0:d2}.png" -f $number))
+            }
+          }
           python -m tools.msix_lifecycle_check `
             --package-a $a --sha256-a (Get-FileHash $a).Hash.ToLower() `
             --package-b $b --sha256-b (Get-FileHash $b).Hash.ToLower() `
             --fixture-name $env:FIXTURE_NAME --publisher $env:FIXTURE_PUBLISHER --signtool $signtool `
             --timeout 300 --apply --target-host ([Net.Dns]::GetHostName()) |
             Tee-Object "$env:PROTOCOL\lifecycle.json"
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE
+          Stop-Job $screens
+          Receive-Job $screens -ErrorAction SilentlyContinue -ErrorVariable problem
+          if ($problem) { "Pictures: $problem" }
+          exit $code
 
+      # GitHub's Windows 11 machine does not have the kit.
       - name: Windows App Certification Kit
-        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' && inputs.runner == 'windows-latest' }}
         run: |
           $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
           if (-not (Test-Path $appcert)) { throw 'The Windows App Certification Kit is not installed on this runner.' }
@@ -145,7 +194,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $os = (Get-CimInstance Win32_OperatingSystem).Caption
-          "Tested on $os. This is no proof for Windows 11." >> $env:GITHUB_STEP_SUMMARY
+          $note = if ($os -match 'Server') { 'This is no proof for Windows 11.' }
+            elseif ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'The x64 package ran in emulation on Arm64.' }
+          "Tested on $os. $note" >> $env:GITHUB_STEP_SUMMARY
           foreach ($name in 'lifecycle.json', 'wack.txt') {
             $path = Join-Path $env:PROTOCOL $name
             $text = if (Test-Path $path) { Get-Content $path -Raw } else { "$name is missing." }

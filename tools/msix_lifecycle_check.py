@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import platform
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -34,6 +36,8 @@ MAX_METADATA = 64 * 1024
 APP_DATA = "ai.ellmos.system-gui.desktop"
 WORKSPACE = "mile201"
 DATABASE = "state/mile201.db"
+# After the runtime is ready, the shell asks it once more and stops it when the answer does not suit it.
+STEADY_SECONDS = 15
 
 
 class CycleError(RuntimeError):
@@ -218,6 +222,13 @@ def _workspaces(family: str) -> dict[str, Path]:
             "profile": local / APP_DATA / WORKSPACE}
 
 
+def _log_trace(text: str) -> list[str]:
+    """Where a logged error happened and its type. Messages are left out: they can hold paths, ports or a token."""
+    frames = re.findall(r'^\s*File "(?:[^"\n]*[\\/])?([\w.-]+)", line (\d+), in ([\w<>]+)|^(?:\w+\.)*(\w+(?:Error|Exception|Expired))\b',
+                        text, re.MULTILINE)
+    return [error or f"{name}:{line} {function}" for name, line, function, error in frames][-12:]
+
+
 def _observed(workspace: Path, expected: dict) -> dict:
     """Names and states only: the runtime file holds a control token, and the protocol is public."""
     found = {}
@@ -226,8 +237,33 @@ def _observed(workspace: Path, expected: dict) -> dict:
             found[key] = _local_json(workspace / name)
         except (OSError, ValueError, DesktopRuntimeError):
             found[key] = {}
-    return {"entries": sorted(path.name for path in workspace.iterdir()), "runtime_status": found["runtime"].get("status"),
+    logs = {}
+    for path in sorted((workspace / "logs").glob("*.log")):
+        with contextlib.suppress(OSError):
+            logs[path.name] = {"bytes": path.stat().st_size, "trace": _log_trace(path.read_text(encoding="utf-8", errors="replace"))}
+    return {"entries": sorted(path.name for path in workspace.iterdir()), "runtime_status": found["runtime"].get("status"), "logs": logs,
             "marker_differs_in": sorted(key for key in expected if found["marker"].get(key) != expected[key])}
+
+
+def _schema_version(database: Path) -> int | None:
+    """The version mile201 writes into its database. An update has to raise it when the format changes."""
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)) as connection:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+    return None
+
+
+def _stay_up(evidence: dict, shell) -> dict:
+    """Ready for a moment is not enough: the app must keep its runtime."""
+    deadline = time.monotonic() + STEADY_SECONDS
+    while time.monotonic() < deadline:
+        _require(not shell.closed(), "Die aktivierte Fixture-Shell hat sich nach dem Start beendet.")
+        with contextlib.suppress(OSError, ValueError, DesktopRuntimeError):  # The file may be replaced right now.
+            runtime = _local_json(evidence["workspace"] / RUNTIME_STATE)
+            _require((runtime.get("status"), runtime.get("instance_id")) == ("running", evidence["instance_id"]),
+                     f"Die Laufzeit war nach {evidence['seconds']} s bereit und wurde kurz darauf beendet.")
+        time.sleep(0.25)
+    return evidence
 
 
 def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> dict:
@@ -245,9 +281,10 @@ def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> di
                     if all(_tcp_open(port) for port in ports) and _health(runtime["runtime_url"]):
                         _require(isinstance(runtime.get("instance_id"), str) and bool(runtime["instance_id"]),
                                  "Der Runtime-Instanzbeleg fehlt.")
-                        return {"instance_id": runtime["instance_id"], "ports": ports, "workspace": workspace,
-                                "location": location, "database": os.stat(workspace / DATABASE).st_ino,
-                                "seconds": round(time.monotonic() - started, 1)}
+                        return _stay_up({
+                            "instance_id": runtime["instance_id"], "ports": ports, "workspace": workspace,
+                            "location": location, "database": os.stat(workspace / DATABASE).st_ino,
+                            "seconds": round(time.monotonic() - started, 1)}, shell)
             except (OSError, ValueError, DesktopRuntimeError):
                 pass
         time.sleep(0.25)
@@ -333,6 +370,7 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                             shell.release()
                     report["steps"].append({"generation": label, "version": package.version, "health": "ok",
                                             "seconds_to_ready": evidence["seconds"],
+                                            "database_schema": _schema_version(evidence["workspace"] / DATABASE),
                                             "native_shell_closed": True, "both_runtime_ports_closed": True})
             finally:
                 if family is not None:

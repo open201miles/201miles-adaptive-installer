@@ -4,10 +4,11 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import sqlite3
 import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 
 import pytest
@@ -144,8 +145,13 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
         "runtime_id": "mile201", "status": "running", "instance_id": "owned",
         "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970, "token": "control-secret"},
     }))
+    (workspace / "logs").mkdir()
+    (workspace / "logs" / "runtime.log").write_text(
+        'Traceback (most recent call last):\n  File "C:\\Users\\private-name\\src\\db.py", line 33, in open\n'
+        "    connect(path)\nsqlite3.OperationalError: C:\\Users\\private-name on port 8081 control-secret\n", encoding="utf-8")
     monkeypatch.setattr(check, "_tcp_open", lambda _: True)
     monkeypatch.setattr(check, "_health", lambda origin: origin == "http://127.0.0.1:8081")
+    monkeypatch.setattr(check, "STEADY_SECONDS", 0)
     shell = type("Owned", (), {"closed": lambda self: False})()
     ready = check._read_ready(package, family, shell, 1)
     assert (ready["instance_id"], ready["ports"], ready["location"], ready["workspace"]) == (
@@ -153,7 +159,21 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     with pytest.raises(check.CycleError, match="Health") as caught:
         check._read_ready(replace(package, index_sha256="0" * 64), family, shell, 1)
     assert '"marker_differs_in": ["index_sha256"]' in str(caught.value) and '"runtime_status": "running"' in str(caught.value)
-    assert "control-secret" not in str(caught.value)
+    assert '"trace": ["db.py:33 open", "OperationalError"]' in str(caught.value)
+    assert not any(private in str(caught.value) for private in ("control-secret", "private-name", "8081"))
+
+
+def test_an_app_that_drops_its_ready_runtime_fails(tmp_path, monkeypatch):
+    evidence = {"instance_id": "owned", "workspace": tmp_path, "seconds": 1.0}
+    state = tmp_path / check.RUNTIME_STATE
+    shell = type("Owned", (), {"closed": lambda self: False})()
+    monkeypatch.setattr(check, "STEADY_SECONDS", 1)
+    state.write_text(json.dumps({"status": "running", "instance_id": "owned"}))
+    assert check._stay_up(evidence, shell) is evidence
+    for changed in ({"status": "stopped", "instance_id": "owned"}, {"status": "running", "instance_id": "other"}):
+        state.write_text(json.dumps(changed))
+        with pytest.raises(check.CycleError, match="kurz darauf beendet"):
+            check._stay_up(evidence, shell)
 
 
 def test_close_continues_until_the_start_page_is_closed_too():
@@ -234,7 +254,8 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         assert active_family == family
         events.append(("ready", package.version))
         (workspace / "state").mkdir(parents=True, exist_ok=True)
-        (workspace / check.DATABASE).touch()
+        with closing(sqlite3.connect(workspace / check.DATABASE)) as database:
+            database.execute(f"PRAGMA user_version = {6 if package is a else 7}")
         return {"instance_id": package.version, "ports": (8000, 9000), "workspace": workspace, "location": "package",
                 "database": (workspace / check.DATABASE).stat().st_ino, "seconds": 1.0}
 
@@ -262,6 +283,7 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         ("remove", records["B"]["full_name"]),
     ]
     assert report["fixture_registration_removed"] is True
+    assert [step["database_schema"] for step in report["steps"]] == [6, 7]
     assert report["data"] == {"location": "package", "kept_after_update": True,
                               "kept_after_uninstall": not removal_deletes_data}
     assert report.get("remaining_all_users_package_states") == (["Staged"] if staged_remains else None)

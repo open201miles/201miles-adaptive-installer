@@ -47,7 +47,7 @@ muss vorher geschehen sein.
 | `status` | `passed`, `verified` (nur geprüft) oder `held` |
 | `windows` | Version und Edition. `Server…` ist kein Beleg für Windows 11. |
 | `runtime_generation_changes` | Ob B eine andere mile201-Version enthält als A |
-| `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, sauber beendet |
+| `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, Schemaversion der Datenbank, sauber beendet |
 | `data.location` | Erwartet ist `package`: Die Daten liegen im `LocalState` des Pakets. `redirected`: Windows hat Schreibzugriffe auf `AppData` in den Paketordner umgeleitet. `profile`: Sie liegen im normalen `AppData`. |
 | `data.kept_after_update` | Ob B mit derselben Datenbank startet wie A |
 | `data.kept_after_uninstall` | Ob die Datenbank nach dem Entfernen noch da ist |
@@ -66,5 +66,22 @@ signiert sie mit einem Zertifikat, das nur in diesem Lauf existiert, prüft den
 ganzen Ablauf und führt das Windows App Certification Kit aus. Er benutzt nie die
 Store-Identität.
 
-Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen, keine
-Pakete. Der Lauf nutzt Windows Server und ist kein Beleg für Windows 11.
+Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen und
+Bildschirmfotos, keine Pakete. Die Fotos entstehen während des Ablaufs alle fünf
+Sekunden. Sieh nach, ob mile201 mit dem Hinweis zur Anmeldung zu sehen ist: Das
+prüft der Ablauf nicht selbst. Auf `windows-11-arm` verdeckt ein
+Einrichtungsfenster von Windows die App, dort helfen die Fotos nicht.
+
+Beim Start wählst du den Rechner:
+
+- `windows-latest` ist Windows Server und kein Beleg für Windows 11.
+- `windows-11-arm` ist Windows 11 auf Arm64. Das x64-Paket läuft dort in
+  Emulation. Das belegt den Ablauf unter Windows 11, nicht das Verhalten auf
+  einem x64-Prozessor. Das Windows App Certification Kit fehlt dort und läuft
+  deshalb nur auf `windows-latest`.
+
+Ohne weitere Angabe enthalten beide Pakete dieselbe mile201-Version. Mit
+`previous` nennst du einen älteren Commit dieses Repositorys. Das erste Paket
+entsteht dann aus dessen Quellbindung, das zweite aus der aktuellen. So prüfst du
+ein echtes Update samt Umstellung der Datenbank. Die Windows-Hülle ist in beiden
+Paketen dieselbe.

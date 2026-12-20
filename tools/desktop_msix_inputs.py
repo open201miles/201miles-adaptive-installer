@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import platform
 import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import zipfile
 from pathlib import Path
 
@@ -143,7 +143,7 @@ def _runtime(target: Path, work: Path, pins: dict, *, python_archive: Path, gui_
 
 def stage(output: Path, *, shell_exe: Path, python_archive: Path, gui_archive: Path, versions: list[str],
           name: str | None = None, publisher: str | None = None) -> dict:
-    _require(sys.version_info[:2] == PYTHON and sys.platform == "win32" and platform.machine().upper() == "AMD64",
+    _require(sys.version_info[:2] == PYTHON and sysconfig.get_platform() == "win-amd64",
              "Der Zusammenbau benötigt Python 3.12 für Windows x64, passend zum eingebetteten Interpreter.")
     output.mkdir(parents=True)  # a new folder only, never on top of older inputs
     output = output.resolve()
