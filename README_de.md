@@ -434,7 +434,7 @@ python ocean.py plan --bundles-root ../bundles \
 
 Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
 
-Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Auf einem neuen Rechner endet `up --apply` mit Exit-Code 4: Die Module sind eingerichtet, mile201 kann aber noch nicht starten, weil seine Python-Pakete (FastAPI und andere) fehlen. Die Meldung nennt `ocean env` als nächsten Schritt. Lege die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts an und starte die Laufzeit:
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \

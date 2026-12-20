@@ -1622,10 +1622,11 @@ def _validate_mile201_dependencies(
     except OSError as exc:
         raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
     if checked.returncode != 0:
-        diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
+        # The last line names the missing package; the traceback above it looks like a crash to the user.
+        diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen").splitlines()[-1][:300]
         raise LifecycleError(
-            f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}). "
-            f"Python-Umgebung des Workspace anlegen: {env_command(workspace)}"
+            f"mile201 läuft noch nicht, weil Python-Pakete fehlen ({diagnostic}). Lege die Python-Umgebung des "
+            f"Arbeitsordners an und starte mile201 danach mit 'ocean start': {env_command(workspace)}"
         )
     profile = _mile201_profile_id(components or [])
     if profile is not None:

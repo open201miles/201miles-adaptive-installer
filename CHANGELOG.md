@@ -14,6 +14,7 @@
 ### Fixed: a slow first start no longer looks like a broken installation
 
 - `ocean start` says at the beginning that it checks the modules and may take a minute.
+- On a new computer, `ocean up --apply` names the missing Python package and the next step instead of printing a traceback. The exit code is still 4, because mile201 is not running yet.
 - Before every start, the host's Python packages are loaded once. The limit for this is now 120 instead of 15 seconds, and the message names a busy machine as the likely cause.
 
 ### Fixed: a relative `--workspace` works from any folder
