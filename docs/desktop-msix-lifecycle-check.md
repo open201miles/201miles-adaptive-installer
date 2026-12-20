@@ -47,7 +47,7 @@ muss vorher geschehen sein.
 | `status` | `passed`, `verified` (nur geprüft) oder `held` |
 | `windows` | Version und Edition. `Server…` ist kein Beleg für Windows 11. |
 | `runtime_generation_changes` | Ob B eine andere mile201-Version enthält als A |
-| `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, sauber beendet |
+| `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, Schemaversion der Datenbank, sauber beendet |
 | `data.location` | Erwartet ist `package`: Die Daten liegen im `LocalState` des Pakets. `redirected`: Windows hat Schreibzugriffe auf `AppData` in den Paketordner umgeleitet. `profile`: Sie liegen im normalen `AppData`. |
 | `data.kept_after_update` | Ob B mit derselben Datenbank startet wie A |
 | `data.kept_after_uninstall` | Ob die Datenbank nach dem Entfernen noch da ist |

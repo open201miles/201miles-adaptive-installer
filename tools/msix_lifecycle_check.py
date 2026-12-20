@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -244,6 +245,14 @@ def _observed(workspace: Path, expected: dict) -> dict:
             "marker_differs_in": sorted(key for key in expected if found["marker"].get(key) != expected[key])}
 
 
+def _schema_version(database: Path) -> int | None:
+    """The version mile201 writes into its database. An update has to raise it when the format changes."""
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(
+            sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)) as connection:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+    return None
+
+
 def _stay_up(evidence: dict, shell) -> dict:
     """Ready for a moment is not enough: the app must keep its runtime."""
     deadline = time.monotonic() + STEADY_SECONDS
@@ -361,6 +370,7 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                             shell.release()
                     report["steps"].append({"generation": label, "version": package.version, "health": "ok",
                                             "seconds_to_ready": evidence["seconds"],
+                                            "database_schema": _schema_version(evidence["workspace"] / DATABASE),
                                             "native_shell_closed": True, "both_runtime_ports_closed": True})
             finally:
                 if family is not None:

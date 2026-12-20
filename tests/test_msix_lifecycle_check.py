@@ -4,10 +4,11 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import sqlite3
 import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 
 import pytest
@@ -253,7 +254,8 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         assert active_family == family
         events.append(("ready", package.version))
         (workspace / "state").mkdir(parents=True, exist_ok=True)
-        (workspace / check.DATABASE).touch()
+        with closing(sqlite3.connect(workspace / check.DATABASE)) as database:
+            database.execute(f"PRAGMA user_version = {6 if package is a else 7}")
         return {"instance_id": package.version, "ports": (8000, 9000), "workspace": workspace, "location": "package",
                 "database": (workspace / check.DATABASE).stat().st_ino, "seconds": 1.0}
 
@@ -281,6 +283,7 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         ("remove", records["B"]["full_name"]),
     ]
     assert report["fixture_registration_removed"] is True
+    assert [step["database_schema"] for step in report["steps"]] == [6, 7]
     assert report["data"] == {"location": "package", "kept_after_update": True,
                               "kept_after_uninstall": not removal_deletes_data}
     assert report.get("remaining_all_users_package_states") == (["Staged"] if staged_remains else None)
