@@ -29,6 +29,7 @@ REQUIRED_LISTING_FIELDS = (
     "short_description",
     "privacy_policy_url",
     "age_rating_questionnaire_completed",
+    "partner_center_identity_confirmed",
     "screenshots",
 )
 
@@ -90,10 +91,10 @@ def parse_appx_manifest_xml(manifest_path: str | Path | None = None) -> dict[str
 
 
 def load_default_store_bundle() -> tuple[dict[str, Any], dict[str, Any]]:
-    """Load the repository's canonical AppxManifest.xml and store-listing.json."""
+    """Load the repository's AppxManifest.xml and store-listing.json with the texts of the default language."""
     msix = parse_appx_manifest_xml(DEFAULT_APPX_MANIFEST_PATH)
     listing = json.loads(DEFAULT_STORE_LISTING_PATH.read_text(encoding="utf-8"))
-    return msix, listing
+    return msix, {**listing, **listing["listings"][listing["default_language"]]}
 
 
 def evaluate_windows_store_readiness(
@@ -128,7 +129,7 @@ def evaluate_windows_store_readiness(
     missing_listing = []
     for field in REQUIRED_LISTING_FIELDS:
         val = listing_metadata.get(field)
-        if field == "age_rating_questionnaire_completed":
+        if field in ("age_rating_questionnaire_completed", "partner_center_identity_confirmed"):
             if val is not True:
                 missing_listing.append(field)
         elif field == "screenshots":
@@ -176,9 +177,8 @@ def evaluate_windows_store_readiness(
         and no_legacy_astro_ok
     )
     passed_checks = sum(1 for v in checks.values() if v)
-    package_ready_for_review = bool(
-        msix_ready and listing_ready and wack_passed and authenticode_signed
-    )
+    # The Store signs the package itself, so a missing signature is reported but does not block.
+    package_ready_for_review = bool(msix_ready and listing_ready and wack_passed)
 
     return {
         "schema": "open-ocean.windows-store-readiness.v1",

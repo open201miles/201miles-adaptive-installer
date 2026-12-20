@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 """Tests for Windows Store Readiness Checker (Task #2497 — 15/15 Checks + AppxManifest.xml)."""
+import json
+import re
+
 from tools.store_readiness import (
     DEFAULT_APPX_MANIFEST_PATH,
     DEFAULT_STORE_LISTING_PATH,
@@ -11,9 +14,9 @@ from tools.store_readiness import (
 
 def _valid_msix(**overrides):
     base = {
-        "identity_name": "EllmosAI.OpenOcean",
-        "publisher": "CN=EllmosAI",
-        "version": "0.2.30.0",
+        "identity_name": "OPEN201.UpdateFixture",
+        "publisher": "CN=UpdateFixture",
+        "version": "1.0.0.0",
         "processor_architecture": "x64",
         "executable": "open-ocean-desktop.exe",
     }
@@ -23,10 +26,11 @@ def _valid_msix(**overrides):
 
 def _valid_listing(**overrides):
     base = {
-        "display_name": "Open-Ocean Desktop",
-        "short_description": "Local AI Agent Studio & Governance Workbench",
-        "privacy_policy_url": "https://ellmos.ai/privacy",
+        "display_name": "mile201",
+        "short_description": "Persönlicher KI-Assistent",
+        "privacy_policy_url": "https://example.org/privacy",
         "age_rating_questionnaire_completed": True,
+        "partner_center_identity_confirmed": True,
         "screenshots": ["assets/store/living-board.png", "assets/store/running-board.png"],
     }
     base.update(overrides)
@@ -38,7 +42,6 @@ def test_windows_store_readiness_complete_and_user_gated():
         _valid_msix(),
         _valid_listing(),
         wack_passed=True,
-        authenticode_signed=True,
     )
     assert res["check_count"] == 15
     assert res["passed_check_count"] == 15
@@ -47,13 +50,13 @@ def test_windows_store_readiness_complete_and_user_gated():
     assert res["msix_ready"] is True
     assert res["listing_ready"] is True
     assert res["wack_passed"] is True
-    assert res["authenticode_signed"] is True
+    assert res["authenticode_signed"] is False  # the Store signs the package
     assert res["package_ready_for_review"] is True
     assert res["submission_requires_user_approval"] is True
     assert res["auto_submit_allowed"] is False
 
 
-def test_windows_store_readiness_default_appx_manifest_and_listing_bundle():
+def test_checked_in_store_files_name_exactly_what_is_still_missing():
     assert DEFAULT_APPX_MANIFEST_PATH.is_file()
     assert DEFAULT_STORE_LISTING_PATH.is_file()
     msix, listing = load_default_store_bundle()
@@ -61,11 +64,27 @@ def test_windows_store_readiness_default_appx_manifest_and_listing_bundle():
         msix,
         listing,
         wack_passed=True,
-        authenticode_signed=True,
     )
-    assert res["check_count"] == 15
-    assert res["passed_check_count"] == 15
-    assert res["package_ready_for_review"] is True
+    assert res["msix_ready"] is True
+    assert res["missing_listing_fields"] == [
+        "privacy_policy_url", "age_rating_questionnaire_completed", "partner_center_identity_confirmed", "screenshots"]
+    assert res["package_ready_for_review"] is False
+
+
+def test_store_texts_cover_the_package_languages_and_follow_the_store_rules():
+    listing = json.loads(DEFAULT_STORE_LISTING_PATH.read_text(encoding="utf-8"))
+    manifest = DEFAULT_APPX_MANIFEST_PATH.read_text(encoding="utf-8")
+    languages = re.findall(r'<Resource Language="([^"]+)"', manifest)
+    assert sorted(languages) == sorted(listing["listings"]) and languages[0] == listing["default_language"]
+    assert listing["live_generative_ai"] is True and listing["restricted_capabilities"]["runFullTrust"]
+    for text in listing["listings"].values():
+        # 10.2.4: the description starts with the software the app depends on.
+        assert "Ollama" in text["description"][0] and "LM Studio" in text["description"][0]
+        assert any("KI-Modell" in part or "AI model" in part for part in text["description"][1:])  # 11.16
+        assert len("\n\n".join(text["description"])) <= 10_000
+        assert len(text["features"]) <= 20 and all(len(item) <= 200 for item in text["features"])
+        assert len(text["search_terms"]) <= 7 and all(len(item) <= 40 for item in text["search_terms"])
+    assert "ellmos" not in (json.dumps(listing) + manifest).lower()
 
 
 def test_windows_store_readiness_detects_missing_fields_and_unverified_wack():

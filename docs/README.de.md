@@ -22,7 +22,7 @@ Willkommen im Dokumentationsverzeichnis von `open-ocean`. Dieses Verzeichnis bü
 - [`architecture/doc-freshness-and-claims.v1.json`](../architecture/doc-freshness-and-claims.v1.json): Maschinenlesbarer Nachweis über Dokumentenfrische, Übersetzungsbeziehungen und verifizierte Doku-Claims.
 - [`architecture/OCEAN-CLI-CONSOLE-PLAN.md`](../architecture/OCEAN-CLI-CONSOLE-PLAN.md) / [`architecture/OCEAN-CLI-CONSOLE-PLAN.en.md`](../architecture/OCEAN-CLI-CONSOLE-PLAN.en.md): Dual-Bedienbarkeitskonzept für API + CLI (`ocean chat` / `ocean console`).
 - [`architecture/component-bindings.v1.json`](../architecture/component-bindings.v1.json): 13 Kern-Bundles inklusive Sprachfeld- und Dokumentenvertrag.
-- [`architecture/product-branding.v1.json`](../architecture/product-branding.v1.json): Verbindliche Produktlinien-Nomenklatur (*mile201* mit Untertitel *mile200*).
+- [`architecture/product-branding.v1.json`](../architecture/product-branding.v1.json): Verbindlicher Produktname (*mile201*).
 
 ## Sprachpolitik
 

@@ -2,6 +2,12 @@
 
 ## Unreleased — 2026-12-19
 
+### Changed: the Store files describe mile201
+
+- Manifest and Store texts name mile201 instead of the former product, in German only for now. The texts state what the app depends on and that an AI model writes the answers.
+- `store-listing.json` no longer reports an age rating, screenshots and a privacy page that do not exist. The readiness check names what is still missing and no longer asks for a signature, because the Store signs the package.
+- Drafts of the privacy and support texts are in `docs/store/`.
+
 ### Added: `ocean update`
 
 - `ocean update` moves an existing mile201 workspace to another recipe. Until now `plan` and `up` stopped with exit code 4, and only a new workspace could use a new recipe.

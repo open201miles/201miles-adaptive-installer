@@ -1,17 +1,57 @@
 {
-  "schema": "open-ocean.windows-store-listing.v1",
-  "display_name": "Ocean",
-  "subtitle": "BACH — Local AI Agent & Module Studio",
-  "short_description": "Ocean (BACH Core) — Local AI Agent Studio & Governance Workbench",
-  "privacy_policy_url": "https://ellmos.ai/privacy",
-  "support_contact_url": "https://ellmos.ai/support",
-  "age_rating_questionnaire_completed": true,
-  "category": "DeveloperTools",
-  "screenshots": [
-    "assets/store/living-board.png",
-    "assets/store/running-board.png"
-  ],
+  "schema": "mile201.windows-store-listing.v1",
+  "display_name": "mile201",
+  "category": "Productivity",
+  "default_language": "de-DE",
+  "listings": {
+    "de-DE": {
+      "short_description": "Persönlicher KI-Assistent, der mit einem Sprachmodell auf deinem eigenen Rechner arbeitet.",
+      "description": [
+        "mile201 braucht ein Programm, das ein Sprachmodell auf deinem Rechner bereitstellt: Ollama oder LM Studio. Beide sind eigenständige Programme anderer Anbieter und nicht enthalten. Ohne eines davon antwortet der Chat nicht.",
+        "mile201 ist dein persönlicher KI-Assistent für Windows. Du unterhältst dich mit einem Sprachmodell, legst eigene Rollen mit festen Anweisungen an und richtest daraus Agenten ein. Notizen, Aufgaben und Gespräche liegen in einem Ordner auf deinem Rechner.",
+        "mile201 schickt deine Eingaben nur an das Modellprogramm, das du auswählst. Es gibt kein Benutzerkonto bei uns, keine Werbung und keine Nutzungsstatistik. Wählst du in Ollama ein Cloud-Modell, sendet Ollama deine Eingaben an seinen Anbieter.",
+        "Hinweis zu KI: Die Antworten erzeugt ein KI-Modell, während du mit ihm schreibst. Sie können falsch oder unpassend sein. Prüfe wichtige Angaben selbst.",
+        "Zeitpläne kannst du anlegen und verwalten. mile201 führt sie in dieser Version noch nicht aus.",
+        "Beim Deinstallieren löscht Windows alle Daten von mile201. Unter „Verbindung → Daten sichern …“ steht, wie du sie vorher kopierst.",
+        "mile201 ist kostenlos und quelloffen (MIT-Lizenz)."
+      ],
+      "features": [
+        "Chat mit einem lokalen Sprachmodell über Ollama oder LM Studio",
+        "Eigene Rollen mit früheren Versionen",
+        "Agenten aus deinen Rollen einrichten",
+        "Notizen schreiben, durchsuchen und archivieren",
+        "Aufgaben verwalten",
+        "Daten bleiben in einem Ordner auf deinem Rechner"
+      ],
+      "search_terms": [
+        "KI-Assistent",
+        "lokale KI",
+        "Sprachmodell",
+        "Chat",
+        "Agenten",
+        "Notizen",
+        "Open Source"
+      ],
+      "screenshots": []
+    }
+  },
+  "privacy_policy_url": "",
+  "support_contact_url": "",
+  "live_generative_ai": true,
+  "age_rating_questionnaire_completed": false,
+  "partner_center_identity_confirmed": false,
   "windows_subsystem": "GUI",
   "embeds_legacy_astro_copy": false,
-  "submission_requires_user_approval": true
+  "submission_requires_user_approval": true,
+  "restricted_capabilities": {
+    "runFullTrust": "mile201 is a packaged Win32 desktop app. It starts its own local runtime (the Python interpreter inside the package) as a child process and serves its user interface on a loopback address. It installs no service or driver and needs no administrator rights."
+  },
+  "certification_notes": [
+    "mile201 has no online account. All data stays in the app's LocalState folder.",
+    "The chat needs a local model server from another vendor. Install Ollama from https://ollama.com and download a small model, for example: ollama pull llama3.2:1b",
+    "1. Open mile201. The first start takes a few seconds while the local runtime starts.",
+    "2. Open the menu 'Verbindung' > 'Gerät mit Einmalcode verbinden …', confirm, and enter the code on the sign-in page. This signs in this device only; it is not an online account.",
+    "3. Open 'Einstellungen', choose the model under 'Chat-Modell', then open the chat and send a message.",
+    "Without a model server the app still opens, explains what is missing, and notes and tasks can be used."
+  ]
 }

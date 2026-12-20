@@ -1,13 +1,11 @@
 {
   "schema": "ellmos.product-branding.v1",
   "id": "ocean-product-line-branding",
-  "version": "1.0.0",
-  "product_name": "Ocean",
-  "subtitle": "BACH",
+  "version": "2.0.0",
+  "product_name": "mile201",
   "repository_slug": "201miles-adaptive-installer",
-  "store_display_name": "Ocean",
-  "store_subtitle": "BACH — Local AI Agent & Module Studio",
-  "gui_carrier": "ellmos-system-gui",
-  "pwa_short_name": "OCEAN",
-  "installer_product_name": "Ocean"
+  "store_display_name": "mile201",
+  "gui_carrier": "201miles-universal-gui",
+  "pwa_short_name": "mile201",
+  "installer_product_name": "mile201"
 }

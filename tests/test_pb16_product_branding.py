@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Contract tests for PB-16 / PB-20 Product Line Branding ("Ocean" with "BACH" subtitle)."""
+"""Contract tests for the product name mile201 (PB-16 / PB-20)."""
 from __future__ import annotations
 
 import json
@@ -19,16 +19,12 @@ def test_pb16_product_branding_manifest_and_cross_surface_consistency() -> None:
     branding = json.loads(BRANDING_MANIFEST_PATH.read_text(encoding="utf-8"))
 
     assert branding["schema"] == "ellmos.product-branding.v1"
-    assert branding["product_name"] == "Ocean"
-    assert branding["subtitle"] == "BACH"
-    assert branding["store_display_name"] == "Ocean"
-    assert "BACH" in branding["store_subtitle"]
+    assert branding["product_name"] == "mile201"
+    assert branding["store_display_name"] == "mile201"
 
     # 1. Windows Store listing metadata (PB-16 / PB-20)
     listing = json.loads(DEFAULT_STORE_LISTING_PATH.read_text(encoding="utf-8"))
     assert listing["display_name"] == branding["store_display_name"]
-    assert listing["subtitle"] == branding["store_subtitle"]
-    assert branding["subtitle"] in listing["short_description"]
 
     # 2. Windows Store AppxManifest.xml (PB-16 / PB-20)
     tree = ET.parse(DEFAULT_APPX_MANIFEST_PATH)
@@ -42,7 +38,6 @@ def test_pb16_product_branding_manifest_and_cross_surface_consistency() -> None:
     vis_elem = root.find("f:Applications/f:Application/uap:VisualElements", ns)
     assert vis_elem is not None
     assert vis_elem.attrib.get("DisplayName") == branding["store_display_name"]
-    assert branding["subtitle"] in vis_elem.attrib.get("Description", "")
 
     # 3. OceanOriginApp PWA title & short_name
     async def dummy_provider(scope, receive, send):

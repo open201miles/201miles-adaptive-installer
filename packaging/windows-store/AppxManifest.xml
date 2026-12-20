@@ -4,28 +4,28 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
+  <!-- Name, Publisher and PublisherDisplayName come from Partner Center. Until then they are placeholders. -->
   <Identity
-    Name="EllmosAI.OpenOcean"
-    Publisher="CN=EllmosAI"
-    Version="0.2.30.0"
+    Name="PartnerCenter.Placeholder"
+    Publisher="CN=PartnerCenterPlaceholder"
+    Version="1.0.0.0"
     ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Ocean</DisplayName>
-    <PublisherDisplayName>ellmos-ai</PublisherDisplayName>
+    <DisplayName>mile201</DisplayName>
+    <PublisherDisplayName>PartnerCenterPlaceholder</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22631.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
   <Resources>
     <Resource Language="de-DE" />
-    <Resource Language="en-US" />
   </Resources>
   <Applications>
-    <Application Id="OpenOceanDesktop" Executable="open-ocean-desktop.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="mile201" Executable="open-ocean-desktop.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Ocean"
-        Description="Ocean (BACH Core) — Lokales KI-Agenten-Studio, Modul-Plattform &amp; Governance-Workbench"
+        DisplayName="mile201"
+        Description="Persönlicher KI-Assistent mit lokalem Sprachmodell"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
