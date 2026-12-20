@@ -275,7 +275,8 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
     report["phase"] = "cycle"
     report["steps"] = []
     with tempfile.TemporaryDirectory(prefix="mile201-msix-fixture-") as temporary:
-        staged_a, staged_b = (Path(temporary) / label for label in ("A.msix", "B.msix"))
+        # TEMP can be a short name such as RUNNER~1, which the path check refuses as a detour.
+        staged_a, staged_b = (Path(temporary).resolve() / label for label in ("A.msix", "B.msix"))
         for package, target_path in ((a, staged_a), (b, staged_b)):
             shutil.copyfile(package.path, target_path)
         with win.locked_package(staged_a), win.locked_package(staged_b):
