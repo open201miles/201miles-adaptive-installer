@@ -373,7 +373,8 @@ def _write_update_fixture(workspace: Path, candidate_workspace: Path, profile: P
     return old_bytes, hashlib.sha256(old_bytes).hexdigest()
 
 
-def test_staged_desktop_update_promotes_pins_and_preserves_user_database(tmp_path, monkeypatch):
+@pytest.mark.parametrize("archive", ["possible", "impossible"])
+def test_staged_desktop_update_promotes_pins_and_preserves_user_database(tmp_path, monkeypatch, archive):
     workspace = tmp_path / "app" / "ocean"
     stage_root = workspace.parent / ".ocean-update-success"
     candidate_workspace = stage_root / "workspace"
@@ -383,6 +384,9 @@ def test_staged_desktop_update_promotes_pins_and_preserves_user_database(tmp_pat
     db = workspace / "state/data/bach.db"
     db_before = db.read_bytes()
     db_identity = db.stat().st_ino
+    history = profile / desktop_update._GENERATION_HISTORY
+    if archive == "impossible":
+        history.write_text("in the way", encoding="utf-8")
 
     def fake_start(active_workspace, *, health_timeout):
         install, raw = ocean_lifecycle._read_json_snapshot(active_workspace / ocean_lifecycle.INSTALL_STATE)
@@ -412,11 +416,12 @@ def test_staged_desktop_update_promotes_pins_and_preserves_user_database(tmp_pat
     assert activation["entries"][0]["dest"] == str(workspace / "skills/packaged-new")
     assert not (profile / desktop_update.JOURNAL_NAME).exists()
     assert not stage_root.exists()
-    history = profile / desktop_update._GENERATION_HISTORY
-    previous = list(history.glob("generation-*"))
+    assert desktop_update.recover_interrupted_update(workspace) is False  # nothing is left to do at the next start
+    previous = list(history.glob("generation-*") if archive == "possible" else profile.glob(".update-backup-*"))
     assert len(previous) == 1
-    descriptor = json.loads((previous[0] / "previous-generation.json").read_text(encoding="utf-8"))
-    assert descriptor["previous_receipt_sha256"] == old_sha
+    if archive == "possible":
+        descriptor = json.loads((previous[0] / "previous-generation.json").read_text(encoding="utf-8"))
+        assert descriptor["previous_receipt_sha256"] == old_sha
     assert (previous[0] / "item-0/wiki/module.txt").read_text(encoding="utf-8") == "old module"
     assert (previous[0] / "item-1/local-extra/SKILL.md").read_text(encoding="utf-8") == "user-edited existing skill"
     assert hashlib.sha256(old_bytes).hexdigest() == old_sha
@@ -429,9 +434,9 @@ def test_failed_desktop_update_restores_exact_generation_and_database(tmp_path, 
     profile = workspace.with_name(workspace.name + "-desktop")
     candidate_profile = stage_root / "profile"
     old_bytes, old_sha = _write_update_fixture(workspace, candidate_workspace, profile, candidate_profile)
+    (candidate_workspace / "modules/wiki/module.txt").chmod(0o444)  # like the git objects of a checkout
     db = workspace / "state/data/bach.db"
     db_before = db.read_bytes()
-    db_identity = db.stat().st_ino
     old_module = (workspace / "modules/wiki/module.txt").read_bytes()
 
     def fake_start(active_workspace, *, health_timeout):
@@ -465,7 +470,8 @@ def test_failed_desktop_update_restores_exact_generation_and_database(tmp_path, 
     assert (workspace / "skills/local-extra/SKILL.md").read_text(encoding="utf-8") == "user-edited existing skill"
     assert (workspace / "ocean.install.json").read_bytes() == old_bytes
     assert db.read_bytes() == db_before
-    assert db.stat().st_ino == db_identity
+    (kept,) = profile.glob("discarded-state-*")
+    assert (kept / "data/bach.db").read_bytes() == b"candidate startup migration then failure"
     assert not (profile / desktop_update.JOURNAL_NAME).exists()
     assert not stage_root.exists()
 
@@ -499,7 +505,7 @@ def test_desktop_update_retains_candidate_when_stop_is_unconfirmed(tmp_path, mon
     assert (workspace / "modules/wiki/module.txt").read_text(encoding="utf-8") == "new module"
     assert (profile / desktop_update.JOURNAL_NAME).is_file()
     assert list(profile.glob(".update-backup-*"))
-    with pytest.raises(desktop_update.DesktopUpdateError, match="Stop-Bestätigung"):
+    with pytest.raises(desktop_update.DesktopUpdateError, match="Stop nicht"):
         desktop_update.recover_interrupted_update(workspace)
     assert (workspace / "modules/wiki/module.txt").read_text(encoding="utf-8") == "new module"
 
@@ -510,6 +516,10 @@ def test_desktop_update_retains_candidate_when_stop_is_unconfirmed(tmp_path, mon
         return {"stopped": True}
 
     monkeypatch.setattr(ocean_lifecycle, "down_for_workspace", confirmed_stop)
+    with monkeypatch.context() as killed:  # during the cleanup, with the old generation already back
+        killed.setattr(desktop_update, "_cleanup_owned", lambda *_args, **_options: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            desktop_update.recover_interrupted_update(workspace)
     assert desktop_update.recover_interrupted_update(workspace) is True
     assert (workspace / "modules/wiki/module.txt").read_text(encoding="utf-8") == "old module"
     assert (workspace / "ocean.install.json").read_bytes() == _old_bytes

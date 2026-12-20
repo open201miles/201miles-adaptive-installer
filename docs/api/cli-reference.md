@@ -1,8 +1,8 @@
 # 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
-- **Hauptbefehle:** `17`
+- **Hauptbefehle:** `18`
 - **Unterbefehle:** `16`
-- **Manifest-SHA256:** `164c063d0b2d90189bf7005eaf85a054b12ffec1538de4d906a524022eb5ee1c`
+- **Manifest-SHA256:** `bf9dd45294b458132467bb5eb862883304623c4e9e5daca13bf53cc37ddca171`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -22,6 +22,7 @@
 | `task` | `ocean task` | Einheitliches Task-Lifecycle-Werkzeug über den Taskkern taskplan (list\|take\|renew\|submit\|return\|block\|reclaim) | — |
 | `tasks` | `ocean tasks` | Tasks über die Runtime-API verwalten und zuweisen | — |
 | `up` | `ocean up` | mile201 in einer lokalen Sandbox installieren und starten | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache`, `--health-timeout` |
+| `update` | `ocean update` | vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen) | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--health-timeout`, `--apply` |
 | `user` | `ocean user` | Benutzer der aktiven mile201-Laufzeit verwalten | — |
 
 ## Unterbefehle
