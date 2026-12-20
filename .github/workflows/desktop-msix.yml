@@ -3,9 +3,16 @@ name: Desktop MSIX check
 # Manual only. Builds two test packages from pinned public sources on a throwaway runner, signs them with a
 # certificate that exists only in this job, then installs, starts, updates, starts and removes the app and
 # runs the Windows App Certification Kit. It never uses the Store identity and needs no repository secret.
-# Only the protocol is uploaded, not the packages. The runner is Windows Server: no proof for Windows 11.
+# Only the protocol is uploaded, not the packages. windows-latest is Windows Server. windows-11-arm is Windows 11 on
+# Arm64, where the x64 package runs in emulation.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Windows to test on
+        type: choice
+        options: [windows-latest, windows-11-arm]
+        default: windows-latest
 
 permissions:
   contents: read
@@ -17,7 +24,7 @@ concurrency:
 jobs:
   check:
     name: Build, install, update, remove, WACK
-    runs-on: windows-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 90
     env:
       PYTHONIOENCODING: utf-8
@@ -67,7 +74,10 @@ jobs:
         working-directory: .msix/shell/src-tauri
         env:
           SHELL_FEATURE: ${{ steps.pins.outputs.shell_feature }}
-        run: cargo build --release --locked --features $env:SHELL_FEATURE
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --locked --target x86_64-pc-windows-msvc --features $env:SHELL_FEATURE
 
       - name: Stage and pack both versions
         env:
@@ -80,7 +90,7 @@ jobs:
           Invoke-WebRequest $env:GUI_URL -OutFile $env:WORK\gui.zip
           $makeappx = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe")[-1].FullName
           $staged = python -m tools.desktop_msix_inputs --output $env:WORK\in `
-            --shell-exe $env:WORK\shell\src-tauri\target\release\ellmos-system-gui-desktop.exe `
+            --shell-exe $env:WORK\shell\src-tauri\target\x86_64-pc-windows-msvc\release\ellmos-system-gui-desktop.exe `
             --python-archive $env:WORK\python.zip --gui-archive $env:WORK\gui.zip `
             --version $env:VERSION_A --version $env:VERSION_B `
             --fixture-name $env:FIXTURE_NAME --fixture-publisher $env:FIXTURE_PUBLISHER | ConvertFrom-Json
@@ -145,7 +155,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $os = (Get-CimInstance Win32_OperatingSystem).Caption
-          "Tested on $os. This is no proof for Windows 11." >> $env:GITHUB_STEP_SUMMARY
+          $note = if ($os -match 'Server') { 'This is no proof for Windows 11.' }
+            elseif ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'The x64 package ran in emulation on Arm64.' }
+          "Tested on $os. $note" >> $env:GITHUB_STEP_SUMMARY
           foreach ($name in 'lifecycle.json', 'wack.txt') {
             $path = Join-Path $env:PROTOCOL $name
             $text = if (Test-Path $path) { Get-Content $path -Raw } else { "$name is missing." }

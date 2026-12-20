@@ -67,4 +67,11 @@ ganzen Ablauf und führt das Windows App Certification Kit aus. Er benutzt nie d
 Store-Identität.
 
 Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen, keine
-Pakete. Der Lauf nutzt Windows Server und ist kein Beleg für Windows 11.
+Pakete.
+
+Beim Start wählst du den Rechner:
+
+- `windows-latest` ist Windows Server und kein Beleg für Windows 11.
+- `windows-11-arm` ist Windows 11 auf Arm64. Das x64-Paket läuft dort in
+  Emulation. Das belegt den Ablauf unter Windows 11, nicht das Verhalten auf
+  einem x64-Prozessor.

@@ -93,8 +93,7 @@ def test_the_staged_files_match_their_inventory(tmp_path, monkeypatch):
     monkeypatch.setattr(inputs, "GUI_PIN", gui_pin)
     monkeypatch.setattr(inputs, "PINS", pins)
     monkeypatch.setattr(inputs, "PYTHON", inputs.sys.version_info[:2])
-    monkeypatch.setattr(inputs.sys, "platform", "win32")
-    monkeypatch.setattr(inputs.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(inputs.sysconfig, "get_platform", lambda: "win-amd64")
     monkeypatch.setattr(inputs.subprocess, "run", _fake_tools(commands))
     arguments = {"shell_exe": shell, "python_archive": embedded, "gui_archive": gui,
                  "versions": ["1.0.0.0", "1.0.1.0"], **FIXTURE}
@@ -156,11 +155,14 @@ def test_the_logos_exist_in_the_size_their_name_promises():
 def test_the_job_is_manual_and_publishes_only_its_protocol():
     source = (ROOT / ".github" / "workflows" / "desktop-msix.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(source)
-    assert workflow[True] == {"workflow_dispatch": None}  # YAML 1.1 reads the key "on" as true
+    assert list(workflow[True]) == ["workflow_dispatch"]  # YAML 1.1 reads the key "on" as true
+    runner = workflow[True]["workflow_dispatch"]["inputs"]["runner"]
+    # Hosted machines that GitHub discards, never an own runner.
+    assert (runner["type"], runner["options"]) == ("choice", ["windows-latest", "windows-11-arm"])
     assert workflow["permissions"] == {"contents": "read"}
     assert "secrets." not in source and "github.token" not in source and "Export-" not in source
     job, = workflow["jobs"].values()
-    assert job["runs-on"] == "windows-latest"  # a hosted machine that GitHub discards, never an own runner
+    assert job["runs-on"] == "${{ inputs.runner }}"
     assert inputs.FIXTURE.fullmatch(job["env"]["FIXTURE_NAME"])
     assert _identity((inputs.STORE / msix.MANIFEST).read_text(encoding="utf-8"))["Name"] not in source
     uploads = [step["with"]["path"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")]
