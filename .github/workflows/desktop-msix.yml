@@ -138,8 +138,9 @@ jobs:
             Tee-Object "$env:PROTOCOL\lifecycle.json"
           exit $LASTEXITCODE
 
+      # GitHub's Windows 11 machine does not have the kit.
       - name: Windows App Certification Kit
-        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' && inputs.runner == 'windows-latest' }}
         run: |
           $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
           if (-not (Test-Path $appcert)) { throw 'The Windows App Certification Kit is not installed on this runner.' }

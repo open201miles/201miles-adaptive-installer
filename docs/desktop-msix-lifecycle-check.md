@@ -74,4 +74,5 @@ Beim Start wählst du den Rechner:
 - `windows-latest` ist Windows Server und kein Beleg für Windows 11.
 - `windows-11-arm` ist Windows 11 auf Arm64. Das x64-Paket läuft dort in
   Emulation. Das belegt den Ablauf unter Windows 11, nicht das Verhalten auf
-  einem x64-Prozessor.
+  einem x64-Prozessor. Das Windows App Certification Kit fehlt dort und läuft
+  deshalb nur auf `windows-latest`.
