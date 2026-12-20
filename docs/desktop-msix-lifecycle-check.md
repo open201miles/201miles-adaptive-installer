@@ -66,8 +66,10 @@ signiert sie mit einem Zertifikat, das nur in diesem Lauf existiert, prüft den
 ganzen Ablauf und führt das Windows App Certification Kit aus. Er benutzt nie die
 Store-Identität.
 
-Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen, keine
-Pakete.
+Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen und
+Bildschirmfotos, keine Pakete. Die Fotos entstehen während des Ablaufs alle fünf
+Sekunden. Sieh nach, ob die Anmeldeseite von mile201 zu sehen ist: Das prüft der
+Ablauf nicht selbst.
 
 Beim Start wählst du den Rechner:
 

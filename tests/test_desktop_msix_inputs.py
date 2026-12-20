@@ -168,8 +168,9 @@ def test_the_job_is_manual_and_publishes_only_its_protocol():
     uploads = [step["with"]["path"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")]
     assert uploads == [".msix/protocol"]
     assert "NonExportable" in source
-    written = re.findall(r"PROTOCOL\\([\w$().-]+)", source)
-    assert written and all(name.endswith((".json", ".xml", ".txt")) for name in written)
+    # Never a package or a key.
+    written = re.findall(r"PROTOCOL\\([\w${}:().-]+)", source)
+    assert written and all(name.endswith((".json", ".xml", ".txt", ".png")) for name in written)
 
 
 def test_the_pins_name_full_public_commits():

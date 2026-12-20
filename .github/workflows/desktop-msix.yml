@@ -130,13 +130,28 @@ jobs:
           $a = "$env:WORK\$env:VERSION_A.msix"
           $b = "$env:WORK\$env:VERSION_B.msix"
           $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe")[-1].FullName
+          # A running runtime does not prove that the app shows its page. The pictures do.
+          $screens = Start-ThreadJob {
+            Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+            foreach ($number in 1..60) {
+              Start-Sleep 5
+              $area = [Windows.Forms.SystemInformation]::VirtualScreen
+              $image = [Drawing.Bitmap]::new($area.Width, $area.Height)
+              [Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+              $image.Save(("$env:PROTOCOL\screen-{0:d2}.png" -f $number))
+            }
+          }
           python -m tools.msix_lifecycle_check `
             --package-a $a --sha256-a (Get-FileHash $a).Hash.ToLower() `
             --package-b $b --sha256-b (Get-FileHash $b).Hash.ToLower() `
             --fixture-name $env:FIXTURE_NAME --publisher $env:FIXTURE_PUBLISHER --signtool $signtool `
             --timeout 300 --apply --target-host ([Net.Dns]::GetHostName()) |
             Tee-Object "$env:PROTOCOL\lifecycle.json"
-          exit $LASTEXITCODE
+          $code = $LASTEXITCODE
+          Stop-Job $screens
+          Receive-Job $screens -ErrorAction SilentlyContinue -ErrorVariable problem
+          if ($problem) { "Pictures: $problem" }
+          exit $code
 
       # GitHub's Windows 11 machine does not have the kit.
       - name: Windows App Certification Kit
