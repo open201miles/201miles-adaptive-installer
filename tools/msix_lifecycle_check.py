@@ -244,10 +244,9 @@ def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> di
 
 def _close(shell, evidence: dict | None, timeout: int):
     deadline = time.monotonic() + timeout
-    requested = False
     while time.monotonic() < deadline:
-        if not requested:
-            requested = shell.request_close()
+        # Closing the app window leads back to the start page. Only closing that one ends the app.
+        shell.request_close()
         if shell.closed():
             if evidence is None:
                 # Without an admitted generation the attached shell's exit
@@ -343,6 +342,12 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                     report["fixture_cleanup_unconfirmed"] = True
 
 
+def _message(error: Exception) -> str:
+    """A failed close must not hide why the app was closed."""
+    earlier = error.__context__
+    return f"{earlier} {error}" if isinstance(earlier, CycleError) else str(error)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Prüft ein signiertes A/B-MSIX-Paar für eine frische OPEN201-Fixture.")
     for label in ("a", "b"):
@@ -368,7 +373,7 @@ def main(argv=None) -> int:
             apply_cycle(a, b, target=args.target_host, signtool=args.signtool, timeout=args.timeout, report=report)
             report["status"] = "passed"
     except (CycleError, DesktopRuntimeError, desktop_artifacts.DesktopArtifactError, win.WindowsProbeError) as error:
-        report.update(status="held", error=str(error))
+        report.update(status="held", error=_message(error))
     except (RuntimeError, ValueError, TypeError, OSError, KeyError, zipfile.BadZipFile,
             ElementTree.ParseError, subprocess.SubprocessError) as error:
         report.update(status="held", error=f"Nativer Prüfschritt fehlgeschlagen ({type(error).__name__}).")

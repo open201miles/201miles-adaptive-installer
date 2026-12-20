@@ -177,6 +177,7 @@ class OwnedShell:
         user = ctypes.WinDLL("user32", use_last_error=True)
         proc_id = _api(user, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD))
         visible = _api(user, "IsWindowVisible", w.BOOL, w.HWND)
+        style = _api(user, "GetWindowLongW", w.LONG, w.HWND, ctypes.c_int)
         post = _api(user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
         callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         enum = _api(user, "EnumWindows", w.BOOL, callback, w.LPARAM)
@@ -187,7 +188,9 @@ class OwnedShell:
             pid = w.DWORD()
             proc_id(hwnd, ctypes.byref(pid))
             nonlocal sent
-            if pid.value == self.pid and visible(hwnd) and not self.closed():
+            # The window library keeps an internal tool window that counts as visible. Closing it would hang the app.
+            tool_window = style(hwnd, -20) & 0x80  # GWL_EXSTYLE, WS_EX_TOOLWINDOW
+            if pid.value == self.pid and visible(hwnd) and not tool_window and not self.closed():
                 sent = bool(post(hwnd, 0x0010, 0, 0)) or sent
             return True
 
