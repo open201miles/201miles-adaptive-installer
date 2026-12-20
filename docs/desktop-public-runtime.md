@@ -40,8 +40,24 @@ C:\build\ocean-runtime\python\python.exe -I -B C:\build\ocean-runtime\desktop_ba
 Das Backend prüft die Archive vollständig, bevor es den Workspace anlegt.
 Bei jedem Start entstehen Host- und GUI-Dateien aus den geprüften Bytes in
 einem neuen Laufzeitordner. Die Datenbank liegt dauerhaft im Workspace. Der
-Workspace ist an den Paketindex gebunden. Ein anderer Index benötigt einen
-eigenen Workspace, bis ein geprüfter öffentlicher Updatepfad vorliegt.
+Workspace ist an den Paketindex gebunden. Ein portables Paket mit einem anderen
+Index benötigt einen eigenen Workspace.
+
+### Update der installierten App
+
+Nach einem Update der Windows-App öffnet die neue Version den vorhandenen
+Workspace. Die Version liest das Backend bei Windows aus, sie steht mit dem
+Index in `mile201.desktop-artifacts.json`.
+
+1. Die Laufzeit kopiert `state` in den Workspace-Ordner `state.old-…`. Reicht der
+   Platz nicht, startet sie nicht und lässt die Daten, wie sie sind.
+2. Der neue Host startet und stellt die Datenbank bei Bedarf um.
+3. Sobald er antwortet, schreibt die Laufzeit die neue Version in die Kennung und
+   löscht die Kopie. Erst danach wird die Oberfläche benutzbar.
+
+Endet die App vor Schritt 3, gehören die Daten weiter zur alten Version. Der
+nächste Start holt die Kopie zurück und beginnt von vorn. Eine ältere Version der
+App öffnet die Daten einer neueren nicht.
 
 ## Unsigniertes MSIX bauen
 

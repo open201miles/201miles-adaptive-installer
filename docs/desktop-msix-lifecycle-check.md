@@ -54,10 +54,9 @@ muss vorher geschehen sein.
 
 Pfade, Ports und Zugangsdaten stehen nicht im Ergebnis.
 
-Enthält B eine andere mile201-Version, lehnt die Laufzeit den vorhandenen
-Arbeitsordner bisher ab, und der Ablauf endet mit `held`. Dafür fehlt noch der
-Update-Weg für den Arbeitsordner. Ein Paar mit gleicher mile201-Version und
-höherer Paketversion lässt sich vollständig prüfen.
+B muss die höhere Paketversion haben. Enthält es auch eine andere mile201-Version,
+prüft der Ablauf zugleich den Update-Weg aus
+[`desktop-public-runtime.md`](desktop-public-runtime.md#update-der-installierten-app).
 
 ## Prüflauf auf GitHub
 

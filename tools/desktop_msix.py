@@ -30,9 +30,9 @@ RUNTIME_ARTIFACTS = {RUNTIME + path for path in (
 )}
 # Every module the packaged backend loads; a test keeps the list in step with the real imports.
 TRUSTED_BACKEND = tuple(name + ".py" for name in (
-    "__init__", "bach_catalog_handoff", "desktop_artifacts", "desktop_backend", "fetch_place", "gui_consumer",
-    "gui_release", "install_binding", "module_binding", "ocean_lifecycle", "ocean_pyenv", "repository_renames",
-    "resolve_bundles", "runtime_supervisor", "source_pins", "windows_job",
+    "__init__", "bach_catalog_handoff", "desktop_artifacts", "desktop_backend", "desktop_update", "fetch_place",
+    "gui_consumer", "gui_release", "install_binding", "module_binding", "ocean_lifecycle", "ocean_pyenv",
+    "repository_renames", "resolve_bundles", "runtime_supervisor", "source_pins", "windows_job",
 ))
 MANIFEST_NS = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"
 VISUAL_NS = "{http://schemas.microsoft.com/appx/manifest/uap/windows10}"

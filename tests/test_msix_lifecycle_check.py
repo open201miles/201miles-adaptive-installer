@@ -135,7 +135,8 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     (workspace / "state").mkdir(parents=True)
     (workspace / "state" / "mile201.db").touch()
     (workspace / check.PUBLIC_MARKER).write_text(json.dumps({
-        "schema": check.PUBLIC_WORKSPACE, "index_sha256": package.index_sha256, "host_commit": package.host_commit,
+        "schema": check.PUBLIC_WORKSPACE, "package_version": package.version,
+        "index_sha256": package.index_sha256, "host_commit": package.host_commit,
     }))
     (workspace / "ocean.runtime.json").write_text(json.dumps({
         "runtime_id": "mile201", "status": "running", "instance_id": "owned",

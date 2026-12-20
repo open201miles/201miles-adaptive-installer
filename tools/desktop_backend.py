@@ -12,8 +12,9 @@ import hashlib
 import json
 import os
 import re
-import socket
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,8 @@ SCHEMA = "ellmos.ocean-desktop-runtime.v1"
 DEVICE_CODE_REQUEST = b"P"
 PUBLIC_MARKER = "mile201.desktop-artifacts.json"
 PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
+UPDATE_BACKUP = "mile201.desktop-update-backup.json"
+REPLACED_STATE = "state.old-"  # short, because Windows may stop at 260 characters
 RESOURCE_SCHEMA = "ellmos.ocean-desktop-resources.v1"
 INPUT_FILES = (
     "bindings.template.json",
@@ -51,32 +54,42 @@ class DesktopRuntimeError(RuntimeError):
     """An installed desktop runtime could not be safely started or stopped."""
 
 
-def _read_current_package_path(get_package_path: Callable[..., int]) -> Path | None:
+def _read_package_value(get_value: Callable[..., int]) -> str | None:
     """Read the OS package identity for this process; never infer it from a path."""
     length = ctypes.c_uint32(0)
-    status = int(get_package_path(ctypes.byref(length), None))
+    status = int(get_value(ctypes.byref(length), None))
     if status == APPMODEL_ERROR_NO_PACKAGE:
         return None
     if status != ERROR_INSUFFICIENT_BUFFER or length.value < 2:
-        raise DesktopRuntimeError("Der Windows-App-Paketpfad konnte nicht sicher gelesen werden.")
+        raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht sicher gelesen werden.")
     value = ctypes.create_unicode_buffer(length.value)
-    status = int(get_package_path(ctypes.byref(length), value))
+    status = int(get_value(ctypes.byref(length), value))
     if status != 0 or not value.value:
-        raise DesktopRuntimeError("Der Windows-App-Paketpfad konnte nicht sicher gelesen werden.")
-    return Path(value.value)
+        raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht sicher gelesen werden.")
+    return value.value
 
 
-def _current_package_root() -> Path | None:
-    """Return the package root only when Windows identifies this process as packaged."""
+def _current_package(function: str) -> str | None:
+    """Return a value only when Windows identifies this process as packaged."""
     if os.name != "nt":
         return None
     try:
-        get_package_path = ctypes.WinDLL("kernel32", use_last_error=True).GetCurrentPackagePath
-        get_package_path.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p]
-        get_package_path.restype = ctypes.c_long
+        get_value = getattr(ctypes.WinDLL("kernel32", use_last_error=True), function)
+        get_value.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p]
+        get_value.restype = ctypes.c_long
     except (AttributeError, OSError) as exc:
         raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht geprüft werden.") from exc
-    return _read_current_package_path(get_package_path)
+    return _read_package_value(get_value)
+
+
+def _current_package_root() -> Path | None:
+    root = _current_package("GetCurrentPackagePath")
+    return None if root is None else Path(root)
+
+
+def _current_package_version() -> str | None:
+    full_name = _current_package("GetCurrentPackageFullName")  # Name_Version_Architecture_Resource_Publisher
+    return None if full_name is None else full_name.split("_")[1]
 
 
 def _desktop_package_identity(index: dict[str, Any], package_root: Path | None) -> dict[str, str]:
@@ -593,6 +606,70 @@ def _public_artifacts(resources: Path, expected_sha256: str | None):
     )
 
 
+def _is_package_update(known: dict[str, Any], identity: dict[str, Any]) -> bool:
+    """Whether a newer version of the app opens the workspace. Only Windows knows the version of a package."""
+    if known == identity:
+        return False
+    old, new = known.get("package_version"), identity["package_version"]
+    if known.get("schema") != PUBLIC_WORKSPACE or old is None or new is None or old == new:
+        raise DesktopRuntimeError("Der Workspace ist an ein anderes öffentliches Desktop-Paket gebunden.")
+    if [int(part) for part in new.split(".")] < [int(part) for part in old.split(".")]:
+        raise DesktopRuntimeError(f"Die Daten gehören zur neueren Version {old} von mile201. Installiert ist {new}.")
+    return True
+
+
+def _copy_to_disk(source: str, target: str) -> None:
+    shutil.copyfile(source, target)
+    with open(target, "rb+") as stream:
+        os.fsync(stream.fileno())  # the new version changes the original next
+    shutil.copystat(source, target)
+
+
+def _back_up_state(workspace: Path, known: dict[str, Any]) -> None:
+    """Keep the data as the old version left it until the new one has answered."""
+    from tools import desktop_update
+
+    state, copy = workspace / "state", workspace / f"{REPLACED_STATE}{secrets.token_hex(4)}"
+    try:
+        if state.exists():
+            desktop_update._safe_tree(state)
+            shutil.copytree(state, copy, copy_function=_copy_to_disk)
+        else:
+            copy.mkdir()
+        desktop_update._write_json_atomic(workspace / UPDATE_BACKUP, {"marker": known, "folder": copy.name})
+    except (OSError, desktop_update.DesktopUpdateError) as exc:
+        desktop_update.discard(copy)
+        raise DesktopRuntimeError(
+            f"Vor dem Update ließ sich keine Sicherung anlegen. Die Daten sind unverändert. ({exc})"
+        ) from exc
+
+
+def _undo_unfinished_update(workspace: Path, known: dict[str, Any]) -> None:
+    """A backup of the version in the marker means that the next version never answered. Take it back.
+
+    Can be interrupted and repeated: once the backup has become the state again, its record names nothing.
+    """
+    from tools import desktop_update, ocean_lifecycle as lifecycle
+
+    record = lifecycle._read_json(workspace / UPDATE_BACKUP, missing={})
+    folder, state = str(record.get("folder")), workspace / "state"
+    if (record.get("marker") == known and re.fullmatch(re.escape(REPLACED_STATE) + "[0-9a-f]{8}", folder)
+            and (workspace / folder).is_dir()):
+        backup = _package_child(workspace, folder)
+        if state.exists():
+            desktop_update._when_free(os.replace, state, workspace / f"{REPLACED_STATE}{secrets.token_hex(4)}")
+        desktop_update._when_free(os.replace, backup, state)
+    _discard_backups(workspace)
+
+
+def _discard_backups(workspace: Path) -> None:
+    from tools import desktop_update
+
+    for leftover in [workspace / UPDATE_BACKUP, *workspace.glob(f"{REPLACED_STATE}*")]:
+        if os.path.lexists(leftover):
+            desktop_update.discard(leftover)
+
+
 def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: Callable[[], bool],
                   expected_sha256: str | None) -> None:
     artifacts = _public_artifacts(resources, expected_sha256)
@@ -601,12 +678,12 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
     if state == resources or state.is_relative_to(resources):
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand gehört außerhalb des Pakets.")
     marker = workspace / PUBLIC_MARKER
-    identity = {"schema": PUBLIC_WORKSPACE,
+    identity = {"schema": PUBLIC_WORKSPACE, "package_version": _current_package_version(),
                 "index_sha256": artifacts.index_sha256, "host_commit": artifacts.host_commit}
     if state.exists() and not state.is_dir():
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
     _configure_environment(resources, state, public_artifacts=True)
-    from tools import desktop_artifacts, ocean_lifecycle as lifecycle, windows_job
+    from tools import desktop_artifacts, desktop_update, ocean_lifecycle as lifecycle, windows_job
 
     _end_descendants_with_this_process()
 
@@ -615,9 +692,12 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
     with lifecycle._start_lock(state):
         if any(os.path.lexists(workspace / name) for name in (lifecycle.INSTALL_STATE, ".git")):
             raise DesktopRuntimeError("Dieser Workspace gehört zu einer anderen Installationsart.")
+        known, updating = None, False
         if os.path.lexists(marker):
-            if _package_child(workspace, marker.name) != marker or lifecycle._read_json(marker) != identity:
-                raise DesktopRuntimeError("Der Workspace ist an ein anderes öffentliches Desktop-Paket gebunden.")
+            if _package_child(workspace, marker.name) != marker:
+                raise DesktopRuntimeError("Die Kennung des Workspace darf nicht umgeleitet sein.")
+            known = lifecycle._read_json(marker)
+            updating = _is_package_update(known, identity)
         elif workspace.exists() and (not workspace.is_dir() or any(
             # What a first start leaves behind when it fails before the marker is written.
             path.name != lifecycle.START_LOCK and not path.match(f".{marker.name}.*.tmp") for path in workspace.iterdir()
@@ -641,7 +721,12 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 for leftover in state.glob("verified-runtime-*"):  # nothing runs here, so a crash left it behind
                     if leftover != staging:
                         shutil.rmtree(leftover, ignore_errors=True)
-                lifecycle._write_json_private(marker, identity)
+                if known is not None:
+                    _undo_unfinished_update(workspace, known)
+                if updating:
+                    _back_up_state(workspace, known)
+                else:
+                    lifecycle._write_json_private(marker, identity)
                 source, gui, manifest_sha256 = artifacts.materialize(staging)
                 launch = lifecycle._mile201_source_runtime_spec(
                     source, workspace, "mile201", "127.0.0.1", port,
@@ -655,6 +740,10 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 )
                 instance_id = runtime["instance_id"]
                 origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
+                if updating:
+                    # From here on the data belongs to this version. Nobody could use the app before.
+                    desktop_update._write_json_atomic(marker, identity)
+                    _discard_backups(workspace)
             _reply_and_wait(reply_stream, origin, parent_closed,
                             lambda: _open_device_code_console(source, workspace, instance_id),
                             lambda: windows_job.process_is_alive(runtime["supervisor_pid"]))

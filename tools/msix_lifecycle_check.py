@@ -219,7 +219,8 @@ def _workspaces(family: str) -> dict[str, Path]:
 
 
 def _read_ready(package: FixturePackage, family: str, shell, timeout: int) -> dict:
-    expected = {"schema": PUBLIC_WORKSPACE, "index_sha256": package.index_sha256, "host_commit": package.host_commit}
+    expected = {"schema": PUBLIC_WORKSPACE, "package_version": package.version,
+                "index_sha256": package.index_sha256, "host_commit": package.host_commit}
     started = time.monotonic()
     while time.monotonic() < started + timeout:
         _require(not shell.closed(), "Die aktivierte Fixture-Shell hat sich vor Readiness beendet.")
