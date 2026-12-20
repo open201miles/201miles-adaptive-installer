@@ -2,6 +2,12 @@
 
 ## Unreleased — 2026-12-19
 
+### Geändert: Die Store-Dateien beschreiben mile201
+
+- Manifest und Store-Texte nennen mile201 statt des früheren Produkts, vorerst nur auf Deutsch. Die Texte sagen, welches Programm die App braucht und dass ein KI-Modell die Antworten schreibt.
+- `store-listing.json` meldet keine Altersfreigabe, Bildschirmfotos und Datenschutzseite mehr, die es nicht gibt. Die Prüfung nennt, was noch fehlt, und verlangt keine Signatur mehr, weil der Store das Paket selbst signiert.
+- Entwürfe für Datenschutz und Hilfe liegen unter `docs/store/`.
+
 ### Neu: `ocean update`
 
 - `ocean update` bringt einen bestehenden mile201-Arbeitsordner auf ein anderes Rezept. Bisher endeten `plan` und `up` dabei mit Code 4, ein neues Rezept ging nur mit einem neuen Arbeitsordner.
