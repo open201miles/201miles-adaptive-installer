@@ -6,10 +6,10 @@ kein Laufzeit-, Browser- oder Geräteabnahmebeleg. Der adaptive Installer bleibt
 ## Release und Herkunft
 
 `architecture/gui-consumer.v1.json` bindet den gepinnten Stand
-[GUI 0.2.44](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.44)
-an den gemeinsamen Quellencommit `96d5f0e6088f23df163b7524c31bf659ffc9b4fa` und den Archiv-SHA-256
-`a1223e9a9965c70dd6d2dae7636a54644c1b289948af8c2903e864d1cc0caf09`.
-Das Archiv enthält 52 HTML-Seiten und 417 im Distmanifest deklarierte
+[GUI 0.2.45](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.45)
+an den gemeinsamen Quellencommit `bf29149bf161addf3c7ee4bd0d3b1199e9ece26c` und den Archiv-SHA-256
+`10b3e9ef5ec6e52695b728799ec5b4555d60b0f1648f17e950cbf20600ab78c9`.
+Das Archiv enthält 52 HTML-Seiten und 553 im Distmanifest deklarierte
 Dateien. Der Pin behält `status=pinned_artifact_only` und `activation_ready=false`:
 Archivprüfung, Platzierung, Backendadapter und Geräteabnahme benötigen jeweils
 ihren eigenen Beleg. Die vorhandenen Consumer prüfen das veröffentlichte Artefakt;

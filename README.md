@@ -410,12 +410,12 @@ Python 3.12 and Git are required for this route. Run all commands in the directo
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout dea89c0479ee862831fa9cd2ad0ea3af8871eccc
+git -C ../bundles checkout 9ed341716abd3aa2d8f12cc2b82a649b2efdaae0
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Download the [GUI archive v0.2.44](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.44/ellmos-system-gui-0.2.44-96d5f0e6088f.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
+Download the [GUI archive v0.2.45](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.45/ellmos-system-gui-0.2.45-bf29149bf161.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -424,9 +424,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.44-96d5f0e6088f.zip \
-  --gui-source-commit 96d5f0e6088f23df163b7524c31bf659ffc9b4fa \
-  --gui-archive-sha256 a1223e9a9965c70dd6d2dae7636a54644c1b289948af8c2903e864d1cc0caf09 \
+  --gui-archive ../ellmos-system-gui-0.2.45-bf29149bf161.zip \
+  --gui-source-commit bf29149bf161addf3c7ee4bd0d3b1199e9ece26c \
+  --gui-archive-sha256 10b3e9ef5ec6e52695b728799ec5b4555d60b0f1648f17e950cbf20600ab78c9 \
   --workspace ../mile201-workspace
 ```
 
@@ -436,7 +436,7 @@ Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
-  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
+  --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --apply
 python ocean.py start --workspace ../mile201-workspace
 ```
 

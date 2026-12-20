@@ -6,7 +6,7 @@
   },
   "recipe": {
     "repository": "open201miles/201miles-bundles",
-    "commit": "5170446037b61b85259340d8cf2fc795dbf0e385"
+    "commit": "9ed341716abd3aa2d8f12cc2b82a649b2efdaae0"
   },
   "shell": {
     "repository": "open201miles/201miles-universal-gui",
