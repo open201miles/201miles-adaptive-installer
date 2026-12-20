@@ -338,6 +338,63 @@ class RuntimeSupervisorStateTests(unittest.TestCase):
                         supervisor.kill()
                         supervisor.wait(timeout=5)
 
+    def test_a_stop_is_answered_before_the_supervisor_exits(self) -> None:
+        # A slow reply makes the race certain: the child is gone long before the answer is written.
+        slow_reply = textwrap.dedent(
+            """
+            import sys, time
+            from tools import runtime_supervisor
+            json_reply = runtime_supervisor.BaseHTTPRequestHandler.send_response
+            def late(self, *args):
+                time.sleep(1.5)
+                json_reply(self, *args)
+            runtime_supervisor.BaseHTTPRequestHandler.send_response = late
+            raise SystemExit(runtime_supervisor.main(["--spec", sys.argv[1]]))
+            """
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            state_path = root / "ocean.runtime.json"
+            spec_path = root / "ocean.runtime-spec.json"
+            spec_path.write_text(json.dumps({
+                "schema": "ellmos.open-ocean-runtime-spec.v1",
+                "instance_id": "fixture-instance",
+                "runtime_id": "fixture-runtime",
+                "command": [sys.executable, "-c", "import time; time.sleep(120)"],
+                "cwd": str(root),
+                "env": {},
+                "state_path": str(state_path),
+                "log_path": str(root / "runtime.log"),
+                "runtime_url": "http://127.0.0.1:1",
+                "health_url": "http://127.0.0.1:1/health",
+            }), encoding="utf-8")
+            supervisor = subprocess.Popen(
+                [sys.executable, "-c", slow_reply, str(spec_path)],
+                cwd=Path(runtime_supervisor.__file__).resolve().parents[1],
+                env={**os.environ, "OCEAN_RUNTIME_TOKEN": "fixture-token"},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.monotonic() + 30
+                while not state_path.is_file():
+                    self.assertIsNone(supervisor.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.02)
+                control = json.loads(state_path.read_text(encoding="utf-8"))["control"]
+                request = urllib.request.Request(
+                    f"http://{control['host']}:{control['port']}/stop", method="POST",
+                    headers={"Authorization": f"Bearer {control['token']}"},
+                )
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    self.assertEqual(json.load(response)["status"], "stopped")
+                self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["instance_id"], "fixture-instance")
+                supervisor.wait(timeout=20)
+                self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["status"], "stopped")
+            finally:
+                if supervisor.poll() is None:
+                    supervisor.kill()
+                    supervisor.wait(timeout=10)
+
 
 if __name__ == "__main__":
     unittest.main()
