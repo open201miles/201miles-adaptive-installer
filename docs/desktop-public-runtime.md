@@ -103,3 +103,12 @@ Ob die Shell mit dem Feature `windows-integrated-runtime` gebaut wurde, prüft
 dieser Schritt nicht. Das Paket ist unsigniert und lässt sich so nicht
 installieren. Signierung, Installation und Store-Einreichung sind eigene
 Schritte.
+
+## Einmalcode für ein Gerät
+
+Solange die App läuft, kann sie über ihren privaten Steuerkanal das Zeichen `P`
+senden. Die Laufzeit öffnet dann ein eigenes Konsolenfenster, höchstens eines
+gleichzeitig. Nach der Antwort `ja` ruft es `mile201 devices pair` für die
+Datenbank des laufenden Workspace auf und zeigt den Einmalcode. Der Code steht
+nur in diesem Fenster, nicht im Steuerkanal und nicht in den Protokollen. Endet
+die App, schließt sich auch das Fenster.

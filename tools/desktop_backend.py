@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 SCHEMA = "ellmos.ocean-desktop-runtime.v1"
+DEVICE_CODE_REQUEST = b"P"
 PUBLIC_MARKER = "mile201.desktop-artifacts.json"
 PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
 RESOURCE_SCHEMA = "ellmos.ocean-desktop-resources.v1"
@@ -484,13 +485,66 @@ def _ready_origin(origin: str, *, status: str, health: str) -> str:
     return origin
 
 
-def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool]) -> None:
-    if not parent_closed():
-        print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
+def _device_code_console(source: str, workspace: str, instance_id: str) -> int:
+    """Run the host's own ``devices pair`` in the console that _open_device_code_console created."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        return 1
+    from tools import ocean_lifecycle as lifecycle
+
+    result = 1
+    try:
+        if input("Einmalcode für den Zugang zu diesem mile201 anzeigen? [ja/N] ").strip().casefold() != "ja":
+            return result
+        root = Path(workspace)
+        runtime = lifecycle._read_json(_package_child(root, lifecycle.RUNTIME_STATE))
+        if (runtime.get("instance_id") != instance_id
+                or lifecycle._control_request(runtime, "status", timeout=1.0).get("status") != "running"):
+            raise DesktopRuntimeError("mile201 läuft nicht mehr.")
+        sys.path.insert(0, source)
+        from mile201.cli import main as mile201
+
+        result = mile201(["devices", "pair", "--db", str(_package_child(root, "state/mile201.db"))])
+    except (EOFError, KeyboardInterrupt):
+        return result
+    except (RuntimeError, OSError, ValueError, ImportError):
+        print("Der Einmalcode konnte nicht erzeugt werden. Läuft mile201 noch?", file=sys.stderr)
+    with contextlib.suppress(EOFError, KeyboardInterrupt):
+        input("Eingabetaste drücken, um dieses Fenster zu schließen. ")
+    return result
+
+
+def _open_device_code_console(source: Path, workspace: Path, instance_id: str) -> subprocess.Popen:
+    # The new console owns input and output: the code never enters the app's pipes or a log.
+    return subprocess.Popen(
+        [sys.executable, "-I", "-B", "-X", "utf8", "-c",
+         "import sys; from tools.desktop_backend import _device_code_console as run; raise SystemExit(run(*sys.argv[1:]))",
+         str(source), str(workspace), instance_id],
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+    )
+
+
+def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool],
+                    open_console: Callable[[], subprocess.Popen] | None = None) -> None:
+    if parent_closed():
+        return
+    print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
+    console = None
+    try:
         # Wait after startup, so the parent pipe cannot overlap
         # with launching a Git or runtime subprocess.
-        while os.read(sys.stdin.fileno(), 4096):
-            pass
+        while request := os.read(sys.stdin.fileno(), 4096):
+            if open_console is None or DEVICE_CODE_REQUEST not in request:
+                continue
+            if console is None or console.poll() is not None:
+                try:
+                    console = open_console()
+                except OSError:
+                    print("Das Fenster für den Einmalcode konnte nicht geöffnet werden.", file=sys.stderr)
+    finally:
+        if console is not None and console.poll() is None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                console.terminate()
+                console.wait(timeout=3)
 
 
 def _public_artifacts(resources: Path, expected_sha256: str | None):
@@ -567,7 +621,8 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 )
                 instance_id = runtime["instance_id"]
                 origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
-            _reply_and_wait(reply_stream, origin, parent_closed)
+            _reply_and_wait(reply_stream, origin, parent_closed,
+                            lambda: _open_device_code_console(source, workspace, instance_id))
         finally:
             if instance_id is not None:
                 with contextlib.redirect_stdout(sys.stderr):
