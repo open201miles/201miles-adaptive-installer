@@ -723,7 +723,7 @@ def test_bare_interpreter_fails_the_host_probe_and_the_workspace_environment_pas
     quoted = f'"{target}"' if os.name == "nt" else f"'{target}'"
     message = str(raised.value)
     assert message.endswith(
-        f"starte mile201 danach mit 'ocean start': ocean env --workspace {quoted} "
+        f"Python-Umgebung des Arbeitsordners anlegen: ocean env --workspace {quoted} "
         "--lock <lock-datei> --lock-sha256 <sha256> --apply"
     )
     assert "No module named 'fastapi'" in message and "Traceback" not in message and "\n" not in message
