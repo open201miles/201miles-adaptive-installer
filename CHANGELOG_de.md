@@ -15,6 +15,13 @@
 - Lässt sich die ersetzte Version nicht archivieren, etwa weil ihre Pfade für Windows zu lang sind, startet die neue trotzdem. Die Archivnamen sind kürzer, und schon blockierte Arbeitsordner starten wieder.
 - Der Rückweg zur alten Version scheiterte unter Windows, wenn die neuen Module schreibgeschützte Git-Dateien enthielten. Er funktioniert jetzt, und die Daten der neuen Version bleiben neben dem Arbeitsordner erhalten.
 
+### Neu: `ocean pair`, einen Browser anmelden
+
+- `ocean pair --workspace <ordner>` zeigt einen Einmalcode des laufenden mile201-Hosts und die Seite, auf der er eingegeben wird. Bisher war dafür ein langer Aufruf über das Python des Hosts nötig. Der Code erscheint nur in einem interaktiven Terminal, der Installer fängt ihn nicht ab und protokolliert ihn nicht.
+- `ocean up` und `ocean start` nennen den Befehl nach der Adresse. Der Hinweis geht nach stderr, stdout enthält weiterhin nur die Adresse.
+- `ocean up` und `ocean env --apply` sagen zu Beginn, dass sie mehrere Minuten dauern.
+- `ocean plan` trennt Komponenten, die `up` herunterlädt, von wirklich fehlenden.
+
 ### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
 
 - Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.

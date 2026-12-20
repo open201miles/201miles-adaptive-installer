@@ -2625,6 +2625,36 @@ def down_for_workspace(workspace: Path) -> dict[str, Any]:
     raise LifecycleError(f"Runtime meldete Stop, Statusdatei blieb aber aktiv: {result}")
 
 
+def pair_device_for_workspace(workspace: Path) -> str:
+    """Let the running mile201 host print a one-time device code; return the page that takes it.
+
+    The code goes straight from the host to the terminal. It is never captured,
+    logged or returned here.
+    """
+    if not sys.stdout.isatty():
+        raise LifecycleError("Der Gerätecode wird nur in einem interaktiven Terminal angezeigt.", exit_code=2)
+    live = status_for_workspace(workspace)["runtime"]
+    if live["id"] not in (None, "mile201"):
+        raise LifecycleError("Die Geräteanmeldung gibt es nur für den mile201-Host.", exit_code=2)
+    if live["control"] != "running" or live["health"] != "ok":
+        raise LifecycleError("mile201 läuft nicht; zuerst 'ocean start' ausführen.")
+    spec = _read_json(workspace / RUNTIME_SPEC)
+    try:
+        # Same interpreter, sources and database as the running host.
+        command = [str(part) for part in spec["command"]]
+        launcher = command[:command.index("serve")]
+        database = command[command.index("--db") + 1]
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise LifecycleError("Die Runtime-Spezifikation enthält keinen nutzbaren Startbefehl.", exit_code=3) from exc
+    env = os.environ.copy()
+    env.update({str(key): str(value) for key, value in (spec.get("env") or {}).items()})
+    sys.stdout.flush()
+    code = subprocess.run([*launcher, "devices", "pair", "--db", database], cwd=str(workspace), env=env).returncode
+    if code != 0:
+        raise LifecycleError("mile201 konnte keinen Gerätecode ausgeben.", exit_code=code)
+    return f"{live['url']}/token-dashboard"
+
+
 def user_add_for_workspace(
     workspace: Path,
     *,

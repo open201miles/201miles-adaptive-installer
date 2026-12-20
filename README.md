@@ -430,7 +430,7 @@ python ocean.py plan --bundles-root ../bundles \
   --workspace ../mile201-workspace
 ```
 
-Before the first `up`, the plan lists the components as missing because nothing has been downloaded yet.
+The plan also says how many required components `up` still has to download.
 
 Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
 
@@ -438,6 +438,12 @@ Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
 python ocean.py start --workspace ../mile201-workspace
+```
+
+`start` prints the address of the GUI. A new browser has to be signed in once. Run this in a terminal, open the page it names and enter the code there. The code is valid for 10 minutes:
+
+```bash
+python ocean.py pair --workspace ../mile201-workspace
 ```
 
 The chat in the GUI needs a local model. Name it once when you start; the choice is saved in the workspace and applies to

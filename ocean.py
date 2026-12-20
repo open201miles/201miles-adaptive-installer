@@ -17,6 +17,7 @@ from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
     down_for_workspace,
+    pair_device_for_workspace,
     plan_from_paths,
     start_installed_runtime,
     status_for_workspace,
@@ -265,6 +266,8 @@ def build_parser() -> argparse.ArgumentParser:
     down = commands.add_parser("down", help="Nur die zugehörige mile201-Laufzeit kontrolliert beenden")
     down.add_argument("--workspace", type=Path, required=True)
     down.add_argument("--json", action="store_true")
+    pair = commands.add_parser("pair", help="Einmalcode anzeigen, um einen Browser bei mile201 anzumelden")
+    pair.add_argument("--workspace", type=Path, required=True)
     user = commands.add_parser("user", help="Benutzer der aktiven mile201-Laufzeit verwalten")
     user_add = user.add_subparsers(dest="user_command", metavar="COMMAND").add_parser(
         "add", help="Benutzer mit verdeckter Passworteingabe anlegen"
@@ -575,6 +578,16 @@ def _start_role(args: argparse.Namespace, *, run=None) -> int:
     return int(completed.returncode)
 
 
+def _print_started(report: dict, args: argparse.Namespace) -> None:
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return
+    print(report["runtime"]["url"])
+    if report["runtime"]["id"] == "mile201":
+        # stderr, so that scripts still read only the address from stdout
+        print(f'Neuen Browser anmelden: ocean pair --workspace "{args.workspace}"', file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_utf8_output()
     parser = build_parser()
@@ -601,14 +614,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
-            missing = report["readiness"]["required_components_missing"]
+            missing = set(report["readiness"]["required_components_missing"])
+            planned = {
+                item["ref"] for item in report["transaction"].get("fetch") or [] if item.get("action") == "planned"
+            }
             print(f"mile201-Plan: Runtime {report['runtime']['id']} ist verfügbar.")
-            print(f"Fehlende Pflichtkomponenten: {len(missing)}")
+            print(f"Pflichtkomponenten, die 'ocean up --apply' herunterlädt: {len(missing & planned)}")
+            if missing - planned:
+                print(f"Fehlende Pflichtkomponenten: {', '.join(sorted(missing - planned))}")
         return 0
     if args.command == "up":
         if not args.apply:
             print("'ocean up' benötigt --apply; für den rein lesenden Vorlauf nutze 'ocean plan'.", file=sys.stderr)
             return 3
+        print("Module werden geladen und geprüft. Das dauert beim ersten Mal mehrere Minuten.", file=sys.stderr)
         try:
             report = up_from_paths(
                 bundles_root=args.bundles_root,
@@ -628,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        _print_started(report, args)
         return 0
     if args.command == "update":
         from tools.mile201_update import update_from_paths
@@ -652,6 +671,8 @@ def main(argv: list[str] | None = None) -> int:
             return 4
         return 0
     if args.command == "env":
+        if args.apply:
+            print("Python-Pakete werden geladen und geprüft. Das kann einige Minuten dauern.", file=sys.stderr)
         try:
             report = ensure_env(
                 args.workspace, args.lock, args.lock_sha256, python=args.python,
@@ -740,7 +761,7 @@ def main(argv: list[str] | None = None) -> int:
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        _print_started(report, args)
         return 0
     if args.command == "gui":
         from tools.gui_consumer import DEFAULT_PIN, InspectionError
@@ -786,6 +807,14 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
         print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else "mile201 wurde beendet.")
+        return 0
+    if args.command == "pair":
+        try:
+            page = pair_device_for_workspace(args.workspace)
+        except LifecycleError as exc:
+            print(str(exc), file=sys.stderr)
+            return exc.exit_code
+        print(f"Diese Seite im Browser öffnen und dort den Code eingeben: {page}")
         return 0
     if args.command == "user" and args.user_command == "add":
         if args.password_stdin:

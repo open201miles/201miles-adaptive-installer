@@ -432,7 +432,7 @@ python ocean.py plan --bundles-root ../bundles \
   --workspace ../mile201-workspace
 ```
 
-Vor dem ersten `up` nennt der Plan die Komponenten als fehlend, weil noch nichts heruntergeladen ist.
+Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
 
 Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
 
@@ -440,6 +440,12 @@ Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` �
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
 python ocean.py start --workspace ../mile201-workspace
+```
+
+`start` gibt die Adresse der Oberfläche aus. Einen neuen Browser meldest du einmal an: Führe den folgenden Befehl in einem Terminal aus, öffne die genannte Seite und gib dort den Code ein. Er gilt 10 Minuten:
+
+```bash
+python ocean.py pair --workspace ../mile201-workspace
 ```
 
 Der Chat der Oberfläche braucht ein lokales Modell. Gib es beim Start einmal an; die Wahl bleibt im Workspace gespeichert
