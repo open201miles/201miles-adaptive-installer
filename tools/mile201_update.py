@@ -1,6 +1,6 @@
 """``ocean update``: move an existing mile201 workspace to another recipe, or leave it as it was.
 
-The new generation is fetched and checked next to the workspace while the old host keeps running.
+The new generation and its Python packages are fetched and checked while the old host keeps running.
 Only then the host stops, ``tools/desktop_update.py`` swaps the generations under its journal, the
 Python environment is rebuilt and the new host starts. Any failure puts everything back.
 """
@@ -17,7 +17,8 @@ from tools import desktop_update as promotion
 from tools import ocean_lifecycle as lifecycle
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
 from tools.ocean_pyenv import (
-    ENV_DIR, PyenvError, _base_python, _own_leftover, _read_receipt, ensure_env, module_sources, read_lock,
+    ENV_DIR, PyenvError, _base_python, _own_leftover, _read_receipt, download_wheels, ensure_env, module_sources,
+    read_lock,
 )
 
 
@@ -178,6 +179,10 @@ def _update(
         difference = changed(plan)
         if environment["lock_path"] is not None:
             ensure_env(candidate, **environment)  # dry run: lock, build requirements, interpreter, module pins
+            if environment["wheelhouse"] is None:
+                environment = {**environment, "wheelhouse": download_wheels(
+                    stage / "wheels", environment["lock_path"], environment["lock_sha256"], python=environment["python"],
+                )}
         else:
             module_sources(candidate)
         was_running = lifecycle.status_for_workspace(workspace)["runtime"]["control"] == "running"

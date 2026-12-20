@@ -1092,17 +1092,34 @@ def _run(
     return done
 
 
-def _install(python: Path, lock_copy: Path, wheelhouse: Path | None) -> None:
-    offline = ["--no-index", "--find-links", str(wheelhouse)] if wheelhouse is not None else []
+def _pip(python: Path, lock_copy: Path, *command: str) -> None:
     _run(
         [
             str(python), "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input",
-            "install", *offline, "--require-hashes", "--only-binary=:all:", "--no-deps", "-r", str(lock_copy),
+            *command, "--require-hashes", "--only-binary=:all:", "--no-deps", "-r", str(lock_copy),
         ],
         INSTALL_TIMEOUT_SECONDS,
         "pip",
         _pip_environment(),
     )
+
+
+def _install(python: Path, lock_copy: Path, wheelhouse: Path | None) -> None:
+    offline = ["--no-index", "--find-links", str(wheelhouse)] if wheelhouse is not None else []
+    _pip(python, lock_copy, "install", *offline)
+
+
+def download_wheels(target: Path, lock_path: Path, lock_sha256: str, *, python: Path | None = None) -> Path:
+    """Fetch every package of the lock into the new folder ``target``; ``ensure_env`` installs from there offline."""
+    lock = read_lock(lock_path, lock_sha256)
+    target.mkdir()
+    with tempfile.TemporaryDirectory(dir=target, prefix=".pip-") as scratch:
+        # The base interpreter may have no pip of its own, and the pip of a venv picks the same wheels later.
+        _run([str(python or sys.executable), "-I", "-m", "venv", scratch], 300, "venv")
+        lock_copy = Path(scratch) / LOCK_COPY
+        lock_copy.write_bytes(lock.canonical)
+        _pip(_env_python(Path(scratch)), lock_copy, "download", "--dest", str(target))
+    return target
 
 
 def ensure_env(

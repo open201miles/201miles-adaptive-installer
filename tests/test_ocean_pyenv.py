@@ -637,6 +637,25 @@ def test_wrong_wheel_hash_aborts_and_removes_only_its_own_environment(wheelhouse
     assert [p.name for p in workspace.iterdir()] == ["other.txt"]
 
 
+def test_packages_fetched_beforehand_install_without_an_index(wheelhouse, tmp_path, monkeypatch):
+    directory, hashes, lock, lock_sha = wheelhouse
+    pip = pyenv._pip
+
+    def local_index(python, lock_copy, command, *options):
+        options += ("--no-index", "--find-links", str(directory)) if command == "download" else ()
+        pip(python, lock_copy, command, *options)
+
+    monkeypatch.setattr(pyenv, "_pip", local_index)
+    fetched = pyenv.download_wheels(tmp_path / "wheels", lock, lock_sha)
+    assert fetched == tmp_path / "wheels" and all(item.suffix == ".whl" for item in fetched.iterdir())
+    report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=fetched, apply=True)
+    assert report["status"] == "created" and report["packages"] == len(list(fetched.iterdir()))
+
+    wrong, wrong_sha = _lock(tmp_path, {**hashes, "uvicorn": "0" * 64})
+    with pytest.raises(pyenv.PyenvError, match="pip ist fehlgeschlagen"):
+        pyenv.download_wheels(tmp_path / "other", wrong, wrong_sha)
+
+
 def test_apply_creates_environment_with_receipt(built):
     workspace, report, _lock_path, lock_sha, _directory = built
     assert report["status"] == "created"
