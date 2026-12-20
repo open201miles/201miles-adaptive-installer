@@ -13,6 +13,7 @@
 
 ### Fixed: a slow first start no longer looks like a broken installation
 
+- `ocean start` says at the beginning that it checks the modules and may take a minute.
 - Before every start, the host's Python packages are loaded once. The limit for this is now 120 instead of 15 seconds, and the message names a busy machine as the likely cause.
 
 ### Fixed: a relative `--workspace` works from any folder

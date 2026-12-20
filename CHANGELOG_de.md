@@ -13,6 +13,7 @@
 
 ### Behoben: Ein langsamer erster Start sieht nicht mehr nach einer kaputten Installation aus
 
+- `ocean start` sagt zu Beginn, dass die Module geprüft werden und das eine Minute dauern kann.
 - Vor jedem Start werden die Python-Pakete des Hosts einmal geladen. Dafür sind jetzt 120 statt 15 Sekunden Zeit, und die Meldung nennt einen ausgelasteten Rechner als wahrscheinliche Ursache.
 
 ### Behoben: Ein relativer `--workspace` funktioniert aus jedem Ordner
