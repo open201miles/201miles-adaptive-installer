@@ -16,12 +16,13 @@ folgende Artefakte vor der Vorbereitung bereit.
 |---|---|
 | `composition/mile201.zip` | `git archive --format=zip <vollständiger Commit>` aus dem öffentlichen mile201-Repository mit erhaltenem ZIP-Kommentar |
 | `composition/gui.zip` | Originales offizielles Release-Archiv der gemeinsamen GUI |
-| `composition/desktop-public-runtime.json` | Bindung beider Archive an ihre Quellcommits und SHA-256-Werte |
+| `composition/roles.json` | Rollen der Module, geschrieben von `mile201 export-roles`. Das Paket enthält keine Modulquellen und kein Git |
+| `composition/desktop-public-runtime.json` | Bindung der Archive an ihre Quellcommits und aller drei Dateien an ihre SHA-256-Werte |
 
 Der öffentliche Index hat das Schema
-`mile201.desktop-public-artifacts.v1` und die vier Felder `host_commit`,
-`host_archive_sha256`, `gui_commit` und `gui_archive_sha256` zusätzlich zum
-Feld `schema`. Die Paketvorbereitung erwartet den SHA-256 des Index aus einem
+`mile201.desktop-public-artifacts.v1` und die fünf Felder `host_commit`,
+`host_archive_sha256`, `gui_commit`, `gui_archive_sha256` und
+`role_library_sha256` zusätzlich zum Feld `schema`. Die Paketvorbereitung erwartet den SHA-256 des Index aus einem
 separaten vertrauenswürdigen Build-Eingang.
 
 ```powershell
@@ -39,8 +40,24 @@ C:\build\ocean-runtime\python\python.exe -I -B C:\build\ocean-runtime\desktop_ba
 Das Backend prüft die Archive vollständig, bevor es den Workspace anlegt.
 Bei jedem Start entstehen Host- und GUI-Dateien aus den geprüften Bytes in
 einem neuen Laufzeitordner. Die Datenbank liegt dauerhaft im Workspace. Der
-Workspace ist an den Paketindex gebunden. Ein anderer Index benötigt einen
-eigenen Workspace, bis ein geprüfter öffentlicher Updatepfad vorliegt.
+Workspace ist an den Paketindex gebunden. Ein portables Paket mit einem anderen
+Index benötigt einen eigenen Workspace.
+
+### Update der installierten App
+
+Nach einem Update der Windows-App öffnet die neue Version den vorhandenen
+Workspace. Die Version liest das Backend bei Windows aus, sie steht mit dem
+Index in `mile201.desktop-artifacts.json`.
+
+1. Die Laufzeit kopiert `state` in den Workspace-Ordner `state.old-…`. Reicht der
+   Platz nicht, startet sie nicht und lässt die Daten, wie sie sind.
+2. Der neue Host startet und stellt die Datenbank bei Bedarf um.
+3. Sobald er antwortet, schreibt die Laufzeit die neue Version in die Kennung und
+   löscht die Kopie. Erst danach wird die Oberfläche benutzbar.
+
+Endet die App vor Schritt 3, gehören die Daten weiter zur alten Version. Der
+nächste Start holt die Kopie zurück und beginnt von vorn. Eine ältere Version der
+App öffnet die Daten einer neueren nicht.
 
 ## Unsigniertes MSIX bauen
 
@@ -64,7 +81,9 @@ nächsten Schritt als JSON aus. Die erlaubten Stände stehen im Repository:
 Das marker-Rezept aus `201miles-bundles` legt die Commits von mile201 und allen
 Modulen fest, dazu die Python-Pakete mit Prüfsummen. Der Aufruf baut die Module
 aus diesen Commits und verwendet dafür nur Pakete, deren Prüfsumme stimmt. Reine
-Bauwerkzeuge wie setuptools gelangen nicht ins Paket.
+Bauwerkzeuge wie setuptools gelangen nicht ins Paket. Zum Schluss schreibt
+mile201 die Rollen aus denselben Modulständen in `composition/roles.json`. Fehlt
+einer Rolle ihr Text, bricht der Aufruf ab.
 
 Der Microsoft Store verlangt eine Paketversion mit vier Zahlen. Die erste darf
 nicht 0 sein, die letzte bleibt 0. Andere Versionen lehnt der Aufruf ab. Für
@@ -103,3 +122,12 @@ Ob die Shell mit dem Feature `windows-integrated-runtime` gebaut wurde, prüft
 dieser Schritt nicht. Das Paket ist unsigniert und lässt sich so nicht
 installieren. Signierung, Installation und Store-Einreichung sind eigene
 Schritte.
+
+## Einmalcode für ein Gerät
+
+Solange die App läuft, kann sie über ihren privaten Steuerkanal das Zeichen `P`
+senden. Die Laufzeit öffnet dann ein eigenes Konsolenfenster, höchstens eines
+gleichzeitig. Nach der Antwort `ja` ruft es `mile201 devices pair` für die
+Datenbank des laufenden Workspace auf und zeigt den Einmalcode. Der Code steht
+nur in diesem Fenster, nicht im Steuerkanal und nicht in den Protokollen. Endet
+die App, schließt sich auch das Fenster.

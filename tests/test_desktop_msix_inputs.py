@@ -46,7 +46,7 @@ def test_test_identity_needs_a_fixture_name_and_its_own_publisher():
 
 
 def _fake_tools(commands: list):
-    """Stand in for git and pip. They leave the files the real ones would leave."""
+    """Stand in for git, pip and the role export. They leave the files the real ones would leave."""
     bindings = {f"module:{name}": {"catalog_id": name, "repository": f"https://github.com/open201miles/{name}",
                                    "commit": commit * 40} for name, commit in (("mile201", "a"), ("llm-note", "d"))}
 
@@ -56,7 +56,10 @@ def _fake_tools(commands: list):
             root = Path(command[command.index("-C") + 1])
             (root / "marker").mkdir()
             (root / "marker" / "component-bindings.json").write_text(json.dumps({"bindings": bindings}))
+            (root / artifacts.HOST_MANIFEST).write_text(json.dumps({"roles": [{"id": "x"}] if root.name == "llm-note" else []}))
             (root / "pyproject.toml").write_text('[project]\ndependencies = ["fastapi>=0.115,<1"]\n')
+        elif "export-roles" in command:
+            Path(command[command.index("--output") + 1]).write_bytes(b"roles")
         elif "archive" in command:
             Path(command[command.index("-o") + 1]).write_bytes(b"host")
         elif "wheel" in command:
@@ -107,6 +110,10 @@ def test_the_staged_files_match_their_inventory(tmp_path, monkeypatch):
     assert [Path(source).name for source in wheel[wheel.index("--wheel-dir") + 2:]] == ["llm-note"]
     # A path instead of the name would put the path of the build machine into the package.
     assert install[-2:] == ["llm_note==1.0.5", "fastapi>=0.115,<1"]
+    export = next(command for command in commands if "export-roles" in command)
+    assert "-B" in export and export[-1] == "--role-module=llm-note=" + "d" * 40  # only modules that have roles
+    origins = [command[-1] for command in commands if "remote" in command]
+    assert origins == [url for url, _ in fetched]
     assert commands[-1][-1] == "a" * 40
     runtime = Path(result["resources"])
     assert json.loads((runtime / artifacts.INDEX).read_text())["host_commit"] == "a" * 40
@@ -114,6 +121,7 @@ def test_the_staged_files_match_their_inventory(tmp_path, monkeypatch):
     index = runtime / artifacts.INDEX
     assert _sha256(index) == result["public_runtime_sha256"]
     assert json.loads(index.read_text())["host_archive_sha256"] == _sha256(runtime / artifacts.HOST_ARCHIVE)
+    assert json.loads(index.read_text())["role_library_sha256"] == _sha256(runtime / artifacts.ROLE_LIBRARY)
     assert {path.name for path in (runtime / "python" / inputs.SITE_PACKAGES / "tools").iterdir()} == set(msix.TRUSTED_BACKEND)
     for package, version in zip(result["packages"], arguments["versions"], strict=True):
         root, inventory = Path(package["shell_root"]), Path(package["inventory"])

@@ -38,10 +38,13 @@ def _resources(resources: Path, *, bad_member: str | None = None):
             archive.writestr(bad_member, b"unsafe")
     gui, _, payload, manifest = gui_fixture(resources)
     gui = gui.rename(resources / desktop_artifacts.GUI_ARCHIVE)
+    roles = resources / desktop_artifacts.ROLE_LIBRARY
+    roles.write_bytes(b"synthetic roles, only the host reads them")
     index = resources / desktop_artifacts.INDEX
     index.write_text(json.dumps({
         "schema": desktop_artifacts.INDEX_SCHEMA, "host_commit": HOST_COMMIT, "host_archive_sha256": _sha(host),
         "gui_commit": GUI_COMMIT, "gui_archive_sha256": _sha(gui),
+        "role_library_sha256": _sha(roles),
     }), encoding="utf-8")
     return index, host, gui, payload, manifest
 
@@ -56,7 +59,7 @@ def test_prepare_and_materialize_git_free(tmp_path):
     assert _sha(index) == pin
     assert not list(resources.rglob(".git"))
 
-    owned = desktop_artifacts.verify(index, host, gui, index_sha256=pin)
+    owned = desktop_artifacts.verify(index, host, gui, resources / desktop_artifacts.ROLE_LIBRARY, index_sha256=pin)
     # Stage from the already verified snapshot even if portable input changes subsequently.
     host.write_bytes(b"changed")
     stage = tmp_path / "stage"
@@ -67,15 +70,16 @@ def test_prepare_and_materialize_git_free(tmp_path):
     assert dist_pin == hashlib.sha256(manifest).hexdigest()
     assert not list(stage.rglob(".git"))
     with pytest.raises(desktop_artifacts.DesktopArtifactError, match="SHA-256"):
-        desktop_artifacts.verify(index, host, gui, index_sha256=pin)
+        desktop_artifacts.verify(index, host, gui, resources / desktop_artifacts.ROLE_LIBRARY, index_sha256=pin)
 
 
 @pytest.mark.parametrize("member", ["../escape.py", "src/mile201/.git/config", "src/mile201/CON.py",
                                     "src/mile201/ocean?.py", "src/mile201/CLI.py"])
 def test_pinned_host_still_refuses_unsafe_archive_members(tmp_path, member):
-    index, host, gui, _, _ = _resources(tmp_path / "resources", bad_member=member)
+    resources = tmp_path / "resources"
+    index, host, gui, _, _ = _resources(resources, bad_member=member)
     with pytest.raises(desktop_artifacts.DesktopArtifactError, match="ungültigen Pfad"):
-        desktop_artifacts.verify(index, host, gui, index_sha256=_sha(index))
+        desktop_artifacts.verify(index, host, gui, resources / desktop_artifacts.ROLE_LIBRARY, index_sha256=_sha(index))
 
 
 def _packaged_module(monkeypatch, resources):
@@ -88,7 +92,7 @@ def _packaged_module(monkeypatch, resources):
     monkeypatch.setattr(desktop_backend.sys, "executable", str(resources / "python" / "python.exe"))
 
 
-@pytest.mark.parametrize("failure", ["no pin", "wrong pin", "missing host", "changed gui"])
+@pytest.mark.parametrize("failure", ["no pin", "wrong pin", "missing host", "changed gui", "changed roles"])
 def test_desktop_rejects_artifacts_before_workspace_writes(tmp_path, monkeypatch, failure):
     resources = tmp_path / "resources"
     index, host, gui, _, _ = _resources(resources)
@@ -101,6 +105,8 @@ def test_desktop_rejects_artifacts_before_workspace_writes(tmp_path, monkeypatch
         pin = "0" * 64
     elif failure == "missing host":
         host.unlink()
+    elif failure == "changed roles":
+        (resources / desktop_artifacts.ROLE_LIBRARY).write_bytes(b"changed")
     else:
         gui.write_bytes(b"changed")
     workspace = tmp_path / "missing-parent" / "workspace"
@@ -116,6 +122,7 @@ def test_a_first_start_that_failed_before_the_marker_can_be_repeated(tmp_path, m
     monkeypatch.setattr(desktop_backend, "_current_package_root", lambda: None)
     monkeypatch.setattr(desktop_backend, "_configure_environment",
                         lambda _resources, state, **_options: state.mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(desktop_backend, "_end_descendants_with_this_process", lambda: None)  # this is pytest itself
     workspace = tmp_path / "workspace"
     marker = workspace / "mile201.desktop-artifacts.json"
 
@@ -132,7 +139,10 @@ def test_a_first_start_that_failed_before_the_marker_can_be_repeated(tmp_path, m
             start()
     assert (workspace / ocean_lifecycle.START_LOCK).exists() and not marker.exists()
 
-    def reached_the_launch(*_args, **_options):
+    def reached_the_launch(*args, **_options):
+        options = dict(zip(args[-1][::2], args[-1][1::2], strict=True))
+        roles = Path(options["--role-library"])
+        assert roles.is_relative_to(resources) and options["--role-library-sha256"] == _sha(roles)
         raise RuntimeError("reached the launch")
 
     monkeypatch.setattr(ocean_lifecycle, "_mile201_source_runtime_spec", reached_the_launch)

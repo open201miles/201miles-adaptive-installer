@@ -117,7 +117,7 @@ def test_current_package_path_handles_no_package_and_buffer_query():
         calls.append(buffer)
         return desktop_backend.APPMODEL_ERROR_NO_PACKAGE
 
-    assert desktop_backend._read_current_package_path(no_package) is None
+    assert desktop_backend._read_package_value(no_package) is None
     assert calls == [None]
 
     package_root = r"C:\Program Files\WindowsApps\Ocean_0.2.42_x64__example"
@@ -131,7 +131,7 @@ def test_current_package_path_handles_no_package_and_buffer_query():
             buffer[index] = character
         return 0
 
-    assert desktop_backend._read_current_package_path(packaged) == Path(package_root)
+    assert desktop_backend._read_package_value(packaged) == package_root
 
 
 def test_msix_repository_allowlist_is_package_bound_and_path_exact(tmp_path):

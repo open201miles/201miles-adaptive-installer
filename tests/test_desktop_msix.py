@@ -1,6 +1,7 @@
 """Local public MSIX assembly contract without signing or shell execution."""
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -70,10 +71,18 @@ def inputs(tmp_path):
 
 
 def test_trusted_backend_names_every_module_the_packaged_backend_loads():
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); from tools import desktop_artifacts, desktop_backend, "
-            "ocean_lifecycle, runtime_supervisor, windows_job, install_binding; "
+    root = Path(msix.__file__).parents[1]
+    # `_serve` starts the installed edition, not the package. The lifecycle loads the last two when it needs them.
+    used = {"desktop_backend", "runtime_supervisor", "install_binding"}
+    for part in ast.parse((root / "tools" / "desktop_backend.py").read_text(encoding="utf-8")).body:
+        for node in () if getattr(part, "name", "") == "_serve" else ast.walk(part):
+            if isinstance(node, ast.ImportFrom) and node.module == "tools":
+                used |= {name.name for name in node.names}
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tools."):
+                used.add(node.module.removeprefix("tools."))
+    code = (f"import sys; sys.path.insert(0, sys.argv[1]); from tools import {', '.join(sorted(used))}; "
             "print(*(name for name in sys.modules if name.startswith('tools.')))")
-    loaded = subprocess.run([sys.executable, "-I", "-c", code, str(Path(msix.__file__).parents[1])],
+    loaded = subprocess.run([sys.executable, "-I", "-c", code, str(root)],
                             capture_output=True, text=True, check=True).stdout.split()
     assert {name.removeprefix("tools.") + ".py" for name in loaded} | {"__init__.py"} == set(msix.TRUSTED_BACKEND)
 
