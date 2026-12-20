@@ -78,3 +78,9 @@ Beim Start wählst du den Rechner:
   Emulation. Das belegt den Ablauf unter Windows 11, nicht das Verhalten auf
   einem x64-Prozessor. Das Windows App Certification Kit fehlt dort und läuft
   deshalb nur auf `windows-latest`.
+
+Ohne weitere Angabe enthalten beide Pakete dieselbe mile201-Version. Mit
+`previous` nennst du einen älteren Commit dieses Repositorys. Das erste Paket
+entsteht dann aus dessen Quellbindung, das zweite aus der aktuellen. So prüfst du
+ein echtes Update samt Umstellung der Datenbank. Die Windows-Hülle ist in beiden
+Paketen dieselbe.
