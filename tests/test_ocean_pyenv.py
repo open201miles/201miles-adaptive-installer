@@ -721,10 +721,12 @@ def test_bare_interpreter_fails_the_host_probe_and_the_workspace_environment_pas
     with pytest.raises(lifecycle.LifecycleError) as raised:
         probe(pyenv._env_python(bare))
     quoted = f'"{target}"' if os.name == "nt" else f"'{target}'"
-    assert str(raised.value).endswith(
-        f"Python-Umgebung des Workspace anlegen: ocean env --workspace {quoted} "
+    message = str(raised.value)
+    assert message.endswith(
+        f"Python-Umgebung des Arbeitsordners anlegen: ocean env --workspace {quoted} "
         "--lock <lock-datei> --lock-sha256 <sha256> --apply"
     )
+    assert "No module named 'fastapi'" in message and "Traceback" not in message and "\n" not in message
     probe(pyenv.workspace_python(workspace))
 
 

@@ -432,7 +432,7 @@ python ocean.py plan --bundles-root ../bundles \
 
 The plan also says how many required components `up` still has to download.
 
-Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. On a new computer, `up --apply` ends with exit code 4: the modules are in place, but mile201 cannot start yet because its Python packages (FastAPI and others) are missing. The message names `ocean env` as the next step. Build the workspace environment from the marker recipe lock and start the runtime:
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \

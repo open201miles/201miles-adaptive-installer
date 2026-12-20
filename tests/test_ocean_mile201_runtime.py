@@ -428,7 +428,7 @@ def test_mile201_rejects_missing_web_dependencies_before_serving(runtime, monkey
         return subprocess.CompletedProcess(args, 1, stderr="No module named 'fastapi'")
 
     monkeypatch.setattr(lifecycle.subprocess, "run", unavailable)
-    with pytest.raises(lifecycle.LifecycleError, match="FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten"):
+    with pytest.raises(lifecycle.LifecycleError, match=r"Python-Pakete nicht laden lassen \(No module named 'fastapi'\)"):
         build_spec(runtime)
     assert not (workspace / "state" / "mile201.db").exists()
 
