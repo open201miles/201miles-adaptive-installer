@@ -677,10 +677,8 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
                         )
                     finally:
                         _configure_environment(resources, state)
-                        if update_root.exists() and not (state / desktop_update.JOURNAL_NAME).exists():
-                            if update_root.is_symlink() or update_root.parent.resolve(strict=True) != workspace.parent:
-                                raise DesktopRuntimeError("mile201-Update-Stagingpfad ist umgeleitet.")
-                            shutil.rmtree(update_root)
+                        if not (state / desktop_update.JOURNAL_NAME).exists():
+                            desktop_update.discard(update_root)
                 else:
                     options = _prepare_package(resources, state, git)
                     if parent_closed():

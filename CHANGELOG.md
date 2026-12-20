@@ -2,6 +2,19 @@
 
 ## Unreleased — 2026-12-19
 
+### Added: `ocean update`
+
+- `ocean update` moves an existing mile201 workspace to another recipe. Until now `plan` and `up` stopped with exit code 4, and only a new workspace could use a new recipe.
+- The new version is downloaded and checked next to the workspace while the old host runs. Then the host stops, the modules are switched, the Python environment is rebuilt from the new lock and the new host starts on the same port. Database, paired devices, tasks and `mile201.chat.json` stay.
+- If a step fails, the old version and its data are restored and started (exit code 4). After an interruption the next `start`, `up` or `update --apply` completes the update if the new version had been started and still starts, otherwise it restores the old one. Data written by a version that is taken back is kept in `<workspace>/.mile201-updates`.
+- Changed or foreign content in `modules/` is refused, never overwritten. The replaced version stays in `<workspace>/.mile201-updates/.previous-generations`.
+- `plan` and `up` with another recipe on an existing workspace now name the situation and the command, followed by the failed components only instead of the whole plan.
+
+### Fixed: an update of the desktop app can no longer block the next start
+
+- If the replaced version cannot be archived, for example because its paths are too long for Windows, the new version starts anyway. Archive names are shorter, and workspaces that were already blocked start again.
+- Going back to the old version failed on Windows when the new modules contained read-only Git files. It works now, and the data written by the new version is kept next to the workspace.
+
 ### Fixed: the public quickstart works as documented
 
 - New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.
