@@ -2,6 +2,13 @@
 
 ## Unreleased — 2026-12-19
 
+### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
+
+- Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.
+- Ein Skill-Register, das Git für Windows mit CRLF auscheckt, wird angenommen, wenn es mit LF-Zeilenenden zu seiner Prüfsumme passt. Jede andere Abweichung stoppt `plan` und `up` weiterhin.
+- `ocean up` nimmt einen relativen `--workspace` an, ebenso einen hinter einer Verknüpfung. Bisher endete der Befehl nach dem vollständigen Download mit `benötigt einen verifizierten v2-Provider-Pin`.
+- Die README nennt die vollständigen Befehle samt den nötigen Commits und dem GUI-Archiv.
+
 ### Neu: Chat-Modell beim Start wählen
 
 - `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.

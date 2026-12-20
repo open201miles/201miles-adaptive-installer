@@ -151,6 +151,26 @@ def test_a_slow_package_check_is_not_reported_as_a_broken_interpreter(tmp_path, 
         check(tmp_path)
 
 
+def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monkeypatch):
+    """A relative path used to fail after the whole download: proof and placement differed."""
+    seen = []
+
+    def stop(*, transaction_options, **_options):
+        seen.append(transaction_options["workspace"])
+        raise lifecycle.LifecycleError("stop here")
+
+    monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", stop)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda workspace, **_options: seen.append(workspace))
+    monkeypatch.chdir(tmp_path)
+    unused = tmp_path / "unused.json"
+    with pytest.raises(lifecycle.LifecycleError, match="stop here"):
+        lifecycle.up_from_paths(
+            bundles_root=tmp_path, system_manifest=unused, modules_catalog=unused, skills_registry=unused,
+            workspace=lifecycle.Path("new") / ".." / "workspace", host="127.0.0.1", port=8871,
+        )
+    assert seen == [(tmp_path / "workspace").resolve()] * 2
+
+
 @pytest.fixture
 def installed(runtime, monkeypatch):
     """An installed, stopped workspace whose start only records the built launch command."""

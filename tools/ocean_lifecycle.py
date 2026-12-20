@@ -2243,6 +2243,8 @@ def up_from_paths(
     lock_cache = _validated_host_lock_cache(lock_cache)
     if lock_cache is not None and gui_archive is None:
         raise LifecycleError("Lock-Cache-Bindung benötigt ein gemeinsames GUI-Release.", exit_code=3)
+    # Placements and their proofs are compared by path, so both need the same spelling.
+    workspace = workspace.resolve(strict=False)
     _assert_runtime_start_available(workspace, host=host, port=port)
     transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
         modules_catalog=modules_catalog,
