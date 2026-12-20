@@ -100,3 +100,18 @@ def test_fallback_rejects_unknown_role_before_any_process(tmp_path, monkeypatch)
     else:  # pragma: no cover
         raise AssertionError("Unbekannte Rolle wurde akzeptiert")
     run.assert_not_called()
+
+
+def test_a_relative_workspace_means_the_folder_the_command_was_called_from(tmp_path, monkeypatch):
+    # The supervisor runs in another folder and found no runtime specification there.
+    (tmp_path / "workspace").mkdir()
+    monkeypatch.chdir(tmp_path)
+    seen = []
+
+    def start(workspace, **_options):
+        seen.append(workspace)
+        raise ocean.LifecycleError("seen")
+
+    monkeypatch.setattr(ocean, "start_installed_runtime", start)
+    assert ocean.main(["start", "--workspace", "workspace"]) != 0
+    assert seen == [tmp_path / "workspace"]
