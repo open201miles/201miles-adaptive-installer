@@ -114,14 +114,22 @@ def _patch(setter, *, events: list[str], broken: str = "", kill_at: str = "") ->
             (candidate / "modules" / "mile201" / "version.txt").write_text("other", encoding="utf-8")
         return report, {}, ""
 
+    def packages(target, _lock_path, _lock_sha256, *, python):
+        events.append("packages")
+        if broken == "packages":
+            raise pyenv.PyenvError("package index unreachable")
+        target.mkdir()
+        return target
+
     def environment(workspace, *, lock_path, lock_sha256, python, wheelhouse, apply=False):
+        assert (wheelhouse is not None and wheelhouse.is_dir()) is apply  # nothing is fetched after the stop
         pyenv.module_sources(workspace)
         events.append("environment" if apply else "environment check")
         if apply:
             _fake_environment(workspace / "pyenv", "new")
             die("environment")
             if broken == "environment":
-                raise pyenv.PyenvError("package index unreachable")
+                raise pyenv.PyenvError("a module does not build")
 
     save = promotion._save_journal
 
@@ -135,6 +143,7 @@ def _patch(setter, *, events: list[str], broken: str = "", kill_at: str = "") ->
     setter(lifecycle, "_tcp_endpoint_open", lambda *_args: False)  # a refused loopback connect takes 2 s on Windows
     setter(lifecycle, "_run_transaction_with_catalog_capture", download)
     setter(update, "ensure_env", environment)
+    setter(update, "download_wheels", packages)
     setter(update, "read_lock", lambda *_args: None)
     setter(promotion, "_save_journal", save_journal)
 
@@ -193,7 +202,7 @@ def test_update_switches_the_recipe_and_keeps_data_port_and_chat(installed):
     report = _update(workspace)
     assert report["status"] == "updated" and report["changed"] == ["module:mile201"]
     # Everything that can fail early runs before the old host stops.
-    assert events == ["download", "environment check", "stop", "environment", f"start new {USED_PORT}"]
+    assert events == ["download", "environment check", "packages", "stop", "environment", f"start new {USED_PORT}"]
     assert _version(workspace) == "new"
     assert (workspace / "pyenv" / "content.txt").read_text(encoding="utf-8") == "new"
     assert _user_data(workspace) == {**data, "state/mile201.db": data["state/mile201.db"] + b"|new started"}
@@ -206,7 +215,7 @@ def test_update_switches_the_recipe_and_keeps_data_port_and_chat(installed):
     pyenv.module_sources(workspace)
 
 
-@pytest.mark.parametrize("broken", ["download", "pin"])
+@pytest.mark.parametrize("broken", ["download", "pin", "packages"])
 def test_a_failure_before_the_switch_never_stops_the_old_host(installed, monkeypatch, broken):
     workspace, events = installed
     data = _user_data(workspace)
