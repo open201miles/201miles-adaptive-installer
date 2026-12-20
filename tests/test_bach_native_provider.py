@@ -42,6 +42,15 @@ def _bach_test_app():
     async def task_detail(task_id: int):
         return {"id": task_id, "task_version": "fixture-version"}
 
+    @app.get("/api/agent-history/tasks/{task_id}/lease-events")
+    async def lease_events(task_id: int):
+        event = {"id": 55, "task_id": task_id, "action": "lease_acquire",
+                 "occurred_at": "2026-12-10T12:00:00Z", "source": "task_history"}
+        if task_id == 8:
+            event["raw_audit"] = "must not pass through"
+        return {"schema": "bach.task-lease-events.v1", "task_id": task_id,
+                "events": [event], "has_more": False}
+
     @app.post("/api/tasks/{task_id}/lease")
     async def acquire(task_id: int, request: Request):
         payload = await request.json()
@@ -84,6 +93,21 @@ def test_only_fixed_task_lease_action_is_exposed():
     })
     assert accepted.status_code == 200
     assert accepted.json() == {"task_id": 9, "lease_status": "active", "worker_id": "fixture-worker"}
+
+
+def test_native_lease_event_route_is_task_bound_and_keeps_raw_payload_private():
+    client = _ocean_client(BachNativeProvider(_bach_test_app()))
+    headers = {"X-BACH-Device-Token": "native-device"}
+    path = "/api/tasks/7/lease-events"
+    assert client.get(path).status_code == 401
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
+    assert result.json()["events"] == [{"id": 55, "task_id": 7, "action": "lease_acquire",
+                                        "occurred_at": "2026-12-10T12:00:00Z", "source": "task_history"}]
+    assert client.get(path + "?task_id=8", headers=headers).status_code == 422
+    assert client.get("/api/tasks/8/lease-events", headers=headers).status_code == 503
+    assert client.get("/api/agent-history/tasks/7/lease-events", headers=headers).status_code == 404
+    assert client.post(path, headers=headers).status_code == 405
 
 
 def test_common_gui_routes_bind_to_injected_provider():
