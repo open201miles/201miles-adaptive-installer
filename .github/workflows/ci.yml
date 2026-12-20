@@ -28,6 +28,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3]
+        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Require complete package test matrix
@@ -85,6 +87,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -131,6 +135,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3, 4, 5]
+        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
