@@ -21,6 +21,10 @@ Der Chat schickt deine Nachrichten an das Modellprogramm auf deinem Rechner, das
 
 Der Microsoft Store, Windows und die Windows-Komponente WebView2, die das App-Fenster anzeigt, können nach deinen Windows-Einstellungen Diagnosedaten an Microsoft senden. Darauf hat mile201 keinen Einfluss.
 
+## Wenn du uns schreibst
+
+„Antwort melden“ stellt nur einen Text zum Kopieren zusammen. Wir erhalten ihn erst, wenn du ihn uns schickst. Deine Nachricht und deine Absenderadresse nutzen wir, um dein Anliegen zu bearbeiten. [Speicherdauer und Rechtsgrundlage ergänzt der Anbieter.]
+
 ## Ansehen, sichern und löschen
 
 - **Ansehen und ändern:** direkt in der App.

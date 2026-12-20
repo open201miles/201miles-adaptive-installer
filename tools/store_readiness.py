@@ -28,6 +28,7 @@ REQUIRED_LISTING_FIELDS = (
     "display_name",
     "short_description",
     "privacy_policy_url",
+    "support_contact_url",
     "age_rating_questionnaire_completed",
     "partner_center_identity_confirmed",
     "screenshots",

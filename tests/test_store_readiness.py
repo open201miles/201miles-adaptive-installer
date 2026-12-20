@@ -29,6 +29,7 @@ def _valid_listing(**overrides):
         "display_name": "mile201",
         "short_description": "Persönlicher KI-Assistent",
         "privacy_policy_url": "https://example.org/privacy",
+        "support_contact_url": "https://example.org/support",
         "age_rating_questionnaire_completed": True,
         "partner_center_identity_confirmed": True,
         "screenshots": ["assets/store/living-board.png", "assets/store/running-board.png"],
@@ -67,7 +68,8 @@ def test_checked_in_store_files_name_exactly_what_is_still_missing():
     )
     assert res["msix_ready"] is True
     assert res["missing_listing_fields"] == [
-        "privacy_policy_url", "age_rating_questionnaire_completed", "partner_center_identity_confirmed", "screenshots"]
+        "privacy_policy_url", "support_contact_url", "age_rating_questionnaire_completed",
+        "partner_center_identity_confirmed", "screenshots"]
     assert res["package_ready_for_review"] is False
 
 

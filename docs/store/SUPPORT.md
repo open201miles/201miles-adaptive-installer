@@ -8,7 +8,9 @@
 
 **mile201 fragt nach einem Einmalcode.** Öffne `Verbindung → Gerät mit Einmalcode verbinden …`, bestätige die Rückfrage und gib den angezeigten Code auf der Anmeldeseite ein. Der Code gilt zehn Minuten.
 
-**Ein Zeitplan läuft nicht.** Du kannst Zeitpläne anlegen und verwalten. mile201 führt sie in dieser Version noch nicht aus.
+**Ein Zeitplan läuft nicht.** Zeitpläne starten Agenten nur, solange mile201 läuft und Ollama oder LM Studio antwortet. War mile201 geschlossen, holt es beim nächsten Start nur den letzten verpassten Termin nach.
+
+**Das Modell hat etwas Unpassendes geschrieben.** Klicke an der Antwort auf „Antwort melden“, ergänze, was dich stört, kopiere den Text und schicke ihn an die Kontaktadresse oben. mile201 verschickt nichts von selbst.
 
 **Ich möchte mile201 neu installieren.** Beim Deinstallieren löscht Windows alle Daten. Sichere sie vorher mit `Verbindung → Daten sichern …`.
 
