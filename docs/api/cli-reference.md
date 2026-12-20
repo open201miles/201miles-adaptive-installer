@@ -2,7 +2,7 @@
 
 - **Hauptbefehle:** `17`
 - **Unterbefehle:** `16`
-- **Manifest-SHA256:** `b8a039959aa07813bbabea0b8807bc57ce559bd5392630d31c3525523ff02594`
+- **Manifest-SHA256:** `164c063d0b2d90189bf7005eaf85a054b12ffec1538de4d906a524022eb5ee1c`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |
 | `sessions` | `ocean sessions` | Session-Snapshots und Transkripte einsehen und übergeben | — |
 | `stack-status` | `ocean stack-status` | Status aller 11 kanonischen mile201-Module im Plattformkern anzeigen | `--json` |
-| `start` | `ocean start` | installierten mile201-Stand oder eine deklarierte Modulrolle starten | `--workspace`, `--host`, `--port`, `--health-timeout`, `--json`, `--manifest`, `--provider`, `--model`, `--effort`, `--request`, `--cwd`, `--name`, `--dry-run` |
+| `start` | `ocean start` | installierten mile201-Stand oder eine deklarierte Modulrolle starten | `--workspace`, `--host`, `--port`, `--health-timeout`, `--json`, `--chat-model`, `--chat-base-url`, `--manifest`, `--provider`, `--model`, `--effort`, `--request`, `--cwd`, `--name`, `--dry-run` |
 | `status` | `ocean status` | Installations- und Laufzeitstatus live prüfen | `--workspace`, `--json` |
 | `task` | `ocean task` | Einheitliches Task-Lifecycle-Werkzeug über den Taskkern taskplan (list\|take\|renew\|submit\|return\|block\|reclaim) | — |
 | `tasks` | `ocean tasks` | Tasks über die Runtime-API verwalten und zuweisen | — |
