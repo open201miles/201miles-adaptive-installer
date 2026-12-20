@@ -22,6 +22,11 @@
 - `ocean up` und `ocean env --apply` sagen zu Beginn, dass sie mehrere Minuten dauern.
 - `ocean plan` trennt Komponenten, die `up` herunterlädt, von wirklich fehlenden.
 
+### Geändert: `plan`, `up` und `update` brauchen `--source-pins`
+
+- Ohne die Angabe galt der Quellenvertrag eines privaten Rezepts, und die Befehle endeten mit `recipe commit mismatch`. Jetzt nennen sie die fehlende Angabe. Für das öffentliche Rezept ist es `architecture/marker.source-pins.v1.json`.
+- Ohne `--component-bindings` werden keine Bindungen benutzt. Bisher griff ohne Hinweis eine alte Entwicklungsdatei.
+
 ### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
 
 - Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.

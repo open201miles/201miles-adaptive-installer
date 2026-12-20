@@ -43,7 +43,6 @@ from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
-from tools.source_pins import DEFAULT_SOURCE_PINS
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     CatalogHandoffError,
@@ -108,7 +107,7 @@ def run_transaction(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     apply: bool = False,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
@@ -126,7 +125,9 @@ def run_transaction(
         "--source-pins", str(source_pins),
         "--json",
     ]
-    if component_bindings is not None:
+    if component_bindings is None:
+        command.append("--no-component-bindings")
+    else:
         command.extend(["--component-bindings", str(component_bindings)])
     if any((gui_archive, gui_source_commit, gui_archive_sha256)):
         if not all((gui_archive, gui_source_commit, gui_archive_sha256)):
@@ -362,7 +363,10 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
             and (detail.get("package") != "mile201" or not _is_mile201_repository(binding.get("repository")))
         )
     ):
-        raise LifecycleError(f"Der geplante {label}-Provider besitzt keine vollständige exakte Workspace-Bindung.")
+        raise LifecycleError(
+            f"Der geplante {label}-Provider besitzt keine vollständige exakte Workspace-Bindung."
+            + ("" if isinstance(binding, dict) else " Sie kommt aus der Datei für --component-bindings.")
+        )
 
     fetches = transaction_report.get("fetch")
     if not isinstance(fetches, list):
@@ -415,7 +419,7 @@ def plan_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
@@ -2301,7 +2305,7 @@ def up_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     host: str,
     port: int,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,

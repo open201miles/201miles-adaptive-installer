@@ -476,7 +476,7 @@ Update, bevor sich etwas ändert.
 Alles, was das Update ersetzt, bleibt in `<workspace>/.mile201-updates`, und du kannst es löschen: die alte Version samt einer
 Kopie der Datenbank in `.previous-generations`, Daten einer wieder zurückgenommenen neuen Version in `discarded-state-…`.
 
-`plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
+`plan`, `up` und `update` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.

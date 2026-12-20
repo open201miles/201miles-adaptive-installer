@@ -219,7 +219,7 @@ def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monke
     with pytest.raises(lifecycle.LifecycleError, match="stop here"):
         lifecycle.up_from_paths(
             bundles_root=tmp_path, system_manifest=unused, modules_catalog=unused, skills_registry=unused,
-            workspace=lifecycle.Path("new") / ".." / "workspace", host="127.0.0.1", port=8871,
+            source_pins=unused, workspace=lifecycle.Path("new") / ".." / "workspace", host="127.0.0.1", port=8871,
         )
     assert seen == [(tmp_path / "workspace").resolve()] * 2
 
@@ -300,6 +300,14 @@ def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
     binding["provider_verified"] = False
     with pytest.raises(lifecycle.LifecycleError, match="verifizierten v2-Provider-Pin"):
         build_spec(runtime)
+
+
+def test_a_plan_without_a_binding_names_the_missing_option(runtime):
+    workspace, component = runtime
+    component["status"] = "unresolved"
+    del component["detail"]["binding"]
+    with pytest.raises(lifecycle.LifecycleError, match="--component-bindings"):
+        lifecycle._planned_bound_runtime({"components": [component]}, workspace)
 
 
 def test_mile201_passes_manifest_digest_from_verified_installed_release(runtime, installed_gui, monkeypatch):
