@@ -15,22 +15,22 @@
 - Lässt sich die ersetzte Version nicht archivieren, etwa weil ihre Pfade für Windows zu lang sind, startet die neue trotzdem. Die Archivnamen sind kürzer, und schon blockierte Arbeitsordner starten wieder.
 - Der Rückweg zur alten Version scheiterte unter Windows, wenn die neuen Module schreibgeschützte Git-Dateien enthielten. Er funktioniert jetzt, und die Daten der neuen Version bleiben neben dem Arbeitsordner erhalten.
 
-### Neu: Reservierungsverlauf einer Aufgabe
-
-- `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).
-- Die Antwort wird Feld für Feld geprüft. Unbekannte Felder, Einträge einer anderen Aufgabe oder eine fehlende Quelle führen zu 503, nie zu einer unvollständigen Liste; Abfrageparameter werden mit 422 abgelehnt.
-
-### Neu: Chat-Modell beim Start wählen
-
-- `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.
-- Die Wahl steht in `<workspace>/mile201.chat.json` und gilt für jeden späteren Start. Erlaubt sind nur lokale Adressen; ein laufender Host behält seine Einstellung.
-
 ### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
 
 - Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.
 - Ein Skill-Register, das Git für Windows mit CRLF auscheckt, wird angenommen, wenn es mit LF-Zeilenenden zu seiner Prüfsumme passt. Jede andere Abweichung stoppt `plan` und `up` weiterhin.
 - `ocean up` nimmt einen relativen `--workspace` an, ebenso einen hinter einer Verknüpfung. Bisher endete der Befehl nach dem vollständigen Download mit `benötigt einen verifizierten v2-Provider-Pin`.
 - Die README nennt die vollständigen Befehle samt den nötigen Commits und dem GUI-Archiv.
+
+### Neu: Chat-Modell beim Start wählen
+
+- `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.
+- Die Wahl steht in `<workspace>/mile201.chat.json` und gilt für jeden späteren Start. Erlaubt sind nur lokale Adressen; ein laufender Host behält seine Einstellung.
+
+### Neu: Reservierungsverlauf einer Aufgabe
+
+- `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).
+- Die Antwort wird Feld für Feld geprüft. Unbekannte Felder, Einträge einer anderen Aufgabe oder eine fehlende Quelle führen zu 503, nie zu einer unvollständigen Liste; Abfrageparameter werden mit 422 abgelehnt.
 
 ## Unreleased — 2026-12-12
 

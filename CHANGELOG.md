@@ -15,22 +15,22 @@
 - If the replaced version cannot be archived, for example because its paths are too long for Windows, the new version starts anyway. Archive names are shorter, and workspaces that were already blocked start again.
 - Going back to the old version failed on Windows when the new modules contained read-only Git files. It works now, and the data written by the new version is kept next to the workspace.
 
-### Added: lease history of a task
-
-- `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).
-- The answer is checked field by field. Unknown fields, records of another task or a missing source give 503, never a partial list; query parameters are rejected with 422.
-
-### Added: choose the chat model when you start
-
-- `ocean start --chat-model <name>` passes the local model for the GUI chat to the mile201 host, optionally with `--chat-base-url` (default: Ollama at `http://127.0.0.1:11434/v1`). There was no way to do this before, so the chat stayed "not configured" after an installation.
-- The choice is stored in `<workspace>/mile201.chat.json` and applies to every later start. Only local addresses are accepted; a running host keeps its setting.
-
 ### Fixed: the public quickstart works as documented
 
 - New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.
 - A Skills Registry checked out by Git for Windows (CRLF) is accepted if it matches its pin with LF line ends. Any other difference still stops `plan` and `up`.
 - `ocean up` accepts a relative `--workspace` and one behind a link. It used to stop after the whole download with `benötigt einen verifizierten v2-Provider-Pin`.
 - README names the complete commands, including the commits to check out and the GUI archive.
+
+### Added: choose the chat model when you start
+
+- `ocean start --chat-model <name>` passes the local model for the GUI chat to the mile201 host, optionally with `--chat-base-url` (default: Ollama at `http://127.0.0.1:11434/v1`). There was no way to do this before, so the chat stayed "not configured" after an installation.
+- The choice is stored in `<workspace>/mile201.chat.json` and applies to every later start. Only local addresses are accepted; a running host keeps its setting.
+
+### Added: lease history of a task
+
+- `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).
+- The answer is checked field by field. Unknown fields, records of another task or a missing source give 503, never a partial list; query parameters are rejected with 422.
 
 ## Unreleased — 2026-12-12
 
