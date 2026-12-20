@@ -142,7 +142,7 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     }))
     (workspace / "ocean.runtime.json").write_text(json.dumps({
         "runtime_id": "mile201", "status": "running", "instance_id": "owned",
-        "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970},
+        "runtime_url": "http://127.0.0.1:8081", "control": {"host": "127.0.0.1", "port": 9970, "token": "control-secret"},
     }))
     monkeypatch.setattr(check, "_tcp_open", lambda _: True)
     monkeypatch.setattr(check, "_health", lambda origin: origin == "http://127.0.0.1:8081")
@@ -150,8 +150,10 @@ def test_ready_finds_the_data_where_windows_really_put_it(tmp_path, monkeypatch,
     ready = check._read_ready(package, family, shell, 1)
     assert (ready["instance_id"], ready["ports"], ready["location"], ready["workspace"]) == (
         "owned", (8081, 9970), location, workspace)
-    with pytest.raises(check.CycleError, match="Health"):
+    with pytest.raises(check.CycleError, match="Health") as caught:
         check._read_ready(replace(package, index_sha256="0" * 64), family, shell, 1)
+    assert '"marker_differs_in": ["index_sha256"]' in str(caught.value) and '"runtime_status": "running"' in str(caught.value)
+    assert "control-secret" not in str(caught.value)
 
 
 def test_close_continues_until_the_start_page_is_closed_too():
