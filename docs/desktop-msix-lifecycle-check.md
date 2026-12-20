@@ -68,8 +68,9 @@ Store-Identität.
 
 Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen und
 Bildschirmfotos, keine Pakete. Die Fotos entstehen während des Ablaufs alle fünf
-Sekunden. Sieh nach, ob die Anmeldeseite von mile201 zu sehen ist: Das prüft der
-Ablauf nicht selbst.
+Sekunden. Sieh nach, ob mile201 mit dem Hinweis zur Anmeldung zu sehen ist: Das
+prüft der Ablauf nicht selbst. Auf `windows-11-arm` verdeckt ein
+Einrichtungsfenster von Windows die App, dort helfen die Fotos nicht.
 
 Beim Start wählst du den Rechner:
 
