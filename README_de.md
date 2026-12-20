@@ -462,10 +462,13 @@ python ocean.py update <Optionen von plan, mit dem neuen Rezept> \
 Ohne `--apply` nennt der Befehl nur die Module, die sich ändern würden. Mit `--apply` lädt und prüft er die neue Version,
 während die alte weiterläuft, stoppt dann den Host, tauscht aus, baut die Python-Umgebung neu und startet die neue Version
 auf demselben Port. Datenbank, gekoppelte Geräte, Aufgaben und `mile201.chat.json` bleiben erhalten. Scheitert ein Schritt,
-läuft die alte Version mit ihren Daten wieder und der Befehl endet mit Code 4; nach einem unterbrochenen Update räumt der
-nächste Aufruf von `ocean start`, `ocean up` oder `ocean update --apply` auf. Veränderter oder fremder Inhalt in `modules/`
-stoppt das Update, bevor sich etwas ändert. Die ersetzte Version samt einer Kopie der Datenbank bleibt in
-`<workspace>/.mile201-updates/.previous-generations`; du kannst sie löschen.
+läuft die alte Version mit ihren Daten wieder und der Befehl endet mit Code 4. Nach einem unterbrochenen Update schließt der
+nächste Aufruf von `ocean start`, `ocean up` oder `ocean update --apply` es ab, wenn die neue Version schon gestartet war und
+weiterhin startet; sonst stellt er die alte Version wieder her. Veränderter oder fremder Inhalt in `modules/` stoppt das
+Update, bevor sich etwas ändert.
+
+Alles, was das Update ersetzt, bleibt in `<workspace>/.mile201-updates`, und du kannst es löschen: die alte Version samt einer
+Kopie der Datenbank in `.previous-generations`, Daten einer wieder zurückgenommenen neuen Version in `discarded-state-…`.
 
 `plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 

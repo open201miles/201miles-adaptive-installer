@@ -1958,7 +1958,7 @@ def _start_lock(workspace: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise LifecycleError(
-                "In dieser Sandbox läuft bereits ein mile201-Start; kein zweiter Prozess wird gestartet."
+                "In dieser Sandbox läuft bereits ein mile201-Start oder ein Update; kein zweiter Prozess wird gestartet."
             ) from exc
         yield
     finally:
@@ -2359,17 +2359,15 @@ def up_from_paths(
 
 
 def finish_interrupted_update(workspace: Path) -> None:
-    """Take back (or complete) an ``ocean update`` that was killed, before anything uses the workspace."""
+    """Complete or take back an ``ocean update`` that was killed, before anything uses the workspace."""
     from tools import desktop_update
 
     if not (workspace / desktop_update.MILE201_PROFILE / desktop_update.JOURNAL_NAME).exists():
         return
     try:
-        recovered = desktop_update.recover_interrupted_update(workspace, mile201=True)
+        desktop_update.recover_interrupted_update(workspace, mile201=True)
     except (desktop_update.DesktopUpdateError, OSError, ValueError, KeyError, TypeError) as exc:
         raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
-    if recovered:
-        print("Ein unterbrochenes Update wurde bereinigt.", file=sys.stderr)
 
 
 def start_installed_runtime(

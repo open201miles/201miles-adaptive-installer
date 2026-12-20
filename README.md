@@ -459,9 +459,12 @@ python ocean.py update <options of plan, with the new recipe> \
 Without `--apply` it only lists the modules that would change. With `--apply` it downloads and checks the new version while
 the old one keeps running, stops the host, switches, rebuilds the Python environment and starts the new version on the same
 port. The database, paired devices, tasks and `mile201.chat.json` stay. If a step fails, the old version with its data runs
-again and the command exits with code 4; an interrupted update is cleaned up by the next `ocean start`, `ocean up` or
-`ocean update --apply`. Changed or foreign content in `modules/` stops the update before anything changes. The replaced
-version, including a copy of the database, stays in `<workspace>/.mile201-updates/.previous-generations`; you can delete it.
+again and the command exits with code 4. After an interrupted update, the next `ocean start`, `ocean up` or
+`ocean update --apply` completes it if the new version had been started and still starts; otherwise it restores the old
+version. Changed or foreign content in `modules/` stops the update before anything changes.
+
+Everything the update replaces stays in `<workspace>/.mile201-updates`, and you can delete it: the old version with a copy of
+the database in `.previous-generations`, and data written by a new version that was taken back in `discarded-state-…`.
 
 `plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 

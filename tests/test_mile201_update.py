@@ -89,9 +89,11 @@ def _patch(setter, *, events: list[str], broken: str = "", kill_at: str = "") ->
             "runtime_url": f"http://{host}:{port}", "health_url": f"http://{host}:{port}/health",
             "install_binding": install_binding,
         }
+        (workspace / lifecycle.RUNTIME_SPEC).write_text(
+            json.dumps({"bind": {"host": host, "port": port}, "install_binding": install_binding}), encoding="utf-8")
         (workspace / lifecycle.RUNTIME_STATE).write_text(json.dumps(state), encoding="utf-8")
-        (workspace / lifecycle.RUNTIME_SPEC).write_text(json.dumps({"bind": {"host": host, "port": port}}), encoding="utf-8")
         events.append(f"start {version} {port}")
+        die(f"{version} started")
         return state
 
     def control(runtime, action):
@@ -230,20 +232,33 @@ def test_a_failure_after_the_switch_restores_and_restarts_the_old_generation(ins
 
 def _killed_update(workspace: Path, point: str) -> None:
     """Run in a child process: the update dies at ``point`` like a power cut would leave it."""
-    _patch(setattr, events=[], kill_at=point)
+    _patch(setattr, events=[], kill_at=point, broken="start" if point in {"rolled-back", "old started"} else "")
     _update(workspace)
 
 
-@pytest.mark.parametrize("point", ["download", "prepared", "moving", "promoted", "environment", "committed"])
-def test_a_killed_update_is_taken_back_by_start_and_can_be_repeated(installed, point):
-    workspace, events = installed
-    data = _user_data(workspace)
+def _kill_update(workspace: Path, point: str) -> None:
     child = subprocess.run(
         [sys.executable, "-c", "import sys; from pathlib import Path; from tests import test_mile201_update as t; "
          "t._killed_update(Path(sys.argv[1]), sys.argv[2])", str(workspace), point],
         cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True,
     )
     assert child.returncode == 9, child.stderr
+
+
+def _add_task(workspace: Path) -> None:
+    database = workspace / "state" / "mile201.db"
+    database.write_bytes(database.read_bytes() + b"|later task")
+
+
+def _journal(workspace: Path) -> Path:
+    return workspace / promotion.MILE201_PROFILE / promotion.JOURNAL_NAME
+
+
+@pytest.mark.parametrize("point", ["download", "prepared", "moving", "promoted", "environment", "rolled-back", "committed"])
+def test_a_killed_update_is_taken_back_by_start_and_can_be_repeated(installed, point):
+    workspace, events = installed
+    data = _user_data(workspace)
+    _kill_update(workspace, point)
     lifecycle.start_installed_runtime(workspace)
     if point == "committed":  # the new host was already healthy: the update is completed, not taken back
         assert events[-1] == f"start new {USED_PORT}" and _version(workspace) == "new"
@@ -253,6 +268,206 @@ def test_a_killed_update_is_taken_back_by_start_and_can_be_repeated(installed, p
             _assert_old_state(workspace, data)
     assert _update(workspace)["status"] == "updated"
     assert _version(workspace) == "new" and not list(workspace.parent.glob(".ocean-update-*"))
+
+
+@pytest.mark.parametrize("host", ["running", "stopped"])
+@pytest.mark.parametrize("point", ["new started", "old started"])
+def test_data_entered_after_the_updater_died_survives_the_next_start(installed, point, host):
+    """The host has its own session: it outlives the updater, and the user goes on working."""
+    workspace, _events = installed
+    _kill_update(workspace, point)
+    _add_task(workspace)
+    if host == "stopped":
+        lifecycle.down_for_workspace(workspace)
+    for _again in range(2):
+        lifecycle.start_installed_runtime(workspace)
+        assert f"{_version(workspace)} started" == point and not _journal(workspace).exists()
+        assert b"|later task" in (workspace / "state" / "mile201.db").read_bytes()
+    assert _update(workspace)["status"] == "updated"
+    assert b"|later task" in (workspace / "state" / "mile201.db").read_bytes()
+
+
+def test_data_of_a_new_host_that_no_longer_starts_is_kept_aside(installed, monkeypatch, capsys):
+    workspace, events = installed
+    data = _user_data(workspace)
+    _kill_update(workspace, "new started")
+    _add_task(workspace)
+    (workspace / "state" / "home" / "added").write_bytes(b"new file")
+    lifecycle.down_for_workspace(workspace)
+    _patch(monkeypatch.setattr, events=events, broken="start")
+    lifecycle.start_installed_runtime(workspace)
+    _assert_old_state(workspace, data)
+    assert not (workspace / "state" / "home" / "added").exists()
+    (kept,) = (workspace / promotion.MILE201_PROFILE).glob("discarded-state-*")
+    assert b"|later task" in (kept / "mile201.db").read_bytes() and (kept / "home" / "added").read_bytes() == b"new file"
+    assert str(kept) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("point", ["environment", "new started"])
+def test_a_way_back_killed_between_any_two_moves_is_continued(installed, monkeypatch, point):
+    """Every start gets one rename further and dies."""
+    workspace, events = installed
+    data = _user_data(workspace)
+    _kill_update(workspace, point)
+    later = b""
+    if point == "new started":
+        _add_task(workspace)
+        later = (workspace / "state" / "mile201.db").read_bytes()
+        lifecycle.down_for_workspace(workspace)
+    _patch(monkeypatch.setattr, events=events, broken="start")
+    replace, left = os.replace, []
+
+    def limited_replace(source, target):
+        if not left:
+            raise KeyboardInterrupt
+        left.pop()
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", limited_replace)
+    for attempt in range(40):
+        left[:] = [None]
+        try:
+            lifecycle.start_installed_runtime(workspace)
+            break
+        except KeyboardInterrupt:
+            pass
+    monkeypatch.setattr(os, "replace", replace)
+    assert attempt > 5
+    _assert_old_state(workspace, data)
+    assert any(later in path.read_bytes() for path in workspace.rglob("mile201.db"))
+
+
+def test_a_completion_killed_after_archiving_is_continued(installed, monkeypatch):
+    workspace, _events = installed
+    _kill_update(workspace, "committed")
+    with monkeypatch.context() as killed:
+        killed.setattr(promotion, "_settle", lambda *_args: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            lifecycle.start_installed_runtime(workspace)
+    lifecycle.start_installed_runtime(workspace)
+    assert _version(workspace) == "new" and not _journal(workspace).exists()
+    (_previous,) = (workspace / promotion.MILE201_PROFILE / ".previous-generations").iterdir()
+
+
+def test_a_failed_archive_never_keeps_the_new_version_from_starting(installed, capsys):
+    workspace, _events = installed
+    data = _user_data(workspace)
+    profile = workspace / promotion.MILE201_PROFILE
+    profile.mkdir()
+    (profile / ".previous-generations").write_text("in the way", encoding="utf-8")
+    assert _update(workspace)["status"] == "updated"
+    for _again in range(2):
+        lifecycle.start_installed_runtime(workspace)
+        assert _version(workspace) == "new" and not _journal(workspace).exists()
+    # The replaced version stays where it is, also through the next update.
+    (backup,) = profile.glob(".update-backup-*")
+    assert str(backup) in capsys.readouterr().err
+    assert _update(workspace)["status"] == "updated"
+    assert (backup / "state-snapshot" / "mile201.db").read_bytes() == data["state/mile201.db"]
+
+
+@pytest.mark.parametrize("locked", ["for a moment", "for good"])
+def test_a_program_that_reads_the_journal_does_not_undo_the_update(installed, monkeypatch, locked):
+    """Windows denies the replacement of a file that a virus scanner or a backup has open."""
+    workspace, _events = installed
+    replace, save, denied = os.replace, promotion._save_journal, []
+
+    def denying_replace(source, target):
+        if Path(target).name == promotion.JOURNAL_NAME and (locked == "for good" and final or len(denied) % 4 != 3):
+            denied.append(target)
+            raise PermissionError(13, "open in another program")
+        denied.append(None)
+        replace(source, target)
+
+    final = False
+
+    def save_journal(path, journal):
+        nonlocal final
+        final = journal["phase"] == "committed"
+        save(path, journal)
+
+    monkeypatch.setattr(os, "replace", denying_replace)
+    monkeypatch.setattr(promotion, "_save_journal", save_journal)
+    assert _update(workspace)["status"] == "updated"
+    monkeypatch.setattr(os, "replace", replace)
+    assert any(denied) and not list((workspace / promotion.MILE201_PROFILE).glob("*.tmp"))
+    _add_task(workspace)
+    lifecycle.start_installed_runtime(workspace)
+    assert _version(workspace) == "new" and b"|later task" in (workspace / "state" / "mile201.db").read_bytes()
+
+
+def _limit_path_length(monkeypatch) -> None:
+    """Windows without long paths: a file whose path has 260 characters or more cannot be read."""
+    tree_sha256 = promotion._tree_sha256
+
+    def limited(root):
+        if any(len(str(path)) >= 260 for path in root.rglob("*")):
+            raise promotion.DesktopUpdateError("unreadable path")
+        return tree_sha256(root)
+
+    monkeypatch.setattr(promotion, "_tree_sha256", limited)
+
+
+def test_archive_names_are_short(installed, monkeypatch):
+    workspace, _events = installed
+    old_name = workspace / promotion.MILE201_PROFILE / ".previous-generations" / f"generation-{'0' * 32}" / "item-0"
+    ignored = workspace / "modules" / "mile201" / ".git" / ("x" * (259 - len(str(old_name / "mile201" / ".git"))))
+    ignored.write_text("git data", encoding="utf-8")
+    _limit_path_length(monkeypatch)
+    assert _update(workspace)["status"] == "updated"
+    (previous,) = old_name.parents[1].iterdir()
+    assert (previous / "previous-generation.json").is_file()
+    assert (previous / "item-0" / "mile201" / ".git" / ignored.name).read_text(encoding="utf-8") == "git data"
+
+
+@pytest.mark.parametrize("phase", ["committed-retaining", "archived"])
+def test_a_workspace_stuck_on_a_long_archive_name_starts_again(installed, monkeypatch, phase):
+    """What the first version of the desktop update left behind when it could not read its own archive."""
+    workspace, _events = installed
+    _kill_update(workspace, "committed")
+    profile = workspace / promotion.MILE201_PROFILE
+    journal = json.loads(_journal(workspace).read_text(encoding="utf-8"))
+    backup = Path(journal["backup_root"])
+    retained = profile / ".previous-generations" / f"generation-{uuid.uuid4().hex}"
+    retained.parent.mkdir()
+    descriptor = {"schema": "ellmos.ocean-desktop-previous-generation.v1", "entries": [{"name": "item-0", "sha256": "unreadable"}]}
+    (backup / "previous-generation.json").write_text(json.dumps(descriptor), encoding="utf-8")
+    os.replace(backup, retained)
+    journal.update(phase=phase, retained_generation_path=str(retained), original_backup_name=backup.name)
+    if phase == "archived":
+        journal["backup_root"] = str(retained)
+    _journal(workspace).write_text(json.dumps(journal), encoding="utf-8")
+    for _again in range(2):
+        lifecycle.start_installed_runtime(workspace)
+        assert _version(workspace) == "new" and not _journal(workspace).exists()
+    assert (retained / "item-0" / "mile201" / "version.txt").read_text(encoding="utf-8") == "old"
+
+
+def test_a_restart_of_the_machine_may_renumber_its_devices(installed):
+    workspace, _events = installed
+    data = _user_data(workspace)
+    _kill_update(workspace, "promoted")
+    journal = json.loads(_journal(workspace).read_text(encoding="utf-8"))
+    for item in journal["items"]:
+        if item["candidate_identity"]:
+            item["candidate_identity"]["device"] += 1
+    _journal(workspace).write_text(json.dumps(journal), encoding="utf-8")
+    lifecycle.start_installed_runtime(workspace)
+    _assert_old_state(workspace, data)
+
+
+def test_a_link_created_by_the_new_host_does_not_block_the_way_back(installed, monkeypatch):
+    workspace, events = installed
+    data = _user_data(workspace)
+    _kill_update(workspace, "new started")
+    try:
+        (workspace / "state" / "link").symlink_to(workspace / "state" / "home")
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    _patch(monkeypatch.setattr, events=events, broken="start")
+    lifecycle.down_for_workspace(workspace)
+    lifecycle.start_installed_runtime(workspace)
+    _assert_old_state(workspace, data)
 
 
 @pytest.mark.parametrize("change", ["foreign module", "edited file", "untracked file"])

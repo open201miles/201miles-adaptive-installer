@@ -157,9 +157,10 @@ def _update(
         )
         return {"status": "planned", "workspace": str(workspace), "changed": changed(plan), "plan": plan}
 
-    # Left behind by a kill before the journal existed: nothing had been moved yet.
+    # Left behind by a kill before the journal existed. A backup with items is a replaced version nobody could archive.
     for leftover in [*workspace.parent.glob(prefix + "*"), *profile.glob(".update-backup-*")]:
-        promotion._cleanup_owned(leftover, leftover.parent, force=True)
+        if not any(leftover.glob("item-*")):
+            promotion.discard(leftover)
     bridge = lifecycle._read_json(workspace / "ocean.gui-bridge.json", missing={})
     # A later 'ocean start --port' is the endpoint in use; its record moves away with the old generation.
     launch = lifecycle._read_json(workspace / lifecycle.RUNTIME_SPEC, missing={}).get("bind") or install["runtime_launch"]
@@ -202,4 +203,4 @@ def _update(
         return {**result, "status": status, "changed": difference}
     finally:
         if stage.exists() and not journal.exists():
-            promotion._cleanup_owned(stage, workspace.parent, force=True)
+            promotion.discard(stage)
