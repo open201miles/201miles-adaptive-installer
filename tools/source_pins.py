@@ -110,6 +110,16 @@ def _sha256(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _registry_sha256(payload: bytes, pinned: object) -> str:
+    """Hash the registry; ignore CRLF only if that yields the pinned hash.
+
+    Git for Windows checks the file out with CRLF. A raw line break cannot occur
+    inside a JSON string, so the conversion never changes the parsed content.
+    """
+    unix = _sha256(payload.replace(b"\r\n", b"\n"))
+    return unix if unix == pinned else _sha256(payload)
+
+
 def _git(repo: Path, *args: str) -> str:
     try:
         proc = subprocess.run(
@@ -215,7 +225,8 @@ def verify_source_pins(
     The recipe checkout must be the repository root, have the exact immutable
     commit and origin declared by the contract, and be clean.  The provider
     binding and crosswalk are then checked inside that checkout, while the
-    caller-supplied Skills Registry is checked byte-for-byte by SHA-256.
+    caller-supplied Skills Registry is checked by SHA-256; only CRLF line ends
+    from a Windows checkout are tolerated.
     """
 
     contract = _load_contract(source_pins_path)
@@ -317,7 +328,7 @@ def verify_source_pins(
         registry_bytes = skills_registry_path.read_bytes()
     except OSError as exc:
         raise ResolveError(f"cannot read Skills Registry {skills_registry_path}: {exc}") from exc
-    observed_registry_hash = _sha256(registry_bytes)
+    observed_registry_hash = _registry_sha256(registry_bytes, registry_pin["sha256"])
     if observed_registry_hash != registry_pin["sha256"]:
         raise ResolveError(
             "Skills Registry SHA-256 mismatch: "
@@ -411,7 +422,7 @@ def repin_source_pins(
         registry_bytes = skills_registry_path.read_bytes()
     except OSError as exc:
         raise ResolveError(f"cannot read Skills Registry {skills_registry_path}: {exc}") from exc
-    registry_sha = _sha256(registry_bytes)
+    registry_sha = _registry_sha256(registry_bytes, skills_source.get("sha256"))
     if registry_sha != skills_source.get("sha256"):
         raise ResolveError(
             "Skills Registry bytes differ from the provider binding pin: "
