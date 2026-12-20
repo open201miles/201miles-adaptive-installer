@@ -134,7 +134,7 @@ def test_the_supervisor_is_spawned_into_its_own_session_on_posix():
     """
     import tools.ocean_lifecycle as lifecycle
 
-    spawn = _call_keywords(lifecycle._start_runtime_locked, "Popen")
+    spawn = _call_keywords(lifecycle._start_runtime_launch_locked, "Popen")
     assert "start_new_session" in spawn, (
         "the supervisor spawn no longer passes start_new_session"
     )
@@ -160,7 +160,10 @@ def test_a_failed_start_does_not_walk_away_from_its_supervisor():
     """
     import tools.ocean_lifecycle as lifecycle
 
-    tree = _function_ast(lifecycle._start_runtime_locked)
+    assert "_start_runtime_launch_locked" in lifecycle._start_runtime_locked.__code__.co_names, (
+        "'ocean start' no longer uses the start path that is checked here"
+    )
+    tree = _function_ast(lifecycle._start_runtime_launch_locked)
     cleanup_calls = [
         node for node in ast.walk(tree)
         if isinstance(node, ast.Call)
