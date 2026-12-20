@@ -15,6 +15,7 @@ import signal
 import socketserver
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +37,7 @@ POSIX_SIGTERM = getattr(signal, "SIGTERM", 15)
 POSIX_SIGKILL = getattr(signal, "SIGKILL", 9)
 POSIX_GROUP_POLL_SECONDS = 0.05
 REAP_WAIT_SECONDS = 5.0  # bounded: a child whose kill() failed must not hang the supervisor
+STOP_REPLY_SECONDS = 15.0
 CHILD_ENV_PASSTHROUGH = (
     "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC",
     "LANG", "LC_ALL", "TMPDIR",
@@ -332,6 +334,9 @@ class _LoopbackControlServer(ThreadingHTTPServer):
     and can block for seconds on hosts with slow resolvers.
     """
 
+    stop_requested = False
+    stop_thread: threading.Thread | None = None
+
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
@@ -383,6 +388,7 @@ def _handler(
             if self.path != "/stop":
                 self._json(404, {"error": "not-found"})
                 return
+            setattr(server, "stop_thread", threading.current_thread())  # before the child can be gone
             try:
                 _terminate_child(child, process_fence=process_fence, job_handle=job_handle)
             except ProcessFenceError as exc:
@@ -476,7 +482,7 @@ def supervise(spec_path: Path) -> int:
     child: subprocess.Popen[Any] | None = None
     process_fence: dict[str, Any] | None = None
     job_handle: int | None = None
-    server: ThreadingHTTPServer | None = None
+    server: _LoopbackControlServer | None = None
     state: dict[str, Any] | None = None
     primary_error: BaseException | None = None
     try:
@@ -511,7 +517,6 @@ def supervise(spec_path: Path) -> int:
                             exc, f"Aufräumen des suspendierten Kindes fehlgeschlagen: {problem}")
                     raise
             server = _LoopbackControlServer(("127.0.0.1", 0), lambda *args: None)
-            server.stop_requested = False
             server.RequestHandlerClass = _handler(server, token, child, process_fence, job_handle)
             server.timeout = 0.2
             state = {
@@ -546,6 +551,10 @@ def supervise(spec_path: Path) -> int:
     finally:
         if server is not None:
             server.server_close()
+            # The loop also ends when the child is gone, often before the stop request that
+            # ended it is answered. Its daemon thread would die with this process.
+            if server.stop_thread is not None:
+                server.stop_thread.join(STOP_REPLY_SECONDS)
         cleanup_error: ProcessFenceError | None = None
         if child is not None:
             try:
