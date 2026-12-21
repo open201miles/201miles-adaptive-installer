@@ -271,15 +271,12 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         self.assertEqual(outcome.detail["head"], self.sha)
         self.assertTrue((dest / "marker.txt").is_file())
 
-    def test_a_bogus_sha_shaped_pin_fails_loudly_and_leaves_nothing_behind(self):
-        """The load-bearing test: this is what distinguishes "ported the
-        pattern" from "ported the bug". A ref that git cannot fetch must
-        raise, not fall back to cloning the default branch, and must not
-        leave a partial/wrong-commit checkout on disk."""
+    def test_a_bogus_sha_shaped_pin_fails_without_fallback_and_retains_partial_checkout(self):
         dest = self.root / "dest-bogus"
         with self.assertRaises(FetchError):
             fetch_module_at_sha(str(self.origin), BOGUS_BUT_SHA_SHAPED, dest, dry_run=False)
-        self.assertFalse(dest.exists(), "a failed fetch must not leave a directory behind")
+        self.assertTrue(dest.is_dir())
+        self.assertFalse((dest / "marker.txt").exists())
 
     def test_non_sha_pin_is_refused_before_any_git_command_runs(self):
         dest = self.root / "dest-unpinned"
@@ -612,16 +609,29 @@ class ForceRmtreeTests(unittest.TestCase):
                     force_rmtree(target)
             self.assertTrue(target.is_dir())
 
-    def test_fetch_reports_cleanup_failure_instead_of_hiding_it(self):
-        with tempfile.TemporaryDirectory() as temp:
-            dest = Path(temp) / "partial"
-            failed_git = SimpleNamespace(returncode=1, stderr="fetch failed", stdout="")
-            with mock.patch("tools.fetch_place._run_git", return_value=failed_git), mock.patch(
-                "tools.fetch_place.force_rmtree", side_effect=OSError("locked")
-            ):
-                with self.assertRaisesRegex(FetchError, "cleanup.*failed"):
-                    fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, dest, dry_run=False)
-            self.assertTrue(dest.is_dir())
+    def test_successful_fetch_binds_the_original_directory(self):
+        def git(args, cwd):
+            return subprocess.CompletedProcess(args, 0, stdout=VALID_SHA if args[0] == "rev-parse" else "")
+
+        with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "mkdir"), \
+                mock.patch("tools.fetch_place._unredirected_directory_identity", return_value=(1, 2)), \
+                mock.patch("tools.fetch_place._run_git", side_effect=git), \
+                mock.patch("tools.fetch_place.force_rmtree") as cleanup:
+            result = fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, Path("partial"), dry_run=False)
+        self.assertEqual(result.created_identity, (1, 2))
+        self.assertEqual(result.detail["head"], VALID_SHA)
+        self.assertEqual(result.action, "fetched")
+        cleanup.assert_not_called()
+
+    def test_fetch_failure_never_attempts_partial_cleanup(self):
+        failed_git = SimpleNamespace(returncode=1, stderr="fetch failed", stdout="")
+        with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "mkdir"), \
+                mock.patch("tools.fetch_place._unredirected_directory_identity", return_value=(1, 2)), \
+                mock.patch("tools.fetch_place._run_git", return_value=failed_git), \
+                mock.patch("tools.fetch_place.force_rmtree") as cleanup:
+            with self.assertRaisesRegex(FetchError, "init"):
+                fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, Path("partial"), dry_run=False)
+        cleanup.assert_not_called()
 
 
 class PlanAndFetchTests(unittest.TestCase):

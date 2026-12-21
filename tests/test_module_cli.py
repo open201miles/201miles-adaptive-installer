@@ -900,10 +900,11 @@ def test_wrong_commit_pin_is_rejected_without_leaving_placement(fixture, capsys)
 
     code, report = _invoke_json(fixture, capsys, apply=True)
 
-    assert code == 4
-    assert report["result"] == "failed"
+    assert code == 5
+    assert report["result"] == "preserved"
     assert not (Path(fixture["workspace"]) / "modules" / "fixture-module").exists()
-    assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
+    stage, = Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*")
+    assert str(stage) in report["message"]
 
 
 def test_component_binding_pin_is_used_for_install(fixture, capsys):
@@ -1263,6 +1264,39 @@ def test_remove_preserves_changed_fetch_head(fixture, capsys):
     assert code == 5
     assert report["result"] == "preserved"
     assert fetch_head.is_file()
+
+
+def test_fetch_failure_preserves_module_cli_stage(monkeypatch):
+    from tools import fetch_place
+
+    workspace = Path("workspace")
+    target, receipt = module_cli._module_paths(workspace, "sample")
+    stage = workspace / "modules" / "stage"
+    pin = "a" * 40
+    repository = "https://example.invalid/sample"
+    component = SimpleNamespace(ref="module:sample", kind="module", status="unresolved", detail={
+        "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+    })
+    catalog = {"modules": [{"id": "sample", "commit_sha": pin, "source_of_truth": {
+        "type": "git-repository", "repository": repository,
+    }}]}
+    monkeypatch.setattr(module_cli, "_check_workspace_locks", lambda path: None)
+    monkeypatch.setattr(module_cli, "_read_receipt", lambda *a: None)
+    monkeypatch.setattr(module_cli, "_unredirected_directory", lambda path: (1, 2))
+    monkeypatch.setattr(module_cli.tempfile, "mkdtemp", lambda **kw: str(stage))
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "resolve", lambda path, **kw: path)
+    monkeypatch.setattr(Path, "exists", lambda path: path == stage)
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(fetch_place, "_unredirected_directory_identity", lambda path: (1, 3))
+    monkeypatch.setattr(fetch_place, "_run_git", lambda args, cwd: subprocess.CompletedProcess(args, 1))
+    for module in (module_cli, fetch_place):
+        monkeypatch.setattr(module, "force_rmtree", lambda path: pytest.fail("cleanup attempted"))
+    with pytest.raises(module_cli.ModuleCommandError) as caught:
+        module_cli._install_apply(SimpleNamespace(workspace=workspace), "sample", target, receipt, pin,
+                                  repository, component, catalog)
+    assert caught.value.result == "preserved"
+    assert "init" in str(caught.value) and str(stage / "modules" / "sample") in str(caught.value)
 
 
 @pytest.mark.parametrize("failure", ["unknown", "changed", "rejected"])

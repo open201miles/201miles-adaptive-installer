@@ -627,6 +627,13 @@ def render_text(report: dict[str, Any]) -> str:
         reason = o["detail"].get("reason") if o["action"] == "skipped-present-in-workspace" else None
         if o["action"] == "failed" and o["detail"].get("phase") == "provider-verification":
             reason = "Provider verification failed. No cleanup attempted. Check the target folder before retrying."
+        if o["detail"].get("cleanup") == "preserved-checkout":
+            phase = o["detail"].get("phase", "staging")
+            reason = f"{phase}: No cleanup attempted."
+            if o["detail"].get("dest"):
+                reason += f" Inspect {o['detail']['dest']} before retrying."
+        elif o["detail"].get("phase") == "staging":
+            reason = "Cannot create staging directory."
         lines.append(f"  [{o['action']:>26}] {o['ref']}" + (f" — {reason}" if reason else ""))
     lines.append("")
     lines.append(f"Activate ({len(report['activate'])} skill component(s)), host={report['host']}, target={report['skills_dir']}:")
@@ -658,7 +665,14 @@ def _stage_sources(
     if not pending:
         return {}
     # A TemporaryDirectory finalizer would also remove retained checkouts.
-    stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-"))
+    try:
+        stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-"))
+    except OSError:
+        for plan in pending.values():
+            plan.action = "failed"
+            plan.detail.pop("dest", None)
+            plan.detail.update({"phase": "staging", "error": "cannot create staging directory"})
+        return {}
     try:
         # Canonicalize the temporary parent (e.g. /var on macOS), never a
         # replacement link at the directory we just created.
@@ -669,7 +683,8 @@ def _stage_sources(
     except (OSError, FetchError):
         for plan in pending.values():
             plan.action = "failed"
-            plan.detail["error"] = "staging identity unavailable"
+            plan.detail.update({"error": "staging identity unavailable", "phase": "identity",
+                                "cleanup": "preserved-checkout", "dest": str(stage)})
         return {}
     selected = [deepcopy(c) for c in components if c.ref in pending]
     optional = {c.ref for c in selected if c.requirement == "optional"}
@@ -697,7 +712,9 @@ def _stage_sources(
         except (OSError, FetchError):
             print("Staging directory could not be safely removed.", file=sys.stderr)
 
-    if staged.keys() == pending.keys() and not any(preserves_checkout(o) for o in staged.values()):
+    if staged.keys() == pending.keys() and all(
+        o.action == "fetched" and not preserves_checkout(o) for o in staged.values()
+    ):
         stack.callback(cleanup_owned_stage)
     for ref, plan in pending.items():
         result = staged.get(ref) or FetchOutcome(ref, "failed", {"error": "missing staged module"})
@@ -706,7 +723,14 @@ def _stage_sources(
             # identity check or an unsafe destination still aborts the transaction.
             skip = ref in optional and result.detail.get("phase") == "fetch"
             plan.action = "optional-unavailable" if skip else "failed"
-            plan.detail["error"] = "optional-source-unavailable" if skip else result.detail.get("error") or result.action
+            # Replace the prospective workspace destination with the real
+            # staging location. Never claim a module path we did not observe.
+            plan.detail.update({
+                "phase": result.detail.get("phase", "staging"),
+                "cleanup": "preserved-checkout",
+                "dest": result.detail.get("dest") or str(stage),
+                "error": "optional-source-unavailable" if skip else result.detail.get("error") or result.action,
+            })
     return staged
 
 

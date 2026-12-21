@@ -878,10 +878,11 @@ def _install_apply(
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
             reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
-            preserve_staging = outcome is None or preserves_checkout(outcome)
+            preserve_staging = outcome is None or outcome.action == "failed" or preserves_checkout(outcome)
             if preserve_staging:
                 raise ModuleCommandError(
-                    f"Fetch/Place hat einen Checkout ausdrücklich erhalten. Fundort: {stage_root}",
+                    f"Fetch/Place abgebrochen ({detail.get('phase', 'staging')}). "
+                    f"Keine Bereinigung. Fundort: {detail.get('dest') or stage_root}",
                     exit_code=5, result="preserved",
                 )
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)

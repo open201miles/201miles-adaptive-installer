@@ -8,9 +8,8 @@ default branch when the pinned `--branch <ref>` does not exist, so a broken
 pin still produces a "successful" clone of the wrong commit
 (INSTALLER-REUSE-BEFUND_2026-08-07.md Sec. 5.4). This module never does that:
 a pin that is not a full 40-hex commit SHA is refused before any git command
-runs (status "unpinnable"), and any git failure after that point removes
-whatever partial directory it created rather than leaving it checked out on
-whatever `git fetch` happened to land on.
+runs (status "unpinnable"). A failed checkout is retained for inspection,
+never activated or claimed for rollback.
 
 Scope, updated 2026-08-19: at the time this module was first written, the
 catalog carried no SHA pins at all -- `version` on every git-repository module
@@ -27,7 +26,7 @@ build-your-users-mind and project-docs-template, which the catalog itself
 does not pin (no fallback to a branch either way; see the "unpinnable" outcome
 in plan_and_fetch(), which reports both raw fields for that reason). The
 mechanic itself (valid SHA -> exact commit; invalid SHA -> loud failure,
-nothing left behind) is proven by tests/test_fetch_place.py against a
+no fallback) is proven by tests/test_fetch_place.py against a
 disposable local throwaway git repository, mirroring the isolated test
 technique INSTALLER-REUSE-BEFUND Sec. 5.4 itself used to find the bug being
 avoided here.
@@ -69,6 +68,12 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 class FetchError(RuntimeError):
     """A git operation failed after a valid SHA pin was already accepted."""
+
+
+class _CheckoutFailure(FetchError):
+    def __init__(self, phase: str):
+        super().__init__(f"Checkout failed during {phase}; cleanup refused")
+        self.phase = phase
 
 
 class SourceUnavailable(FetchError):
@@ -193,7 +198,7 @@ _ACTIONS = {
     "placed": "a Resolve-found module with no exact binding was copied into this workspace's modules/ tree so "
               "the runtime never has to import it from wherever Resolve originally found it "
               "(e.g. an OneDrive mirror -- T-20260902-313385481)",
-    "failed": "a git command failed; any partial destination directory was removed",
+    "failed": "a Git operation or verification failed; inspect retained targets before retrying",
 }
 
 _PLACE_IGNORE = shutil.ignore_patterns(
@@ -457,40 +462,59 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
         return FetchOutcome("", "planned", {"repository": repository_url, "sha": sha, "dest": str(dest)})
 
     dest.mkdir(parents=True)
-    created_identity: tuple[int, int] | None = None
-    try:
-        steps = [
-            ["init", "-q"],
-            ["remote", "add", "origin", repository_url],
-            ["fetch", "--depth", "1", "origin", sha],
-            ["checkout", "-q", "FETCH_HEAD"],
-        ]
-        for step in steps:
-            proc = _run_git(step, cwd=dest)
-            if proc.returncode != 0:
-                error = SourceUnavailable if step[0] == "fetch" else FetchError
-                raise error(
-                    f"git {' '.join(step)} failed (exit {proc.returncode}) for {repository_url}@{sha}: "
-                    f"{proc.stderr.strip()}"
-                )
-        head = _run_git(["rev-parse", "HEAD"], cwd=dest)
-        landed_sha = head.stdout.strip() if head.returncode == 0 else None
-        if landed_sha != sha:
-            raise FetchError(
-                f"post-checkout HEAD {landed_sha!r} does not match the pinned SHA {sha!r} -- "
-                "refusing to leave a mismatched checkout in place"
-            )
-        created_identity = _unredirected_directory_identity(dest)
-    except FetchError as exc:
+    # No path-based cleanup after mkdir: the destination may have changed
+    # even when Git or the identity probe itself failed.
+    def checkout_identity() -> tuple[int, int]:
         try:
-            force_rmtree(dest)
-        except OSError as cleanup_exc:
-            raise FetchError(f"{exc}; cleanup of partial destination {dest} failed: {cleanup_exc}") from cleanup_exc
-        raise
+            identity = _unredirected_directory_identity(dest)
+        except (FetchError, OSError) as exc:
+            raise _CheckoutFailure("identity") from exc
+        if not identity or not identity[1]:
+            raise _CheckoutFailure("identity")
+        return identity
+
+    created_identity = checkout_identity()
+    steps = [
+        ["init", "-q"],
+        ["remote", "add", "origin", repository_url],
+        ["fetch", "--depth", "1", "origin", sha],
+        ["checkout", "-q", "FETCH_HEAD"],
+        ["rev-parse", "HEAD"],
+    ]
+    landed_sha = None
+    for step in steps:
+        if checkout_identity() != created_identity:
+            raise _CheckoutFailure("identity")
+        try:
+            proc = _run_git(step, cwd=dest)
+        except OSError as exc:
+            raise _CheckoutFailure("git-launch") from exc
+        if checkout_identity() != created_identity:
+            raise _CheckoutFailure("identity")
+        if proc.returncode:
+            if step[0] == "fetch":
+                raise SourceUnavailable("Git fetch failed; checkout retained")
+            raise _CheckoutFailure(step[0])
+        if step[0] == "rev-parse":
+            landed_sha = proc.stdout.strip()
+    if landed_sha != sha:
+        raise _CheckoutFailure("head")
     return FetchOutcome(
         "", "fetched", {"repository": repository_url, "sha": sha, "dest": str(dest), "head": landed_sha},
         created_identity=created_identity,
     )
+
+
+def _checkout_failure(ref: str, dest: Path, exc: FetchError | OSError) -> FetchOutcome:
+    phase = "verification-or-placement"
+    if isinstance(exc, SourceUnavailable):
+        phase = "fetch"
+    elif isinstance(exc, _CheckoutFailure):
+        phase = exc.phase
+    return FetchOutcome(ref, "failed", {
+        "error": f"Checkout failed during {phase}", "phase": phase,
+        "cleanup": "preserved-checkout", "dest": str(dest),
+    })
 
 
 def preserves_checkout(outcome: FetchOutcome) -> bool:
@@ -770,9 +794,8 @@ def plan_and_fetch(
                 outcome = _place_checkout(
                     comp.ref, repository_url, sha, dest, apply=apply, prepared=prepared
                 )
-            except FetchError as exc:
-                phase = "fetch" if isinstance(exc, SourceUnavailable) else "verification-or-placement"
-                outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": phase}))
+            except (FetchError, OSError) as exc:
+                outcomes.append(_checkout_failure(comp.ref, dest, exc))
                 continue
             outcome.ref = comp.ref
             outcome.detail.update({
@@ -878,9 +901,8 @@ def plan_and_fetch(
             continue
         try:
             outcome = _place_checkout(comp.ref, catalog_repository, sha, dest, apply=apply, prepared=prepared)
-        except FetchError as exc:
-            phase = "fetch" if isinstance(exc, SourceUnavailable) else "verification-or-placement"
-            outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": phase}))
+        except (FetchError, OSError) as exc:
+            outcomes.append(_checkout_failure(comp.ref, dest, exc))
             continue
         outcome.ref = comp.ref
         outcome.detail.update({"catalog_id": catalog_id, "pin_source": "module-catalog"})
@@ -893,6 +915,7 @@ def plan_and_fetch(
                 # A path-based cleanup after publication could remove a replacement.
                 outcomes.append(FetchOutcome(comp.ref, "failed", {
                     "error": f"{exc}; refusing cleanup", "unresolved": True, "cleanup": "preserved-checkout",
+                    "phase": "checkout-verification",
                     "dest": str(dest),
                 }))
                 continue

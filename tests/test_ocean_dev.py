@@ -71,6 +71,75 @@ class StageCleanupTests(unittest.TestCase):
                 self.assertEqual(plan.action, "failed")
             return cleanup
 
+    def test_missing_stage_does_not_report_workspace_as_failure_location(self):
+        from tools import ocean_dev as dev
+
+        plan = fetch_place.FetchOutcome("module:demo", "planned", {"sha": "a" * 40, "dest": "workspace-target"})
+        with mock.patch.object(dev.tempfile, "mkdtemp", side_effect=PermissionError()), \
+                mock.patch.object(dev.shutil, "rmtree") as cleanup, dev.ExitStack() as stack:
+            dev._stage_sources(stack, [], {}, [plan])
+        cleanup.assert_not_called()
+        self.assertEqual(plan.action, "failed")
+        self.assertNotIn("dest", plan.detail)
+
+    def test_failed_git_never_loses_staging_evidence(self):
+        from tools import ocean_dev as dev
+
+        pin = "a" * 40
+        repository = "https://example.invalid/sample"
+        catalog = {"modules": [{"id": "sample", "commit_sha": pin, "source_of_truth": {
+            "type": "git-repository", "repository": repository,
+        }}]}
+        for bound in (False, True):
+            phases = ("init", "remote", "fetch", "checkout", "rev-parse", "head", "identity", "git-launch", "swap")
+            for phase in phases:
+                detail = {"catalog_id": "sample", "source_type": "git-repository", "repository": repository}
+                if bound:
+                    detail["binding"] = {"commit": pin, "placement_id": "sample", "repository": repository}
+                comp = SimpleNamespace(ref="module:sample", kind="module", status="unresolved",
+                                       requirement="optional", detail=detail)
+                plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": pin, "dest": "workspace-target"})
+
+                swapped = False
+
+                def git(args, cwd):
+                    nonlocal swapped
+                    if phase == "swap" and args[0] == "fetch":
+                        swapped = True
+                        return subprocess.CompletedProcess(args, 1)
+                    if phase == "git-launch":
+                        raise OSError("no git")
+                    return subprocess.CompletedProcess(args, int(args[0] == phase), "b" * 40, "private stderr")
+
+                def identity(path):
+                    if phase == "identity":
+                        raise PermissionError()
+                    return (1, 3) if swapped else (1, 2)
+
+                with self.subTest(bound=bound, phase=phase), dev.ExitStack() as mocks:
+                    def patch(obj, name, **kw):
+                        return mocks.enter_context(mock.patch.object(obj, name, **kw))
+
+                    patch(dev.tempfile, "mkdtemp", return_value="stage")
+                    patch(dev, "_unredirected_directory_identity", return_value=(1, 1))
+                    patch(Path, "resolve", autospec=True, side_effect=lambda path, **kw: path)
+                    patch(Path, "mkdir")
+                    patch(Path, "is_symlink", return_value=False)
+                    patch(Path, "exists", return_value=False)
+                    patch(fetch_place, "_run_git", side_effect=git)
+                    patch(fetch_place, "_unredirected_directory_identity", side_effect=identity)
+                    early = patch(fetch_place, "force_rmtree")
+                    late = patch(dev.shutil, "rmtree")
+                    with dev.ExitStack() as stack:
+                        dev._stage_sources(stack, [comp], catalog, [plan])
+                    early.assert_not_called()
+                    late.assert_not_called()
+                    self.assertEqual(plan.action, "optional-unavailable" if phase == "fetch" else "failed")
+                    self.assertEqual(plan.detail["phase"], "identity" if phase == "swap" else phase)
+                    self.assertEqual(plan.detail["cleanup"], "preserved-checkout")
+                    self.assertEqual(plan.detail["dest"], str(Path("stage/modules/sample")))
+                    self.assertNotIn("private stderr", str(plan.detail))
+
     def test_shared_stage_cleanup_needs_known_unchanged_identities(self):
         root, module, other = (1, 1), (1, 2), (1, 3)
         for observed in ([(1, 0)], [root, other], [root, root, other],
