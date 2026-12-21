@@ -260,6 +260,8 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_OPTIONAL_LOCKS"] = "0"
+    if os.environ.get("GIT_NO_LAZY_FETCH"):  # module list stays offline through this proof too
+        env["GIT_NO_LAZY_FETCH"] = os.environ["GIT_NO_LAZY_FETCH"]
     if args and args[0] == "status" and "--no-optional-locks" not in args:
         args = ["--no-optional-locks", *args]
     # A deterministic platform normalization keeps a checkout created with

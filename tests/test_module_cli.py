@@ -309,6 +309,7 @@ def _bind_fixture_to_provider(fixture):
 
 
 def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatch):
+    monkeypatch.delenv("GIT_NO_LAZY_FETCH", raising=False)
     workspace = fixture["workspace"]
     catalog_path = fixture["catalog"]
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -1217,3 +1218,12 @@ def test_invalid_expected_commit_is_rejected_by_parser(action, value, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["result"] == "failed"
     assert "--expect-commit" in report["message"]
+
+
+def test_workspace_proof_keeps_git_offline_setting(monkeypatch, tmp_path):
+    from tools import fetch_place
+    seen = {}
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
+    monkeypatch.setattr(fetch_place.subprocess, "run", lambda *a, **k: seen.update(k["env"]))
+    fetch_place._run_git_workspace_proof(["status"], cwd=tmp_path)
+    assert (seen["GIT_NO_LAZY_FETCH"], seen["GIT_OPTIONAL_LOCKS"]) == ("1", "0")
