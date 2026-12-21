@@ -269,7 +269,8 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     # for repository identity or status evidence.
     autocrlf = "true" if os.name == "nt" else "input"
     return subprocess.run(
-        ["git", "-c", f"core.autocrlf={autocrlf}", *args], cwd=cwd, env=env,
+        # A checkout's own config must not start a program through core.fsmonitor.
+        ["git", "-c", f"core.autocrlf={autocrlf}", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=env,
         capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )

@@ -1429,6 +1429,23 @@ def test_invalid_expected_commit_is_rejected_by_parser(action, value, capsys):
     assert "--expect-commit" in report["message"]
 
 
+def test_module_list_runs_no_fsmonitor_program(fixture, capsys):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    marker = fixture["workspace"].parent / "fsmonitor-ran"
+    checkouts = [Path(fixture["recipe"]), fixture["workspace"] / "modules" / "fixture-module"]
+    for checkout in checkouts:
+        _git(checkout, "config", "core.fsmonitor", f'touch "{marker.as_posix()}"; :')
+        _git(checkout, "status")  # control: plain Git does run the configured program
+        assert marker.exists()
+        marker.unlink()
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    # The edited .git/config counts as a local change, but its program must not run.
+    assert (code, report["modules"][0]["state"]) == (0, "modified")
+    assert not marker.exists()
+
+
 def test_workspace_proof_keeps_git_offline_setting(monkeypatch, tmp_path):
     from tools import fetch_place
     seen = {}

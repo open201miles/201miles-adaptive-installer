@@ -661,8 +661,14 @@ def _list_module_state(
 
 
 def execute_module_list(args: Any) -> tuple[dict[str, Any], int]:
-    # Every Git call reachable from list (source-pin checks, placement planning) stays lock-free and offline.
-    with mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}):
+    # Every Git call reachable from list (source-pin checks, placement planning) stays lock-free and offline and
+    # starts no file system monitor. The setting is appended to any GIT_CONFIG_* entries of the caller.
+    count = os.environ.get("GIT_CONFIG_COUNT", "")
+    index = int(count) if count.isdecimal() else 0
+    with mock.patch.dict(os.environ, {
+        "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": str(index + 1),
+        f"GIT_CONFIG_KEY_{index}": "core.fsmonitor", f"GIT_CONFIG_VALUE_{index}": "false",
+    }):
         return _list_modules(args)
 
 
