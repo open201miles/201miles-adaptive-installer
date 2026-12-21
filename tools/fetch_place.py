@@ -493,48 +493,16 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
     )
 
 
-def _remove_failed_workspace_fetch(
-    dest: Path, workspace: Path, catalog_id: str, repository: str, commit: str,
-    created_identity: tuple[int, int] | None,
-) -> None:
-    """Remove only the same clean checkout created by this fetch transaction."""
-    if created_identity is None:
-        raise FetchError("created checkout identity is unavailable; refusing cleanup")
-    workspace_root = Path(workspace).resolve(strict=True)
-    modules_root = workspace_root / "modules"
-    _unredirected_directory_identity(modules_root)
-    if modules_root.resolve(strict=True) != modules_root:
-        raise FetchError("workspace modules path is redirected; refusing cleanup")
-    expected_dest = modules_root / catalog_id
-    if os.path.normcase(str(dest)) != os.path.normcase(str(expected_dest)):
-        raise FetchError("checkout path changed; refusing cleanup")
-    if _unredirected_directory_identity(dest) != created_identity:
-        raise FetchError("checkout identity changed; refusing cleanup")
-    if os.path.normcase(str(dest.resolve(strict=True))) != os.path.normcase(str(expected_dest)):
-        raise FetchError("checkout path is redirected; refusing cleanup")
-    git_dir = dest / ".git"
-    _unredirected_directory_identity(git_dir)
-    if git_dir.resolve(strict=True) != git_dir:
-        raise FetchError("checkout Git directory is redirected; refusing cleanup")
-    actual_git_dir = _run_git_workspace_proof(["rev-parse", "--absolute-git-dir"], cwd=dest)
-    top = _run_git_workspace_proof(["rev-parse", "--show-toplevel"], cwd=dest)
-    head = _run_git_workspace_proof(["rev-parse", "HEAD"], cwd=dest)
-    status = _run_git_workspace_proof(["status", "--porcelain=v1", "--untracked-files=all"], cwd=dest)
-    origin = _run_git_workspace_proof(["remote", "get-url", "origin"], cwd=dest)
-    observed_origin = origin.stdout.strip() if origin.returncode == 0 else None
-    if (
-        actual_git_dir.returncode != 0
-        or Path(actual_git_dir.stdout.strip()).resolve(strict=True) != git_dir.resolve(strict=True)
-        or top.returncode != 0
-        or os.path.normcase(str(Path(top.stdout.strip()).resolve(strict=True)))
-        != os.path.normcase(str(dest.resolve(strict=True)))
-        or head.returncode != 0 or head.stdout.strip() != commit
-        or status.returncode != 0 or status.stdout.strip()
-        or not observed_origin
-        or _normalized_repository(observed_origin) != _normalized_repository(repository)
-    ):
-        raise FetchError("checkout no longer matches the clean fetched pin; refusing cleanup")
-    force_rmtree(dest)
+def _verify_checkout_placement(
+    dest: Path, root: Path, catalog_id: str, repository: str, sha: str, expected: tuple[int, int] | None,
+) -> dict[str, Any]:
+    """A matching pin does not imply ownership of a replacement directory."""
+    if not expected or not expected[1] or _unredirected_directory_identity(dest) != expected:
+        raise FetchError("checkout directory identity unavailable or changed before verification")
+    proof = verify_fetched_workspace_module(dest, root, catalog_id, repository, sha)
+    if _unredirected_directory_identity(dest) != expected:
+        raise FetchError("checkout directory changed during verification")
+    return proof
 
 
 def _publish_exclusive(source: Path, dest: Path) -> None:
@@ -881,7 +849,8 @@ def plan_and_fetch(
         if dest.exists() or dest.is_symlink():
             detail = {"dest": str(dest), "never_overwritten": True}
             try:
-                proof = verify_fetched_workspace_module(dest, workspace_root, catalog_id, catalog_repository, sha)
+                identity = _unredirected_directory_identity(dest)
+                proof = _verify_checkout_placement(dest, workspace_root, catalog_id, catalog_repository, sha, identity)
             except (FetchError, OSError) as exc:
                 outcomes.append(FetchOutcome(
                     comp.ref, "skipped-present-in-workspace", {**detail, "reason": str(exc)},
@@ -905,19 +874,15 @@ def plan_and_fetch(
         outcome.detail.update({"catalog_id": catalog_id, "pin_source": "module-catalog"})
         if apply and outcome.action == "fetched":
             try:
-                proof = verify_fetched_workspace_module(dest, workspace_root, catalog_id, catalog_repository, sha)
-            except FetchError as exc:
-                try:
-                    _remove_failed_workspace_fetch(
-                        dest, workspace_root, catalog_id, catalog_repository, sha, outcome.created_identity,
-                    )
-                    cleanup = "removed-owned-checkout"
-                except (FetchError, OSError) as cleanup_exc:
-                    exc = FetchError(f"{exc}; cleanup refused or failed: {cleanup_exc}")
-                    cleanup = "preserved-checkout"
-                outcomes.append(FetchOutcome(
-                    comp.ref, "failed", {"error": str(exc), "unresolved": True, "cleanup": cleanup},
-                ))
+                proof = _verify_checkout_placement(
+                    dest, workspace_root, catalog_id, catalog_repository, sha, outcome.created_identity,
+                )
+            except (FetchError, OSError) as exc:
+                # A path-based cleanup after publication could remove a replacement.
+                outcomes.append(FetchOutcome(comp.ref, "failed", {
+                    "error": f"{exc}; refusing cleanup", "unresolved": True, "cleanup": "preserved-checkout",
+                    "dest": str(dest),
+                }))
                 continue
             outcome.detail["verification"] = proof
             comp.status = "resolved"

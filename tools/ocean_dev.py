@@ -811,11 +811,9 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     verified_skills_registry = None
     catalog = None
     try:
-        catalog_bytes = None
-        if args.catalog_stdin:
-            catalog_bytes = sys.stdin.buffer.read()
-        elif args.source_pins is not None:
-            catalog_bytes = read_catalog_bytes(args.modules_catalog)
+        # Direct CLI calls without source pins must also resolve, stage and
+        # place against the same snapshot, even if the file changes.
+        catalog_bytes = sys.stdin.buffer.read() if args.catalog_stdin else read_catalog_bytes(args.modules_catalog)
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
@@ -828,8 +826,7 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
             verified_skills_registry = source_pin_verification.skills_registry
             if args.apply and "modules_catalog" not in source_pin_receipt["recipe"]:
                 emitter(UNPINNED_CATALOG_WARNING, file=sys.stderr)
-        if catalog_bytes is not None:
-            catalog = parse_catalog(catalog_bytes, args.modules_catalog)
+        catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         (
             verifications,
             components,
@@ -846,7 +843,7 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
         emitter(f"ERROR: {exc}", file=sys.stderr)
         return 3
 
-    fetch_catalog = args.modules_catalog if catalog is None else catalog
+    fetch_catalog = catalog
     if not all(v.ok for v in verifications):
         for v in verifications:
             if not v.ok:
@@ -993,13 +990,24 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
         apply=args.apply, prepared=prepared,
     )
     fetch_outcomes.extend(unavailable.values())
-    # A target may have appeared since preflight. Skipping an unverified
-    # required checkout must not authorize the GUI, skills or package step.
-    required_refs = {c.ref for c in required_components if c.requirement == "required"}
-    for outcome in fetch_outcomes:
-        if args.apply and outcome.ref in required_refs and outcome.action == "skipped-present-in-workspace":
-            outcome.action = "failed"
-            outcome.detail["error"] = outcome.detail.get("reason", "unverified required checkout")
+    if args.apply:
+        # GUI archives and wheels are placed separately. For every other
+        # required module demand a successful, resolved placement before any
+        # activation, including when a result disappeared after staging.
+        required = {c.ref: c for c in components if c.kind == "module" and c.requirement == "required"}
+        accepted = {"present", "present-in-workspace", "present-pinned-provider", "placed", "fetched"}
+        for outcome in fetch_outcomes:
+            component = required.get(outcome.ref)
+            if component is None or outcome.action == "failed":
+                continue
+            if outcome.action not in accepted:
+                outcome.detail["error"] = outcome.detail.get("reason") or f"required module: {outcome.action}"
+                outcome.action = "failed"
+        observed = {outcome.ref for outcome in fetch_outcomes}
+        for ref, component in required.items():
+            if ref not in observed or (component.status != "resolved"
+                                       and not any(o.ref == ref and o.action == "failed" for o in fetch_outcomes)):
+                fetch_outcomes.append(FetchOutcome(ref, "failed", {"error": "missing or unresolved required module"}))
     placement_failed = any(o.action == "failed" for o in fetch_outcomes)
     if gui_release and not placement_failed:
         try:

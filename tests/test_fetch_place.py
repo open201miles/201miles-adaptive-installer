@@ -73,6 +73,26 @@ class PublishedProviderTests(unittest.TestCase):
         self.identity = self.start_patch(mock.patch("tools.fetch_place._unredirected_directory_identity",
                                                      return_value=(1, 2)))
 
+    def test_unbound_same_pin_directory_swap_is_never_claimed(self):
+        repository = "https://example.invalid/sample.git"
+        self.catalog["modules"][0].update(commit_sha=VALID_SHA, source_of_truth={
+            "type": "git-repository", "repository": repository,
+        })
+        for reuse, identities in [(False, [(1, 3)]), (False, [(1, 2), (1, 3)]),
+                                  (True, [(1, 2), (1, 2), (1, 3)]), (False, [OSError("lost")])]:
+            self.exists.return_value = reuse
+            self.identity.side_effect = identities
+            comp = _component("module:sample", "unresolved", {
+                "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+            })
+            with mock.patch.object(Path, "resolve", lambda path, **kw: path), mock.patch(
+                "tools.fetch_place.verify_fetched_workspace_module", return_value={"workspace_path": str(self.target)}
+            ):
+                result, = plan_and_fetch([comp], self.catalog, self.workspace, apply=True)
+            self.assertEqual(result.action, "skipped-present-in-workspace" if reuse else "failed")
+            self.assertEqual(comp.status, "unresolved")
+            self.cleanup.assert_not_called()
+
     def run_placement(self):
         repository = "https://example.invalid/sample.git"
         self.comp = _component("module:sample", "unresolved", {
@@ -516,7 +536,7 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         self.assertEqual(proof["repository"], str(self.origin))
         self.assertEqual(proof["git_root"], str(dest.resolve()))
 
-    def test_failed_workspace_proof_removes_the_clean_checkout_created_by_this_fetch(self):
+    def test_failed_workspace_proof_retains_the_clean_checkout_without_ownership(self):
         catalog_path = self.root / "modules.catalog.json"
         catalog_path.write_text(json.dumps({"modules": [{
             "id": "system-explorer",
@@ -539,12 +559,12 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
             outcomes = plan_and_fetch([comp], catalog_path, workspace, apply=True)
 
         self.assertEqual(outcomes[0].action, "failed")
-        self.assertEqual(outcomes[0].detail["cleanup"], "removed-owned-checkout")
+        self.assertEqual(outcomes[0].detail["cleanup"], "preserved-checkout")
         self.assertEqual(comp.status, "unresolved")
-        self.assertFalse(dest.exists())
+        self.assertTrue(dest.exists())
 
         retry = plan_and_fetch([comp], catalog_path, workspace, apply=True)
-        self.assertEqual(retry[0].action, "fetched")
+        self.assertEqual(retry[0].action, "present-in-workspace")
         self.assertEqual(comp.status, "resolved")
         self.assertTrue(dest.is_dir())
 

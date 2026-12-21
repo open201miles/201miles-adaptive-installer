@@ -268,6 +268,35 @@ class OceanDevIntegrationTests(unittest.TestCase):
         code = main(self._common_args(apply=apply), emitter=output.append)
         return code, json.loads(output[-1])
 
+    def test_direct_apply_uses_one_catalog_and_blocks_incomplete_placement(self):
+        from tools import ocean_dev
+
+        self._add_remote("required")
+        original = self.catalog_path.read_bytes()
+        for action in ("unpinnable", "missing", "present"):
+            self.catalog_path.write_bytes(original)
+
+            def stage(stack, components, catalog, prospective):
+                self.catalog_path.write_text('{"modules":[]}', encoding="utf-8")
+                return {}
+
+            def place(components, catalog, workspace, *, apply, **kwargs):
+                self.assertEqual(catalog, json.loads(original))
+                if not apply:
+                    return fetch_place.plan_and_fetch(components, catalog, workspace, apply=False)
+                outcomes = [fetch_place.FetchOutcome("module:present-module", "present")]
+                if action != "missing":
+                    outcomes.append(fetch_place.FetchOutcome("module:remote", action))
+                return outcomes
+
+            with mock.patch.object(ocean_dev, "_stage_sources", side_effect=stage), \
+                    mock.patch.object(ocean_dev, "plan_and_fetch", side_effect=place), \
+                    mock.patch.object(ocean_dev, "activate_skills", wraps=ocean_dev.activate_skills) as skills:
+                code, report = self._run_report()
+            self.assertEqual(code, 4)
+            self.assertEqual(skills.call_count, 1)
+            self.assertFalse(skills.call_args.kwargs["apply"])
+
     def test_missing_pin_is_offline_in_plan_and_blocks_before_any_placement(self):
         self._add_remote("required")
         with mock.patch.object(fetch_place, "_run_git", side_effect=fetch_place.SourceUnavailable("offline")) as git:
