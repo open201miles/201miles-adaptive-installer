@@ -17,6 +17,7 @@ import pytest
 import ocean
 import tools.module_cli as module_cli
 import tools.ocean_lifecycle as lifecycle
+import tools.source_pins as source_pins
 from tools.ocean_dev import main as ocean_dev_main
 from tools.resolve_bundles import canonical_hash
 from tools.source_pins import MARKER_SOURCE_PINS
@@ -231,6 +232,71 @@ def _pin_catalog(fixture) -> str:
     contract["content_hash"] = canonical_hash(contract)
     path.write_text(json.dumps(contract), encoding="utf-8")
     return expected
+
+
+@pytest.mark.parametrize("case", ["valid", "outside", "rehashed", "untracked", "registry"])
+def test_marker_module_overlay_is_bound_to_recipe_commit(fixture, capsys, monkeypatch, case):
+    recipe = Path(fixture["recipe"])
+    marker = recipe / "marker"
+    marker.mkdir()
+    overlay = marker / "component-bindings.json"
+    original = Path(fixture["bindings"])
+    overlay.write_bytes(original.read_bytes())
+    registry = marker / "registry-bindings.json"
+    document = {
+        "schema": "ellmos.component-registry-bindings.v1",
+        "sources": json.loads(original.read_bytes())["sources"],
+    }
+    document["content_hash"] = canonical_hash(document)
+    registry.write_text(json.dumps(document), encoding="utf-8")
+    catalog = marker / "modules.catalog.json"
+    catalog.write_bytes(Path(fixture["catalog"]).read_bytes())
+    fixture.update(bindings=overlay, catalog=catalog)
+    repository = "https://github.com/open201miles/201miles-bundles"
+    _git(recipe, "remote", "set-url", "origin", repository)
+    if case == "untracked":
+        (recipe / ".gitignore").write_text("marker/component-bindings.json\n", encoding="utf-8")
+    _git(recipe, "add", ".")
+    _git(recipe, "commit", "-m", "Separate registry and module overlay")
+    path = Path(fixture["source_pins"])
+    pins = json.loads(path.read_bytes())
+    pins["recipe"].update(
+        repository=repository, commit=_git(recipe, "rev-parse", "HEAD"),
+        component_bindings={"path": "marker/registry-bindings.json", "content_hash": document["content_hash"]},
+        modules_catalog={"path": "marker/modules.catalog.json", "sha256": hashlib.sha256(catalog.read_bytes()).hexdigest()},
+    )
+    pins["content_hash"] = canonical_hash(pins)
+    path.write_text(json.dumps(pins), encoding="utf-8")
+    monkeypatch.setattr(source_pins, "MARKER_SOURCE_PINS", path)
+    if case == "outside":
+        external = path.parent / "external.json"
+        external.write_bytes(overlay.read_bytes())
+        fixture["bindings"] = external
+    elif case == "registry":
+        fixture["bindings"] = registry
+    elif case == "rehashed":
+        _git(recipe, "update-index", "--assume-unchanged", "marker/component-bindings.json")
+        altered = json.loads(overlay.read_bytes())
+        altered["id"] = "different-overlay"
+        altered["content_hash"] = canonical_hash(altered)
+        overlay.write_text(json.dumps(altered), encoding="utf-8")
+    assert not _git(recipe, "status", "--porcelain")
+    code, report = _invoke_json(fixture, capsys, "list")
+    if case == "valid":
+        assert code == 0, report
+        assert report["modules"][0]["state"] == "absent"
+        code, preview = _invoke_json(fixture, capsys)
+        assert code == 0 and preview["pin"]["value"] == fixture["module_pin"]
+    else:
+        assert code == 3, report
+        assert not report["modules"]
+        assert {
+            "rehashed": "Component-Bindings stimmen nicht",
+            "outside": "Expected module bindings",
+            "untracked": "Cannot read pinned module bindings",
+            "registry": "unsupported component-binding schema",
+        }[case] in report["message"]
+    assert list(Path(fixture["workspace"]).iterdir()) == []
 
 
 @pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])

@@ -559,9 +559,9 @@ def _verify_module_sources(args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
             print(UNPINNED_CATALOG_WARNING, file=sys.stderr)
         catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         bindings = load_component_bindings(args.component_bindings)
+        binding_hash = source_verification.module_binding_hash(args.bundles_root, args.component_bindings)
     except Exception as exc:
         raise ModuleCommandError(f"Quellen oder Pins sind ungültig: {exc}", exit_code=3) from exc
-    binding_hash = source_verification.receipt["recipe"]["component_bindings_content_hash"]
     if bindings.get("content_hash") != binding_hash:
         raise ModuleCommandError("Component-Bindings stimmen nicht mit dem geprüften Source-Pin überein.",
                                  exit_code=3)

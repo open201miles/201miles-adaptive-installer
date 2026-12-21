@@ -65,6 +65,30 @@ class SourcePinVerification:
 
     receipt: dict[str, Any]
     skills_registry: dict[str, Any]
+    separate_marker_overlay: bool = False
+
+    def module_binding_hash(self, root: Path, path: Path) -> str:
+        """Bind marker's module overlay to its recipe commit, separately from the Skills registry."""
+        recipe = self.receipt["recipe"]
+        if not self.separate_marker_overlay:
+            return recipe["component_bindings_content_hash"]
+        relative = "marker/component-bindings.json"
+        root = root.resolve(strict=True)
+        if path.resolve(strict=True) != root / relative:
+            raise ResolveError(f"Expected module bindings from the pinned recipe at {relative}")
+        spec = f"{recipe['commit']}:{relative}"
+        try:
+            blob = subprocess.run(
+                ["git", "--no-replace-objects", "cat-file", "blob", spec],
+                cwd=root, capture_output=True, check=True,
+                env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
+            ).stdout
+            committed = json.loads(blob.decode("utf-8"))
+        except (OSError, subprocess.CalledProcessError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ResolveError(f"Cannot read pinned module bindings {spec}") from exc
+        if not isinstance(committed, dict) or committed.get("content_hash") != canonical_hash(committed):
+            raise ResolveError(f"Invalid module bindings in {spec}")
+        return committed["content_hash"]
 
 
 def _read_json_bytes(path: Path, label: str) -> tuple[dict[str, Any], bytes]:
@@ -485,7 +509,14 @@ def verify_source_pins(
     }
     if catalog_pin is not None:
         receipt["recipe"]["modules_catalog"] = dict(catalog_pin)
-    return SourcePinVerification(receipt=receipt, skills_registry=verified_registry)
+    return SourcePinVerification(
+        receipt=receipt, skills_registry=verified_registry,
+        separate_marker_overlay=(
+            _is_public_recipe(recipe_pin["repository"])
+            and binding_pin["path"] == "marker/registry-bindings.json"
+            and binding.get("schema") == "ellmos.component-registry-bindings.v1"
+        ),
+    )
 
 
 def _committed_catalog_bytes(repo: Path, commit: str, path: str) -> bytes:
