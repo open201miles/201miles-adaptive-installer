@@ -6,6 +6,10 @@
 
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
 
+### Added
+
+- `ocean module list` reports absent, installer-managed, and unmanaged catalog modules locally. The `--json` output lets clients use the installer's receipt checks.
+
 ### Changed: the `marker` recipe brings notes, roles, schedules and working agents
 
 - The source pins and both READMEs name recipe commit `9ed3417` with its new Python lock and version 0.2.45 of the shared GUI. A new `marker` workspace now gets the notes page, the roles of its modules, agents that work on tasks and keep notes, and schedules that start these agents.

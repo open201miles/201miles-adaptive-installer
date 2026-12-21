@@ -184,7 +184,10 @@ def fixture(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, Path | 
 
 def _invoke(fixture: dict[str, Path | str], action: str = "install", *, apply: bool = False,
             module_id: str = "fixture-module", json_output: bool = True, **overrides) -> tuple[int, dict]:
-    args = ["module", action, module_id, *_composition_args(fixture)]
+    args = ["module", action]
+    if action != "list":
+        args.append(module_id)
+    args.extend(_composition_args(fixture))
     if apply:
         args.append("--apply")
     if json_output:
@@ -305,6 +308,80 @@ def _bind_fixture_to_provider(fixture):
     pins_path.write_text(json.dumps(pins), encoding="utf-8")
 
 
+def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatch):
+    workspace = fixture["workspace"]
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["display_name"] = "Prüfmodul"
+    catalog["modules"].append({"id": "unsupported-module"})
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    (workspace / "LOCK.txt").write_text("active", encoding="utf-8")
+
+    def snapshot():
+        return {
+            path.relative_to(workspace.parent): None if path.is_dir() else path.read_bytes()
+            for path in workspace.parent.rglob("*")
+        }
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("module list must not enter the write-lock or fetch path")
+
+    monkeypatch.setattr(module_cli, "_module_write_lock", unexpected_call)
+    monkeypatch.setattr(module_cli, "plan_and_fetch", unexpected_call)
+    before = snapshot()
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    assert code == 0
+    assert report == {
+        "schema": "ellmos.open-ocean.module-list.v1",
+        "workspace": str(workspace.resolve()),
+        "modules": [{
+            "id": "fixture-module", "name": "Prüfmodul", "state": "absent",
+            "target": "modules/fixture-module",
+            "pin": {"kind": "git-commit", "value": fixture["module_pin"]},
+        }],
+    }
+    assert snapshot() == before
+    assert ocean.main(["module", "list", *_composition_args(fixture)]) == 0
+    assert "fixture-module (Prüfmodul) — fehlt — modules/fixture-module" in capsys.readouterr().out
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("with_foreign_receipt", [False, True])
+def test_module_list_reports_unmanaged(fixture, capsys, with_foreign_receipt):
+    workspace = fixture["workspace"]
+    target = workspace / "modules" / "fixture-module"
+    if with_foreign_receipt:
+        code, installed = _invoke_json(fixture, capsys, apply=True)
+        assert code == 0
+        receipt_path = Path(installed["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["module_id"] = "other-module"
+        receipt["content_hash"] = canonical_hash(receipt)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    else:
+        target.mkdir(parents=True)
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    assert code == 0
+    assert report["modules"][0]["state"] == "unmanaged"
+    assert "name" not in report["modules"][0]
+
+
+def test_module_list_rejects_invalid_inputs(fixture, capsys):
+    fixture["source_pins"].write_text("{}", encoding="utf-8")
+    code, report = _invoke_json(fixture, capsys, "list")
+    assert code == 3
+    assert report["modules"] == []
+    assert report["message"]
+
+    with pytest.raises(SystemExit) as exc:
+        ocean.main(["module", "list", "fixture-module", *_composition_args(fixture)])
+    assert exc.value.code == 2
+
+
 def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
     code, report = _invoke_json(fixture, capsys)
 
@@ -347,6 +424,14 @@ def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
     assert report["env_required"] is True
     assert report["env_hint"] == "ocean env --apply"
     assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["commit_sha"] = "f" * 40
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    list_code, listed = _invoke_json(fixture, capsys, "list")
+    assert list_code == 0
+    assert listed["modules"][0]["state"] == "installed"
+    assert listed["modules"][0]["pin"] == receipt["pin"]
 
 
 @pytest.mark.parametrize("apply", [False, True])

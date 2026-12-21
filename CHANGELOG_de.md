@@ -6,6 +6,10 @@
 
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.
 
+### Hinzugefügt
+
+- `ocean module list` zeigt lokal an, welche Katalogmodule fehlen, vom Installer installiert wurden oder außerhalb seiner Verwaltung liegen. Über `--json` können Anwendungen die Belegprüfung des Installers nutzen.
+
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
 
 - Die Quellbindung und beide READMEs nennen den Rezept-Commit `9ed3417` mit seinem neuen Python-Lock und Version 0.2.45 der gemeinsamen GUI. Ein neuer `marker`-Arbeitsordner bekommt damit die Notizseite, die Rollen seiner Module, Agenten, die Aufgaben bearbeiten und sich Merksätze notieren, und Zeitpläne, die diese Agenten starten.

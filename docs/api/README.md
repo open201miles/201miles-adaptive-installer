@@ -3,7 +3,7 @@
 - **Schema:** `ellmos.api-cli-reference.v1`
 - **HTTP-Routen:** `3`
 - **Gebundene mile201-Module:** `11`
-- **Manifest-SHA256:** `a5e37aea564a3210501b86be4f15cbef345ac86e3b25260abb53a9fb8acf08d6`
+- **Manifest-SHA256:** `7f21bb679f9fbc0306a9f795763298d6ab378ac1849b3daab3c2ea749ee66de6`
 
 ## 1. HTTP-API-Routen (`tools/gui_bridge.py` & `tools/gui_server.py`)
 

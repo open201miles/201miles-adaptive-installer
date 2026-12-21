@@ -187,6 +187,10 @@ sequenceDiagram
 
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
 
+`ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl prüft die lokalen Quellen und gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück. Er setzt keine Schreibsperre, schreibt keine Dateien und lädt nichts aus dem Netzwerk. Katalogeinträge, die der Installer nicht adressieren kann, überspringt er.
+
+Jeder Eintrag enthält die exakte `id`, den Anzeigenamen `name`, falls vorhanden, das zum Workspace relative Ziel `target` und den Commit-Pin `pin` mit `kind` und `value`. Der Status ist `absent` bei fehlendem Ziel, `installed` bei einem vorhandenen Ziel mit passendem Installationsbeleg oder `unmanaged` bei einem sonstigen vorhandenen Ziel. Installierte Einträge liefern den Pin aus dem Beleg für `remove --expect-commit`. Die übrigen Einträge liefern den Pin aus dem Katalog oder der Komponentenbindung. Vor dem Entfernen prüft der Installer weiterhin den Inhalt des Zielverzeichnisses.
+
 Mit `--expect-commit <commit>` bindest du beide Befehle an einen bestätigten Commit aus genau 40 kleingeschriebenen Hexadezimalzeichen. Die Vorschau prüft beim Installieren den aufgelösten Quell-Pin und beim Entfernen den Pin aus dem Workspace-Receipt. Mit `--apply` wiederholt der Installer die Prüfung unter der Schreibsperre, bevor er das Modul oder sein Receipt ändert.
 
 Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`. Das gespeicherte Ownership-Receipt hat die eigene Kennung `ellmos.open-ocean.module-install-receipt.v1`.
