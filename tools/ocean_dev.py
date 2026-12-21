@@ -76,7 +76,7 @@ from bach_catalog_handoff import (  # noqa: E402
 )
 from fetch_place import (  # noqa: E402
     FetchError, FetchOutcome, _unredirected_directory_identity, force_rmtree, place_gui_release,
-    plan_and_fetch, preserves_checkout,
+    checkout_failure_message, plan_and_fetch, preserves_checkout,
 )
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
@@ -629,7 +629,7 @@ def render_text(report: dict[str, Any]) -> str:
             reason = "Provider verification failed. No cleanup attempted. Check the target folder before retrying."
         if o["detail"].get("cleanup") == "preserved-checkout":
             phase = o["detail"].get("phase", "staging")
-            reason = f"{phase}: No cleanup attempted."
+            reason = f"{checkout_failure_message(phase)}. No cleanup attempted."
             if o["detail"].get("dest"):
                 reason += f" Inspect {o['detail']['dest']} before retrying."
         elif o["detail"].get("phase") == "staging":

@@ -505,6 +505,15 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
     )
 
 
+def checkout_failure_message(phase: str) -> str:
+    """Describe the failing operation without reproducing Git arguments or stderr."""
+    if phase in ("init", "remote", "fetch", "checkout", "rev-parse"):
+        return f"git {phase} failed"
+    if phase == "head":
+        return "post-checkout HEAD does not match pinned commit"
+    return f"Checkout failed during {phase}"
+
+
 def _checkout_failure(ref: str, dest: Path, exc: FetchError | OSError) -> FetchOutcome:
     phase = "verification-or-placement"
     if isinstance(exc, SourceUnavailable):
@@ -512,7 +521,7 @@ def _checkout_failure(ref: str, dest: Path, exc: FetchError | OSError) -> FetchO
     elif isinstance(exc, _CheckoutFailure):
         phase = exc.phase
     return FetchOutcome(ref, "failed", {
-        "error": f"Checkout failed during {phase}", "phase": phase,
+        "error": checkout_failure_message(phase), "phase": phase,
         "cleanup": "preserved-checkout", "dest": str(dest),
     })
 

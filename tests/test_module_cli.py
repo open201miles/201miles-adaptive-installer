@@ -537,6 +537,69 @@ def test_up_transaction_preserves_checkout_at_wrong_commit(fixture, capsys, appl
     assert _git(installed, "rev-parse", "HEAD") == wrong_head
 
 
+@pytest.mark.parametrize("command", ["up", "update"])
+@pytest.mark.parametrize("phase", ["fetch", "init", "checkout", "head", "identity", "provider-verification"])
+def test_failed_checkout_reaches_lifecycle_caller(monkeypatch, command, phase):
+    from tools import fetch_place, mile201_update
+
+    path = Path("synthetic")
+    dest = path / "stage" / "modules" / "fixture-module"
+    error = fetch_place.SourceUnavailable("sensitive stderr") if phase == "fetch" else fetch_place._CheckoutFailure(phase)
+    outcome = fetch_place._checkout_failure("module:fixture-module", dest, error)
+    if phase == "fetch":
+        assert "git fetch" in outcome.detail["error"]
+    else:
+        outcome.detail["error"] = "sensitive stderr"
+    payload = {"fetch": [outcome.as_dict(), {"ref": "module:other", "action": "planned",
+                                            "detail": {"dest": "unrelated-workspace"}}],
+               "activate": [], "preflight": {"blocking_required_components": [
+                   {"ref": outcome.ref, "reason": "fetch-failed"}]}}
+    monkeypatch.setattr(lifecycle, "finish_interrupted_update", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: None)
+    monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda *_: b'{"modules":[]}')
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "resolve", lambda p, **kw: p)
+    monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 4, json.dumps(payload).encode(), b"sensitive stderr"))
+    options = dict(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path, gui_archive=None)
+    pattern = "module:fixture-module.*git fetch" if phase == "fetch" else "module:fixture-module"
+    with pytest.raises(lifecycle.LifecycleError, match=pattern) as stopped:
+        if command == "update":
+            mile201_update._stage(path, modules_catalog=path, options=options, launch={}, previous_bridge={})
+        else:
+            lifecycle.up_from_paths(**options, workspace=path, modules_catalog=path, host="localhost", port=8810)
+    message = str(stopped.value)
+    assert stopped.value.exit_code == 4
+    assert "module:fixture-module" in message and str(dest) in message
+    assert "unrelated-workspace" not in message and "sensitive stderr" not in message
+    expected = {"fetch": "git fetch", "head": "HEAD"}.get(phase, phase)
+    assert expected in message and "Keine Bereinigung" in message
+
+
+def test_nonretained_failure_keeps_original_reason_and_omits_other_modules():
+    report = {"fetch": [
+        {"ref": "module:mile201", "action": "failed", "detail": {"error": "does not match pinned commit"}},
+        {"ref": "module:other", "action": "planned", "detail": {"dest": "unrelated-workspace"}},
+    ], "activate": []}
+    proc = subprocess.CompletedProcess([], 4, json.dumps(report), "unrelated stderr")
+    assert lifecycle._transaction_failure(proc).strip() == "- module:mile201: does not match pinned commit"
+
+
+def test_optional_retained_checkout_is_visible_without_failing_transaction(monkeypatch, capsys):
+    path = Path("synthetic")
+    payload = {"optional_unavailable": ["module:demo"], "fetch": [
+        {"ref": "module:demo", "action": "optional-unavailable",
+         "detail": {"cleanup": "preserved-checkout", "phase": "fetch", "dest": "fixture-stage",
+                    "error": "sensitive stderr"}}]}
+    monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 0, json.dumps(payload).encode(), b""))
+    assert lifecycle.run_transaction(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path,
+                                     workspace=path, modules_catalog=path, apply=True) == payload
+    message = capsys.readouterr().err
+    assert "git fetch" in message and "fixture-stage" in message and "sensitive stderr" not in message
+
+
 def test_update_candidate_stops_on_required_fetch_failure(fixture, tmp_path):
     from tools import mile201_update
 
@@ -1266,7 +1329,8 @@ def test_remove_preserves_changed_fetch_head(fixture, capsys):
     assert fetch_head.is_file()
 
 
-def test_fetch_failure_preserves_module_cli_stage(monkeypatch):
+@pytest.mark.parametrize("phase", ["init", "fetch", "checkout"])
+def test_fetch_failure_preserves_module_cli_stage(monkeypatch, phase):
     from tools import fetch_place
 
     workspace = Path("workspace")
@@ -1289,14 +1353,16 @@ def test_fetch_failure_preserves_module_cli_stage(monkeypatch):
     monkeypatch.setattr(Path, "exists", lambda path: path == stage)
     monkeypatch.setattr(Path, "is_symlink", lambda path: False)
     monkeypatch.setattr(fetch_place, "_unredirected_directory_identity", lambda path: (1, 3))
-    monkeypatch.setattr(fetch_place, "_run_git", lambda args, cwd: subprocess.CompletedProcess(args, 1))
+    monkeypatch.setattr(fetch_place, "_run_git", lambda args, cwd: subprocess.CompletedProcess(
+        args, int(args[0] == phase), "", "sensitive stderr"))
     for module in (module_cli, fetch_place):
         monkeypatch.setattr(module, "force_rmtree", lambda path: pytest.fail("cleanup attempted"))
     with pytest.raises(module_cli.ModuleCommandError) as caught:
         module_cli._install_apply(SimpleNamespace(workspace=workspace), "sample", target, receipt, pin,
                                   repository, component, catalog)
     assert caught.value.result == "preserved"
-    assert "init" in str(caught.value) and str(stage / "modules" / "sample") in str(caught.value)
+    assert f"git {phase}" in str(caught.value) and str(stage / "modules" / "sample") in str(caught.value)
+    assert "sensitive stderr" not in str(caught.value)
 
 
 @pytest.mark.parametrize("failure", ["unknown", "changed", "rejected"])

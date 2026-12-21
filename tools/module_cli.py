@@ -29,6 +29,7 @@ from tools.fetch_place import (
     FetchError,
     _run_git_workspace_proof,
     _safe_catalog_id,
+    checkout_failure_message,
     force_rmtree,
     plan_and_fetch,
     preserves_checkout,
@@ -881,7 +882,7 @@ def _install_apply(
             preserve_staging = outcome is None or outcome.action == "failed" or preserves_checkout(outcome)
             if preserve_staging:
                 raise ModuleCommandError(
-                    f"Fetch/Place abgebrochen ({detail.get('phase', 'staging')}). "
+                    f"{checkout_failure_message(detail.get('phase') or 'staging')}. "
                     f"Keine Bereinigung. Fundort: {detail.get('dest') or stage_root}",
                     exit_code=5, result="preserved",
                 )

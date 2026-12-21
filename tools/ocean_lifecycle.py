@@ -41,7 +41,7 @@ from urllib.parse import urlsplit
 from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
-from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
+from tools.fetch_place import FetchError, checkout_failure_message, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
@@ -169,7 +169,20 @@ def run_transaction(
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
     if report.get("optional_unavailable"):
         print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
+        for item in report.get("fetch", []):
+            if item.get("action") == "optional-unavailable":
+                notice = _retained_checkout_notice(item.get("detail") or {})
+                if notice:
+                    print(f"- {item.get('ref')}: {notice}", file=sys.stderr)
     return report
+
+
+def _retained_checkout_notice(detail: dict[str, Any]) -> str | None:
+    if detail.get("cleanup") != "preserved-checkout":
+        return None
+    reason = checkout_failure_message(detail.get("phase") or "staging")
+    dest = detail.get("dest")
+    return f"{reason}. Keine Bereinigung." + (f" Fundort: {dest}" if dest else "")
 
 
 def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
@@ -179,8 +192,12 @@ def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
         blocked = (report.get("preflight") or {}).get("blocking_required_components") or []
         reasons = {item["ref"]: item["reason"] for item in blocked}
         for item in [*report["fetch"], *report["activate"]]:
+            detail = item.get("detail") or {}
+            notice = _retained_checkout_notice(detail)
             if item.get("action") == "failed":
-                reasons[item.get("ref")] = (item.get("detail") or {}).get("error") or "failed"
+                reasons[item.get("ref")] = notice or detail.get("error") or "failed"
+            elif item.get("action") == "optional-unavailable" and notice:
+                reasons[item.get("ref")] = notice
     except (ValueError, KeyError, TypeError, AttributeError):
         reasons = {}
     if reasons:
