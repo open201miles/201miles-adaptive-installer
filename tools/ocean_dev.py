@@ -72,7 +72,10 @@ from bach_catalog_handoff import (  # noqa: E402
     parse_catalog,
     read_catalog_bytes,
 )
-from fetch_place import FetchError, FetchOutcome, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
+from fetch_place import (  # noqa: E402
+    FetchError, FetchOutcome, _unredirected_directory_identity, force_rmtree, place_gui_release,
+    plan_and_fetch, preserves_checkout,
+)
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
 from repository_renames import canonical_provider_url  # noqa: E402
@@ -638,12 +641,39 @@ def _stage_sources(
     pending = {item.ref: item for item in prospective if item.action == "planned" and "sha" in item.detail}
     if not pending:
         return {}
-    stage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ocean-fetch-"))).resolve()
+    # A TemporaryDirectory finalizer would also remove retained checkouts.
+    stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-")).resolve()
+    try:
+        identity = _unredirected_directory_identity(stage)
+        if not identity or not identity[1]:
+            raise FetchError("unknown staging identity")
+    except (OSError, FetchError):
+        for plan in pending.values():
+            plan.action = "failed"
+            plan.detail["error"] = "staging identity unavailable"
+        return {}
     selected = [deepcopy(c) for c in components if c.ref in pending]
     optional = {c.ref for c in selected if c.requirement == "optional"}
     staged = {item.ref: item for item in plan_and_fetch(selected, catalog, stage, apply=True)}
+
+    def cleanup_owned_stage() -> None:
+        try:
+            if _unredirected_directory_identity(stage) != identity:
+                return
+            for result in staged.values():
+                if result.action == "fetched":
+                    expected = result.created_identity
+                    if (not expected or not expected[1]
+                            or _unredirected_directory_identity(Path(result.detail["dest"])) != expected):
+                        return
+        except (OSError, FetchError):
+            return
+        force_rmtree(stage)
+
+    if staged.keys() == pending.keys() and not any(preserves_checkout(o) for o in staged.values()):
+        stack.callback(cleanup_owned_stage)
     for ref, plan in pending.items():
-        result = staged[ref]
+        result = staged.get(ref) or FetchOutcome(ref, "failed", {"error": "missing staged module"})
         if result.action != "fetched":
             # Only a missing optional fetch may be skipped. A failed
             # identity check or an unsafe destination still aborts the transaction.
@@ -813,7 +843,16 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     try:
         # Direct CLI calls without source pins must also resolve, stage and
         # place against the same snapshot, even if the file changes.
-        catalog_bytes = sys.stdin.buffer.read() if args.catalog_stdin else read_catalog_bytes(args.modules_catalog)
+        missing_catalog = None
+        try:
+            catalog_bytes = sys.stdin.buffer.read() if args.catalog_stdin else read_catalog_bytes(args.modules_catalog)
+        except CatalogHandoffError as exc:
+            if args.source_pins is not None or not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+            # An unpinned skills-only bundle does not consume a module catalog.
+            # Keep the missing snapshot fixed, even if a file appears later.
+            missing_catalog = exc
+            catalog_bytes = None
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
@@ -826,7 +865,7 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
             verified_skills_registry = source_pin_verification.skills_registry
             if args.apply and "modules_catalog" not in source_pin_receipt["recipe"]:
                 emitter(UNPINNED_CATALOG_WARNING, file=sys.stderr)
-        catalog = parse_catalog(catalog_bytes, args.modules_catalog)
+        catalog = {"modules": []} if missing_catalog else parse_catalog(catalog_bytes, args.modules_catalog)
         (
             verifications,
             components,
@@ -839,6 +878,8 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
             verified_skills_registry=verified_skills_registry,
             catalog=catalog,
         )
+        if missing_catalog is not None and any(c.kind == "module" for c in components):
+            raise missing_catalog
     except (OSError, CatalogHandoffError, ResolveError, SourcePinError) as exc:
         emitter(f"ERROR: {exc}", file=sys.stderr)
         return 3

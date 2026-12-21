@@ -268,6 +268,57 @@ class OceanDevIntegrationTests(unittest.TestCase):
         code = main(self._common_args(apply=apply), emitter=output.append)
         return code, json.loads(output[-1])
 
+    def test_only_unpinned_skills_can_apply_without_catalog(self):
+        self.catalog_path = self.root / "missing.json"
+        errors = []
+
+        def capture(message, **kwargs):
+            errors.append(message)
+
+        self.assertEqual(main(self._common_args(apply=True), emitter=capture), 3)
+        self.assertIn(str(self.catalog_path), errors[-1])
+        self.assertFalse(self.workspace.exists())
+        manifest = _bundle("b1", [_component("skill", "decide", "required")])
+        path = self.bundles_root / "manifests/bundles/b1/bundle.v1.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        skeleton = json.loads(self.skeleton.read_text(encoding="utf-8"))
+        skeleton["bundle_refs"][0]["content_hash"] = manifest["content_hash"]
+        self.skeleton.write_text(json.dumps(skeleton), encoding="utf-8")
+        self.assertEqual(main(self._common_args(apply=True) + ["--source-pins", "pins.json"], emitter=capture), 3)
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(self._run_report(apply=False)[0], 0)
+        self.assertEqual(self._run_report()[0], 0)
+        self.assertTrue(list(self.workspace.rglob("SKILL.md")))
+
+    def test_shared_stage_cleanup_needs_known_unchanged_identities(self):
+        from tools import ocean_dev
+
+        comp = SimpleNamespace(ref="module:fixture", requirement="required")
+        for identities, allowed in (([(1, 0)], False), ([(1, 1), (1, 2)], False),
+                                    ([(1, 1), (1, 1), (1, 3)], False), ([(1, 1), (1, 1), (1, 2)], True)):
+            plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
+            result = fetch_place.FetchOutcome(comp.ref, "fetched", {"dest": "fixture"}, created_identity=(1, 2))
+            with mock.patch.object(ocean_dev.tempfile, "mkdtemp", return_value=str(self.root)), \
+                    mock.patch.object(ocean_dev, "_unredirected_directory_identity", side_effect=identities), \
+                    mock.patch.object(ocean_dev, "force_rmtree") as cleanup, \
+                    mock.patch.object(ocean_dev, "plan_and_fetch", return_value=[result]), \
+                    ocean_dev.ExitStack() as stack:
+                ocean_dev._stage_sources(stack, [comp], {}, [plan])
+            self.assertEqual(cleanup.called, allowed)
+
+    def test_retained_provider_protects_shared_stage(self):
+        from tools import ocean_dev
+
+        comp = SimpleNamespace(ref="module:fixture", requirement="required")
+        plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
+        retained = fetch_place.FetchOutcome(comp.ref, "failed", {"cleanup": "preserved-checkout"})
+        with mock.patch.object(ocean_dev, "force_rmtree") as cleanup, \
+                mock.patch.object(ocean_dev, "plan_and_fetch", return_value=[retained]), \
+                ocean_dev.ExitStack() as stack:
+            ocean_dev._stage_sources(stack, [comp], {}, [plan])
+        cleanup.assert_not_called()
+        self.assertEqual(plan.action, "failed")
+
     def test_direct_apply_uses_one_catalog_and_blocks_incomplete_placement(self):
         from tools import ocean_dev
 

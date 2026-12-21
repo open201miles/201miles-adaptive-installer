@@ -1265,6 +1265,46 @@ def test_remove_preserves_changed_fetch_head(fixture, capsys):
     assert fetch_head.is_file()
 
 
+@pytest.mark.parametrize("failure", ["unknown", "changed", "rejected"])
+def test_failed_provider_proof_protects_real_stage(tmp_path, monkeypatch, failure):
+    from tools import fetch_place
+
+    module_id = "fixture-module"
+    workspace = tmp_path.resolve()
+    target, receipt = module_cli._module_paths(workspace, module_id)
+    pin = "a" * 40
+    repository = "https://example.invalid/fixture"
+    component = SimpleNamespace(ref="module:" + module_id, kind="module", status="unresolved", detail={
+        "catalog_id": module_id, "source_type": "git-repository", "repository": repository,
+        "binding": {"commit": pin, "placement_id": module_id, "repository": repository},
+    })
+    placed = []
+
+    def place(ref, repo, sha, dest, **kwargs):
+        dest.mkdir(parents=True)
+        placed.append(dest)
+        identity = fetch_place._unredirected_directory_identity(dest)
+        if failure == "unknown":
+            identity = None
+        elif failure == "changed":
+            identity = (identity[0], identity[1] + 1)
+        return fetch_place.FetchOutcome(ref, "fetched", created_identity=identity)
+
+    def verify(*args):
+        assert failure == "rejected"
+        raise fetch_place.FetchError("synthetic proof failure")
+
+    monkeypatch.setattr(fetch_place, "_place_checkout", place)
+    monkeypatch.setattr(fetch_place, "verify_bound_provider", verify)
+    monkeypatch.setattr(module_cli, "force_rmtree", lambda path: pytest.fail("staging cleanup attempted"))
+    with pytest.raises(module_cli.ModuleCommandError) as caught:
+        module_cli._install_apply(SimpleNamespace(workspace=workspace), module_id, target, receipt, pin,
+                                  repository, component, {"modules": [{"id": module_id}]})
+    assert caught.value.exit_code == 5 and caught.value.result == "preserved"
+    assert placed[0].is_dir() and str(placed[0].parent.parent) in str(caught.value)
+    assert not target.exists() and not receipt.exists()
+
+
 def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(
     fixture, capsys, monkeypatch,
 ):

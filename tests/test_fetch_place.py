@@ -108,6 +108,7 @@ class PublishedProviderTests(unittest.TestCase):
         result = self.run_placement()
         self.assertEqual(result.action, "failed")
         self.assertIn("retained", result.detail["error"])
+        self.assertEqual(result.detail["cleanup"], "preserved-checkout")
         self.assertEqual(result.detail["phase"], "provider-verification")
         self.assertEqual(self.comp.status, "unresolved")
         self.assertNotIn("local_path", self.comp.detail)

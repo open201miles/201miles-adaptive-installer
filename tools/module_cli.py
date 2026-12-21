@@ -31,6 +31,7 @@ from tools.fetch_place import (
     _safe_catalog_id,
     force_rmtree,
     plan_and_fetch,
+    preserves_checkout,
     resolve_pin_for_module,
     verify_fetched_workspace_module,
 )
@@ -868,7 +869,8 @@ def _install_apply(
     tree_sha256: str | None = None
     git_meta_sha256: str | None = None
     promoted = False
-    preserve_staging = False
+    # Until Fetch/Place returns a usable result, cleanup authority is unknown.
+    preserve_staging = True
     try:
         _check_workspace_locks(workspace)
         outcomes = plan_and_fetch([component], catalog, stage_root, apply=True)
@@ -876,14 +878,7 @@ def _install_apply(
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
             reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
-            preserve_staging = bool(
-                outcome is not None and (
-                    outcome.action in {"skipped-present-in-workspace", "preserved"}
-                    or detail.get("never_overwritten") is True
-                    or detail.get("cleanup") == "preserved-checkout"
-                    or detail.get("preserved") is True
-                )
-            )
+            preserve_staging = outcome is None or preserves_checkout(outcome)
             if preserve_staging:
                 raise ModuleCommandError(
                     f"Fetch/Place hat einen Checkout ausdrücklich erhalten. Fundort: {stage_root}",
@@ -892,20 +887,25 @@ def _install_apply(
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)
         if outcome.detail.get("sha") != pin or outcome.detail.get("head") != pin:
             raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3)
-        _unredirected_directory(stage_target)
+        created = getattr(outcome, "created_identity", None)
+        if not created or not created[1] or _unredirected_directory(stage_target) != created:
+            raise ModuleCommandError(f"Staging-Identität unklar. Fundort: {stage_root}",
+                                     exit_code=5, result="preserved")
         _assert_tree_has_no_reparse_points(stage_target)
         verify_fetched_workspace_module(stage_target, stage_root, module_id, repository, pin)
         tree_sha256 = _tree_sha256(stage_target)
         git_meta_sha256 = _git_meta_sha256(stage_target)
         module_identity = _unredirected_directory(stage_target)
-        if module_identity is None:
-            raise ModuleCommandError("Temporäres Modulverzeichnis ist verschwunden.", exit_code=4)
+        if module_identity != created:
+            raise ModuleCommandError(f"Staging-Identität verändert. Fundort: {stage_root}",
+                                     exit_code=5, result="preserved")
         if target.exists() or target.is_symlink():
             raise ModuleCommandError("Ziel ist während der Installation entstanden; fremde Inhalte bleiben erhalten.",
                                      exit_code=5, result="preserved")
         _check_workspace_locks(workspace)
         # Capture the mkdtemp-owned checkout identity before os.replace; never
         # authorize rollback with an identity observed after promotion.
+        preserve_staging = False
         os.replace(stage_target, target)
         promoted = True
         current_identity = _unredirected_directory(target)
@@ -999,10 +999,12 @@ def _install_apply(
         raise ModuleCommandError(f"Installation fehlgeschlagen: {exc}", exit_code=4) from exc
     finally:
         try:
-            if (not preserve_staging and stage_root.exists()
+            if (not preserve_staging and stage_identity and stage_identity[1] and stage_root.exists()
                     and _unredirected_directory(stage_root) == stage_identity):
                 _check_workspace_locks(workspace)
-                force_rmtree(stage_root)
+                remaining = _unredirected_directory(stage_target, allow_missing=True)
+                if remaining is None or (not promoted and module_identity and remaining == module_identity):
+                    force_rmtree(stage_root)
         except (ModuleCommandError, OSError):
             pass
 

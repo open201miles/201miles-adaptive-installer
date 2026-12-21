@@ -493,6 +493,17 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
     )
 
 
+def preserves_checkout(outcome: FetchOutcome) -> bool:
+    """A retained or pre-existing checkout protects its parent staging tree."""
+    return (
+        outcome.action in {"skipped-present-in-workspace", "preserved", "present-in-workspace",
+                           "present-pinned-provider"}
+        or outcome.detail.get("never_overwritten") is True
+        or outcome.detail.get("cleanup") == "preserved-checkout"
+        or outcome.detail.get("preserved") is True
+    )
+
+
 def _verify_checkout_placement(
     dest: Path, root: Path, catalog_id: str, repository: str, sha: str, expected: tuple[int, int] | None,
 ) -> dict[str, Any]:
@@ -779,6 +790,7 @@ def plan_and_fetch(
                     outcomes.append(FetchOutcome(comp.ref, "failed", {
                         "error": f"Provider verification failed: {exc}. Target retained; inspect {dest} before retrying.",
                         "phase": "provider-verification",
+                        "cleanup": "preserved-checkout",
                         "dest": str(dest),
                     }))
                     continue
