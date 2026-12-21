@@ -36,6 +36,21 @@ def _component(kind: str, name: str, requirement: str = "recommended") -> dict:
     }
 
 
+class ProviderFailureReportTests(unittest.TestCase):
+    def test_retained_provider_diagnostic_does_not_echo_raw_errors(self):
+        from tools.ocean_dev import render_text
+
+        report = render_text({
+            "ring": 1, "apply": True, "host": "synthetic", "skills_dir": "test", "activate": [],
+            "verify": {"bundles_checked": 0, "all_ok": True, "results": []},
+            "fetch": [{"ref": "module:sample", "action": "failed",
+                       "detail": {"phase": "provider-verification", "error": "raw error"}}],
+        })
+        self.assertIn("No cleanup attempted", report)
+        self.assertIn("before retrying", report)
+        self.assertNotIn("raw error", report)
+
+
 class OceanDevIntegrationTests(unittest.TestCase):
     """A ring with one already-present module (nothing to fetch) and one
     not-yet-active skill (something for Activate to genuinely do) -- proves

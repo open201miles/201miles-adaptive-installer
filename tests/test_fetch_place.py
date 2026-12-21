@@ -30,6 +30,7 @@ from unittest import mock
 
 from tools.fetch_place import (
     FetchError,
+    FetchOutcome,
     fetch_module_at_sha,
     force_rmtree,
     is_git_sha,
@@ -49,6 +50,93 @@ def _component(ref: str, status: str, detail: dict) -> SimpleNamespace:
     keeps this test file independent of resolve_bundles' dataclass."""
     kind, name = ref.split(":", 1)
     return SimpleNamespace(ref=ref, kind=kind, status=status, detail=detail)
+
+
+class PublishedProviderTests(unittest.TestCase):
+    """No filesystem setup, Git calls or real cleanup in these race simulations."""
+
+    def start_patch(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def setUp(self):
+        self.workspace = Path("synthetic-workspace")
+        self.target = self.workspace / "modules" / "sample"
+        self.catalog = {"modules": [{"id": "sample"}]}
+        self.exists = self.start_patch(mock.patch.object(Path, "exists", return_value=False))
+        self.start_patch(mock.patch.object(Path, "is_symlink", return_value=False))
+        self.start_patch(mock.patch.object(Path, "resolve", return_value=self.target))
+        self.cleanup = self.start_patch(mock.patch("tools.fetch_place.force_rmtree"))
+        self.place = self.start_patch(mock.patch("tools.fetch_place._place_checkout"))
+        self.place.return_value = FetchOutcome("module:sample", "fetched", created_identity=(1, 2))
+        self.verify = self.start_patch(mock.patch("tools.fetch_place.verify_bound_provider", return_value={}))
+        self.identity = self.start_patch(mock.patch("tools.fetch_place._unredirected_directory_identity",
+                                                     return_value=(1, 2)))
+
+    def run_placement(self):
+        repository = "https://example.invalid/sample.git"
+        self.comp = _component("module:sample", "unresolved", {
+            "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+            "binding": {"commit": VALID_SHA, "placement_id": "sample", "repository": repository,
+                        "provider_verified": False, "required_provides": ["runtime.host"]},
+        })
+        result, = plan_and_fetch([self.comp], self.catalog, self.workspace, apply=True)
+        self.cleanup.assert_not_called()
+        return result
+
+    def assert_blocked(self):
+        result = self.run_placement()
+        self.assertEqual(result.action, "failed")
+        self.assertIn("retained", result.detail["error"])
+        self.assertEqual(result.detail["phase"], "provider-verification")
+        self.assertEqual(self.comp.status, "unresolved")
+        self.assertNotIn("local_path", self.comp.detail)
+        self.assertFalse(self.comp.detail["binding"]["provider_verified"])
+
+    def test_failed_proof_never_removes_published_directory(self):
+        self.verify.side_effect = FetchError("wrong HEAD")
+        self.assert_blocked()
+        self.verify.assert_called_once()
+
+    def test_changed_or_unreadable_before_verification(self):
+        for observed in [(1, 3), PermissionError("unreadable"), FetchError("redirected")]:
+            with self.subTest(observed=observed):
+                self.identity.side_effect = [observed]
+                self.assert_blocked()
+        self.verify.assert_not_called()
+
+    def test_missing_creation_identity(self):
+        self.place.return_value.created_identity = None
+        self.assert_blocked()
+        self.verify.assert_not_called()
+
+    def test_changed_or_unreadable_after_proof(self):
+        for observed in [(1, 3), FileNotFoundError("gone")]:
+            with self.subTest(observed=observed):
+                self.identity.side_effect = [(1, 2), observed]
+                self.assert_blocked()
+
+    def test_retry_changed_during_verification(self):
+        self.exists.return_value = True
+        self.identity.side_effect = [(1, 2), (1, 2), (1, 3)]
+        result = self.run_placement()
+        self.assertEqual(result.action, "failed")
+        self.assertEqual(result.detail["phase"], "provider-verification")
+        self.assertFalse(self.comp.detail["binding"]["provider_verified"])
+        self.place.assert_not_called()
+
+    def test_success(self):
+        self.assertEqual(self.run_placement().action, "fetched")
+        self.assertTrue(self.comp.detail["binding"]["provider_verified"])
+        self.assertEqual(self.comp.status, "resolved")
+
+    def test_retry_reverifies_retained_directory_without_placement(self):
+        self.exists.return_value = True
+        self.verify.side_effect = [FetchError("wrong HEAD"), {}]
+        self.assertEqual(self.run_placement().action, "failed")
+        self.assertEqual(self.run_placement().action, "present-pinned-provider")
+        self.place.assert_not_called()
+        self.assertEqual(self.verify.call_count, 2)
 
 
 class IsGitShaTests(unittest.TestCase):

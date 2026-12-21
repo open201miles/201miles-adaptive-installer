@@ -649,6 +649,20 @@ def _place_checkout(
                         created_identity=identity)
 
 
+def _verify_provider_placement(
+    dest: Path, binding: dict[str, Any], expected: tuple[int, int] | None,
+) -> dict[str, Any]:
+    """Accept proof only for the same directory throughout verification."""
+    if expected is None or not expected[1]:
+        raise FetchError("provider directory identity unavailable")
+    if _unredirected_directory_identity(dest) != expected:
+        raise FetchError("provider directory changed before verification")
+    proof = verify_bound_provider(dest, binding)
+    if _unredirected_directory_identity(dest) != expected:
+        raise FetchError("provider directory changed during verification")
+    return proof
+
+
 def plan_and_fetch(
     components: list[Any], catalog_path: Path | dict[str, Any], workspace: Path, *, apply: bool,
     prepared: dict[str, FetchOutcome] | None = None,
@@ -745,12 +759,14 @@ def plan_and_fetch(
             dest = dest_root / placement_id
             if dest.exists() or dest.is_symlink():
                 try:
-                    proof = verify_bound_provider(dest, binding)
-                except FetchError as exc:
+                    identity = _unredirected_directory_identity(dest)
+                    proof = _verify_provider_placement(dest, binding, identity)
+                except (FetchError, OSError) as exc:
                     outcomes.append(FetchOutcome(
                         comp.ref,
                         "failed",
-                        {"error": str(exc), "dest": str(dest), "never_overwritten": True},
+                        {"error": str(exc), "dest": str(dest), "never_overwritten": True,
+                         "phase": "provider-verification"},
                     ))
                     continue
                 binding["provider_verified"] = True
@@ -785,13 +801,15 @@ def plan_and_fetch(
             })
             if apply:
                 try:
-                    proof = verify_bound_provider(dest, binding)
-                except FetchError as exc:
-                    try:
-                        force_rmtree(dest)
-                    except OSError as cleanup_exc:
-                        exc = FetchError(f"{exc}; cleanup failed: {cleanup_exc}")
-                    outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc)}))
+                    proof = _verify_provider_placement(dest, binding, outcome.created_identity)
+                except (FetchError, OSError) as exc:
+                    # Even a successful identity check cannot protect a later path-based
+                    # removal from a concurrent replacement. Never clean up after publication.
+                    outcomes.append(FetchOutcome(comp.ref, "failed", {
+                        "error": f"Provider verification failed: {exc}. Target retained; inspect {dest} before retrying.",
+                        "phase": "provider-verification",
+                        "dest": str(dest),
+                    }))
                     continue
                 binding["provider_verified"] = True
                 binding["verification"] = proof

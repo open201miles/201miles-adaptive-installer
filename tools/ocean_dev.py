@@ -612,6 +612,8 @@ def render_text(report: dict[str, Any]) -> str:
     lines.append(f"Fetch+Place ({len(report['fetch'])} module component(s)):")
     for o in report["fetch"]:
         reason = o["detail"].get("reason") if o["action"] == "skipped-present-in-workspace" else None
+        if o["action"] == "failed" and o["detail"].get("phase") == "provider-verification":
+            reason = "Provider verification failed. No cleanup attempted. Check the target folder before retrying."
         lines.append(f"  [{o['action']:>26}] {o['ref']}" + (f" — {reason}" if reason else ""))
     lines.append("")
     lines.append(f"Activate ({len(report['activate'])} skill component(s)), host={report['host']}, target={report['skills_dir']}:")
