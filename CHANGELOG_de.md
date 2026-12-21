@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean module install` und `remove` prüfen `--expect-commit` in der Vorschau und bei der Ausführung unter der Schreibsperre. Bei einem abweichenden Commit bricht der Vorgang mit Exit-Code 10 vor jeder Moduländerung ab.
+
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.
 
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten

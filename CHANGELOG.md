@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean module install` and `remove` accept `--expect-commit` in preview and check it again under the write lock on apply. Exit code 10 reports a commit mismatch before any module changes.
+
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
 
 ### Changed: the `marker` recipe brings notes, roles, schedules and working agents

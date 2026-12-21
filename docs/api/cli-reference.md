@@ -2,7 +2,7 @@
 
 - **Hauptbefehle:** `20`
 - **Unterbefehle:** `18`
-- **Manifest-SHA256:** `c5bdf9798d14ee0ecfb843bb058ca26d74d812174bdef058afe0b6d56e28d884`
+- **Manifest-SHA256:** `a5e37aea564a3210501b86be4f15cbef345ac86e3b25260abb53a9fb8acf08d6`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -39,8 +39,8 @@
 | `ocean agents stop` | Agenten oder Worker stoppen | `agent_id` | — | `--json`, `--url`, `--token`, `--workspace` |
 | `ocean authority check` | Prüft ob eine Aktion durch Auftrag, Zitat oder Hard-Gate gedeckt ist | — | `--action-class` | `--irreversible`, `--target-locked`, `--authority-ref`, `--goal-id`, `--goal-quote`, `--follows-from-goal/--no-follows-from-goal`, `--new-tradeoff/--no-new-tradeoff`, `--strict-followup`, `--source-id`, `--quote`, `--source-text-file`, `--decision-id`, `--has-hard-gate`, `--json` |
 | `ocean authority feedback` | Nachbetrachtung einer Rückfrage oder Aktion klassifizieren (error_authority_desert / error_overreach) | — | `--action-class` | `--prompted-user`, `--intent-in-context`, `--exceeded-intent`, `--json` |
-| `ocean module install` | gepinnte Katalog-ID vorschauen oder installieren | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--apply`, `--json` |
-| `ocean module remove` | Receipt-eigenes Modul vorschauen oder entfernen | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--apply`, `--json` |
+| `ocean module install` | gepinnte Katalog-ID vorschauen oder installieren | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--expect-commit`, `--apply`, `--json` |
+| `ocean module remove` | Receipt-eigenes Modul vorschauen oder entfernen | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--expect-commit`, `--apply`, `--json` |
 | `ocean sessions list` | Session-Snapshots auflisten | — | — | `--agent`, `--source`, `--problems`, `--limit`, `--json`, `--url`, `--token`, `--workspace` |
 | `ocean sessions resume` | Session an Hintergrundworker übergeben | `snapshot_id` | `--worker` | `--prompt`, `--json`, `--url`, `--token`, `--workspace` |
 | `ocean sessions show` | Session-Transkript ausgeben | `snapshot_id` | — | `--tools`, `--json`, `--url`, `--token`, `--workspace` |

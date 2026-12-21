@@ -408,15 +408,20 @@ def resolve_module(
     component: ResolvedComponent,
     catalog_path: Path,
     component_bindings: dict[str, Any] | None = None,
+    *,
+    catalog_entry: dict[str, Any] | None = None,
 ) -> None:
     binding = (component_bindings or {}).get("bindings", {}).get(component.ref)
     module_id = binding["catalog_id"] if binding else component.ref.split(":", 1)[1]
-    if not catalog_path.is_file():
-        component.status = "unresolved"
-        component.detail = {"reason": f"modules.catalog.json not found at {catalog_path}"}
-        return
-    catalog = read_json(catalog_path)
-    modules = {m["id"]: m for m in catalog.get("modules", [])}
+    if catalog_entry is None:
+        if not catalog_path.is_file():
+            component.status = "unresolved"
+            component.detail = {"reason": f"modules.catalog.json not found at {catalog_path}"}
+            return
+        catalog = read_json(catalog_path)
+        modules = {m["id"]: m for m in catalog.get("modules", [])}
+    else:
+        modules = {catalog_entry["id"]: catalog_entry}
     match = modules.get(module_id)
     if match is None and binding is None:
         ci_matches = [m for mid, m in modules.items() if mid.casefold() == module_id.casefold()]

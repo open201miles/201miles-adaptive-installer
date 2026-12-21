@@ -187,18 +187,21 @@ sequenceDiagram
 
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
 
-Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`; das gespeicherte Ownership-Receipt hat die getrennte Kennung `ellmos.open-ocean.module-install-receipt.v1`.
+Mit `--expect-commit <commit>` bindest du beide Befehle an einen bestätigten Commit aus genau 40 kleingeschriebenen Hexadezimalzeichen. Die Vorschau prüft beim Installieren den aufgelösten Quell-Pin und beim Entfernen den Pin aus dem Workspace-Receipt. Mit `--apply` wiederholt der Installer die Prüfung unter der Schreibsperre, bevor er das Modul oder sein Receipt ändert.
+
+Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`. Das gespeicherte Ownership-Receipt hat die eigene Kennung `ellmos.open-ocean.module-install-receipt.v1`.
 
 | JSON-Feld | Bedeutung |
 |---|---|
-| `schema`, `module`, `pin`, `source` | CLI-Schema, Katalog-ID, erwarteter Commit und Repository; `source` steht in der Vorschau und bei Apply-No-ops. |
+| `schema`, `module`, `pin`, `source` | CLI-Schema, Katalog-ID, Pin der Aktion und Repository. |
+| `expected_commit` | Geprüfter Commit bei Erfolg oder `null`, wenn die Option fehlt. Bei Exit-Code 10 enthält das Feld den angeforderten Commit und `actual_commit` den ermittelten Commit (`null`, wenn kein gültiges Receipt zum Entfernen vorliegt). |
 | `target`, `action`, `result`, `receipt_path` | Kanonische Workspace-Pfade und Ergebnis der Aktion. |
 | `env_required`, `env_hint`, `changes`, `foreign_content`, `message`, `quarantine_path` | Umgebungshinweis, geplante/ausgeführte Änderungen, Erhaltungsgrund und Diagnose. |
 
 | Exit | `result` | Bedeutung |
 |---:|---|---|
 | 0 | `planned`, `noop`, `installed`, `removed` | Vorschau, No-op oder abgeschlossene Aktion. |
-| 2 | `failed` | Ungültige oder unbekannte Katalog-ID. |
+| 2 | `failed` | Ungültige Argumente oder unbekannte Katalog-ID. |
 | 3 | `failed` | Quellen, Bindings oder Pin ungültig; lokale `resolved_source`-Einträge werden derzeit abgelehnt. |
 | 4 | `failed` | Fetch oder sonstiger Vorgangsfehler. |
 | 5 | `preserved` | Fremde Inhalte oder lokale Git-Daten bleiben erhalten. |
@@ -206,6 +209,7 @@ Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`; das gespeicher
 | 7 | `failed` | Sicherheitsprüfung des Workspace- oder Modulpfads fehlgeschlagen. |
 | 8 | `preserved` | Entfernen/Rollback konnte nicht sicher abgeschlossen werden; `quarantine_path` oder `message` prüfen. |
 | 9 | `pending` | Ein Entfernen hat ein Zwischen-Receipt; vor einem erneuten Versuch `quarantine_path` prüfen. |
+| 10 | `failed` | Der erwartete Commit konnte nicht bestätigt werden. Der Vorgang ändert keine Moduldaten. |
 
 Mit `--json` liefern Parserfehler in `module install` und `module remove` ebenfalls das CLI-JSON-Schema und Exit-Code 2.
 
