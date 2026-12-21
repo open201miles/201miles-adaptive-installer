@@ -49,6 +49,7 @@ CLI_SCHEMA = "ellmos.open-ocean.module-command.v1"
 RECEIPT_SCHEMA = "ellmos.open-ocean.module-install-receipt.v1"
 RECEIPT_DIRNAME = ".ocean-module-receipts"
 PENDING_EXIT_CODE = 9
+COMMIT_MISMATCH_EXIT_CODE = 10
 _REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 
@@ -1001,6 +1002,7 @@ def _remove_apply(
 def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
     module_id = args.catalog_id
     action = args.module_action
+    expected_commit = getattr(args, "expect_commit", None)
     workspace: Path | None = None
     safe_target_id = module_id if _safe_catalog_id(module_id) else "__invalid_catalog_id__"
     target: Path | None = None
@@ -1039,6 +1041,19 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
         def run_prepared(receipt: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
             assert target is not None and receipt_path is not None and workspace is not None
             assert pin is not None and repository is not None
+            if expected_commit is not None:
+                actual_commit = pin
+                actual_repository = repository
+                if action == "remove":
+                    actual_commit = receipt["pin"]["value"] if receipt is not None else None
+                    actual_repository = receipt["repository"] if receipt is not None else None
+                if actual_commit != expected_commit:
+                    report = _report(
+                        module_id, action, target, receipt_path, pin=actual_commit, repository=actual_repository,
+                        message="Der tatsächliche Modul-Commit stimmt nicht mit dem erwarteten Commit überein.",
+                    )
+                    report.update(expected_commit=expected_commit, actual_commit=actual_commit)
+                    return report, COMMIT_MISMATCH_EXIT_CODE
             if receipt is not None and receipt.get("result") == "removing":
                 return _report(
                     module_id,
@@ -1091,16 +1106,19 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
                 _check_workspace_locks(workspace)
                 receipt = prepare()
                 _check_workspace_locks(workspace)
-                return run_prepared(receipt)
-
-        # Preview observes both lock mechanisms without creating or changing files.
-        _assert_resolved_workspace(workspace)
-        _check_workspace_locks(workspace)
-        _check_start_lock_readonly(workspace)
-        receipt = prepare()
-        _check_workspace_locks(workspace)
-        _check_start_lock_readonly(workspace)
-        return run_prepared(receipt)
+                report, code = run_prepared(receipt)
+        else:
+            # Preview observes both lock mechanisms without creating or changing files.
+            _assert_resolved_workspace(workspace)
+            _check_workspace_locks(workspace)
+            _check_start_lock_readonly(workspace)
+            receipt = prepare()
+            _check_workspace_locks(workspace)
+            _check_start_lock_readonly(workspace)
+            report, code = run_prepared(receipt)
+        if code == 0:
+            report["expected_commit"] = expected_commit
+        return report, code
     except ModuleCommandError as exc:
         return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result=exc.result,
                        message=str(exc), foreign_content=exc.result == "preserved",

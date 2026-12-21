@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -227,7 +228,8 @@ def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
     code, report = _invoke_json(fixture, capsys)
 
     assert code == 0
-    assert set(report) == REQUIRED_JSON_FIELDS
+    assert set(report) == REQUIRED_JSON_FIELDS | {"expected_commit"}
+    assert report["expected_commit"] is None
     assert report["schema"] == module_cli.CLI_SCHEMA
     assert report["module"] == {"id": "fixture-module"}
     assert report["pin"] == {"kind": "git-commit", "value": fixture["module_pin"]}
@@ -242,13 +244,18 @@ def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
 
 
 def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
-    code, report = _invoke_json(fixture, capsys, apply=True)
+    pin = fixture["module_pin"]
+    preview_code, preview = _invoke_json(fixture, capsys, expect_commit=pin)
+    assert preview_code == 0
+    assert preview["expected_commit"] == pin
+    code, report = _invoke_json(fixture, capsys, apply=True, expect_commit=pin)
 
     target = Path(report["target"])
     receipt_path = Path(report["receipt_path"])
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     assert code == 0
     assert report["result"] == "installed"
+    assert report["expected_commit"] == pin
     assert target.is_dir()
     assert _git(target, "rev-parse", "HEAD") == fixture["module_pin"]
     assert receipt["module_id"] == "fixture-module"
@@ -259,6 +266,28 @@ def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
     assert report["env_required"] is True
     assert report["env_hint"] == "ocean env --apply"
     assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_install_expected_commit_mismatch_leaves_workspace_unchanged(fixture, capsys, apply):
+    workspace = Path(fixture["workspace"])
+    journal = workspace / ".mile201-updates" / ".desktop-update-transaction.json"
+    journal.parent.mkdir()
+    journal.write_bytes(b"existing journal")
+    expected = "0" * 40
+
+    code, report = _invoke_json(fixture, capsys, apply=apply, expect_commit=expected)
+
+    assert code == 10
+    assert set(report) == REQUIRED_JSON_FIELDS | {"expected_commit", "actual_commit"}
+    assert report["result"] == "failed"
+    assert report["expected_commit"] == expected
+    assert report["actual_commit"] == fixture["module_pin"]
+    assert report["changes"] == []
+    assert not (workspace / "modules").exists()
+    assert not (workspace / module_cli.RECEIPT_DIRNAME).exists()
+    assert journal.read_bytes() == b"existing journal"
+    module_cli._check_start_lock_readonly(workspace)
 
 
 def test_unknown_catalog_id_is_rejected(fixture, capsys):
@@ -460,13 +489,67 @@ def test_resolved_source_is_rejected_consistently_in_preview_and_apply(fixture, 
 def test_remove_deletes_only_receipt_owned_module(fixture, capsys):
     installed_code, installed = _invoke_json(fixture, capsys, apply=True)
     assert installed_code == 0
-    code, report = _invoke_json(fixture, capsys, "remove", apply=True)
+    pin = installed["pin"]["value"]
+    preview_code, preview = _invoke_json(fixture, capsys, "remove", expect_commit=pin)
+    assert preview_code == 0
+    assert preview["expected_commit"] == pin
+    code, report = _invoke_json(fixture, capsys, "remove", apply=True, expect_commit=pin)
 
     assert code == 0
     assert report["result"] == "removed"
+    assert report["expected_commit"] == pin
     assert not Path(report["target"]).exists()
     receipt = json.loads(Path(report["receipt_path"]).read_text(encoding="utf-8"))
     assert receipt["result"] == "removed"
+
+
+def test_remove_expected_commit_rechecks_receipt_under_write_lock(fixture, capsys, monkeypatch):
+    code, installed = _invoke_json(fixture, capsys, apply=True)
+    assert code == 0
+    workspace = Path(fixture["workspace"])
+    target = Path(installed["target"])
+    receipt_path = Path(installed["receipt_path"])
+    pin = installed["pin"]["value"]
+    code, preview = _invoke_json(fixture, capsys, "remove", expect_commit=pin)
+    assert code == 0
+    assert preview["expected_commit"] == pin
+    tree_hash = module_cli._tree_sha256(target)
+
+    replacement_pin = "0" * 40
+    replacement = json.loads(receipt_path.read_text(encoding="utf-8"))
+    replacement["pin"]["value"] = replacement_pin
+    replacement["content_hash"] = canonical_hash(replacement)
+    replacement_bytes = json.dumps(replacement).encode("utf-8")
+    journal = workspace / ".mile201-updates" / ".desktop-update-transaction.json"
+    journal.parent.mkdir()
+    journal.write_bytes(b"existing journal")
+
+    write_lock = module_cli._module_write_lock
+
+    @contextmanager
+    def replace_before_lock(lock_workspace):
+        receipt_path.write_bytes(replacement_bytes)
+        with write_lock(lock_workspace):
+            yield
+
+    monkeypatch.setattr(module_cli, "_module_write_lock", replace_before_lock)
+    code, report = _invoke_json(fixture, capsys, "remove", apply=True, expect_commit=pin)
+
+    assert code == 10
+    assert report["result"] == "failed"
+    assert report["expected_commit"] == pin
+    assert report["actual_commit"] == replacement_pin
+    assert report["pin"]["value"] == replacement_pin
+    assert report["changes"] == []
+    assert module_cli._tree_sha256(target) == tree_hash
+    assert receipt_path.read_bytes() == replacement_bytes
+    assert journal.read_bytes() == b"existing journal"
+    assert not list(target.parent.glob(".ocean-module-remove-*"))
+    module_cli._check_start_lock_readonly(workspace)
+
+    code, preview = _invoke_json(fixture, capsys, "remove", expect_commit=pin)
+    assert code == 10
+    assert preview == report
 
 
 def test_remove_preserves_module_with_foreign_changes(fixture, capsys):
@@ -821,3 +904,15 @@ def test_module_parser_error_with_json_returns_command_receipt(capsys):
     assert report["result"] == "failed"
     assert report["message"].startswith("Argumente ungültig:")
     assert output.err == ""
+
+
+@pytest.mark.parametrize("action", ["install", "remove"])
+@pytest.mark.parametrize("value", ["a" * 39, "A" * 40, "g" * 40, "a" * 40 + "\n"])
+def test_invalid_expected_commit_is_rejected_by_parser(action, value, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        ocean.main(["module", action, "fixture-module", "--json", "--expect-commit", value])
+
+    assert exc_info.value.code == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["result"] == "failed"
+    assert "--expect-commit" in report["message"]

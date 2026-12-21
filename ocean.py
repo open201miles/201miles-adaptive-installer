@@ -8,6 +8,7 @@ import getpass
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -71,6 +72,12 @@ class _ModuleCommandArgumentParser(argparse.ArgumentParser):
         }
         print(json.dumps(report, indent=2, ensure_ascii=False))
         self.exit(2)
+
+
+def _parse_expected_commit(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise argparse.ArgumentTypeError("Commit muss aus 40 kleingeschriebenen Hexadezimalzeichen bestehen.")
+    return value
 
 
 def _configure_utf8_output() -> None:
@@ -229,6 +236,10 @@ def build_parser() -> argparse.ArgumentParser:
             help="Skills Registry zur vollständigen Source-Pin-Prüfung",
         )
         module_action.add_argument("--workspace", type=Path, required=True)
+        module_action.add_argument(
+            "--expect-commit", type=_parse_expected_commit, metavar="COMMIT",
+            help="Vorgang nur mit diesem Commit ausführen (40 kleingeschriebene Hexadezimalzeichen)",
+        )
         module_action.add_argument("--apply", action="store_true", help="Änderung wirklich anwenden")
         module_action.add_argument("--json", action="store_true", help="stabile JSON-Quittung ausgeben")
     start = commands.add_parser(

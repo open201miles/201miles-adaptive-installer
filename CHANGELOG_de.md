@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean module install` und `remove` prüfen `--expect-commit` in der Vorschau und bei der Ausführung unter der Schreibsperre. Bei einem abweichenden Commit bricht der Vorgang mit Exit-Code 10 vor jeder Moduländerung ab.
+
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
 
 - Die Quellbindung und beide READMEs nennen den Rezept-Commit `9ed3417` mit seinem neuen Python-Lock und Version 0.2.45 der gemeinsamen GUI. Ein neuer `marker`-Arbeitsordner bekommt damit die Notizseite, die Rollen seiner Module, Agenten, die Aufgaben bearbeiten und sich Merksätze notieren, und Zeitpläne, die diese Agenten starten.
