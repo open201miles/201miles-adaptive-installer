@@ -215,8 +215,8 @@ The JSON command result uses `ellmos.open-ocean.module-command.v1`. Its persiste
 | 0 | `planned`, `noop`, `installed`, `removed` | Preview, no-op or completed operation. |
 | 2 | `failed` | Invalid arguments or unknown catalog ID. |
 | 3 | `failed` | Source, binding or pin validation failed; local `resolved_source` entries are currently unsupported. |
-| 4 | `failed` | Fetch or other operation failed. |
-| 5 | `preserved` | Foreign content or local Git state was retained. |
+| 4 | `failed` | An operation failed without a reported preservation decision. |
+| 5 | `preserved` | A failed fetch or verification left a checkout for inspection, or foreign content or local Git state was retained. Check `message` for the location. |
 | 6 | `blocked` | A workspace lock or active lifecycle start lock was found. |
 | 7 | `failed` | Workspace or module path safety check failed. |
 | 8 | `preserved` | Removal/rollback could not safely finish; inspect `quarantine_path` or `message`. |

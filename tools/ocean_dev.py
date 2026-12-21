@@ -699,6 +699,8 @@ def _stage_sources(
             if not shutil.rmtree.avoids_symlink_attacks:
                 _check_stage_entries(stage)
             for result in staged.values():
+                if preserves_checkout(result):
+                    return
                 if result.action == "fetched":
                     expected = result.created_identity
                     if (not expected or not expected[1]

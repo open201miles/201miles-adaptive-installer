@@ -54,7 +54,9 @@ def _stage(
     candidate = stage / "workspace"
     (stage / "profile").mkdir()
     transaction, _catalog, _digest = lifecycle._run_transaction_with_catalog_capture(
-        modules_catalog=modules_catalog, transaction_options={**options, "workspace": candidate, "apply": True},
+        modules_catalog=modules_catalog, transaction_options={
+            **options, "workspace": candidate, "apply": True, "update_guard": stage / ".checkout-pending",
+        },
     )
     plan = lifecycle.lifecycle_plan(transaction)
     lifecycle._assert_composition_complete(plan, candidate)
@@ -160,6 +162,16 @@ def _update(
 
     # Left behind by a kill before the journal existed. A backup with items is a replaced version nobody could archive.
     for leftover in [*workspace.parent.glob(prefix + "*"), *profile.glob(".update-backup-*")]:
+        # The child may have left an unverified checkout. Never rely on
+        # successfully writing a retention notice after the failure.
+        try:
+            (leftover / ".checkout-pending").lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue
+        else:
+            continue
         if not any(leftover.glob("item-*")):
             promotion.discard(leftover)
     bridge = lifecycle._read_json(workspace / "ocean.gui-bridge.json", missing={})
@@ -172,6 +184,7 @@ def _update(
             ensure_env(workspace, apply=True, **environment)
 
     stage = Path(tempfile.mkdtemp(prefix=prefix, dir=workspace.parent))
+    preserve_stage = False
     try:
         candidate, plan = _stage(
             stage, modules_catalog=modules_catalog, options=options, launch=launch, previous_bridge=bridge,
@@ -206,6 +219,9 @@ def _update(
             raise
         status = "rolled-back" if result.get("update_rolled_back") else "updated"
         return {**result, "status": status, "changed": difference}
+    except lifecycle.LifecycleError as exc:
+        preserve_stage = exc.preserve_workspace
+        raise
     finally:
-        if stage.exists() and not journal.exists():
+        if not preserve_stage and stage.exists() and not journal.exists():
             promotion.discard(stage)

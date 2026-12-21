@@ -567,12 +567,26 @@ def _publish_exclusive(source: Path, dest: Path) -> None:
         raise OSError(code, os.strerror(code), str(dest))
 
 
-def _copy_exclusive(source: Path, dest: Path, *, checkout: bool) -> tuple[int, int]:
+def _check_prepared_source(source: Path, expected: tuple[int, int] | None) -> None:
+    try:
+        if expected and expected[1] and _unredirected_directory_identity(source) == expected:
+            return
+    except (OSError, FetchError):
+        pass
+    raise _CheckoutFailure("prepared-identity")
+
+
+def _copy_exclusive(source: Path, dest: Path, *, checkout: bool,
+                    source_identity: tuple[int, int] | None = None) -> tuple[int, int]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     _unredirected_directory_identity(dest.parent)
     with tempfile.TemporaryDirectory(prefix=".place-", dir=dest.parent) as stage:
         candidate = Path(stage) / "module"
+        if checkout:
+            _check_prepared_source(source, source_identity)
         shutil.copytree(source, candidate, symlinks=checkout, ignore=None if checkout else _PLACE_IGNORE)
+        if checkout:
+            _check_prepared_source(source, source_identity)
         identity = _unredirected_directory_identity(candidate)
         _publish_exclusive(candidate, dest)
         return identity
@@ -653,13 +667,26 @@ def _place_checkout(
     # change of pin, catalog or target. Both callers reverify the final copy.
     checkout = prepared.get(ref)
     if (not apply or checkout is None or checkout.action != "fetched"
-            or checkout.detail["sha"] != sha or checkout.detail["repository"] != repository):
-        raise FetchError("source differs from the verified fetch plan")
+            or checkout.detail.get("sha") != sha or checkout.detail.get("repository") != repository
+            or not checkout.detail.get("dest")):
+        return FetchOutcome(ref, "failed", {"phase": "prepared-plan", "error": "source differs from the verified fetch plan"})
     source = Path(checkout.detail["dest"])
     try:
-        identity = _copy_exclusive(source, dest, checkout=True)
-    except OSError as exc:
-        raise FetchError(f"cannot place staged checkout: {exc}") from exc
+        _check_prepared_source(source, checkout.created_identity)
+        identity = _copy_exclusive(source, dest, checkout=True, source_identity=checkout.created_identity)
+    except _CheckoutFailure as exc:
+        checkout.detail["cleanup"] = "preserved-checkout"
+        return _checkout_failure(ref, source, exc)
+    except (OSError, FetchError):
+        # A failed copy has no destination. A competing placement, however,
+        # must be protected even when the publication itself was refused.
+        try:
+            dest.lstat()
+        except FileNotFoundError:
+            return FetchOutcome(ref, "failed", {"phase": "placement", "error": "cannot place staged checkout"})
+        except OSError:
+            pass
+        return _checkout_failure(ref, dest, _CheckoutFailure("placement"))
     return FetchOutcome(ref, "fetched", {"repository": repository, "sha": sha, "dest": str(dest), "head": sha},
                         created_identity=identity)
 
@@ -813,7 +840,7 @@ def plan_and_fetch(
                 "pin_source": "component-binding",
                 "required_provides": list(binding.get("required_provides") or []),
             })
-            if apply:
+            if apply and outcome.action == "fetched":
                 try:
                     proof = _verify_provider_placement(dest, binding, outcome.created_identity)
                 except (FetchError, OSError) as exc:

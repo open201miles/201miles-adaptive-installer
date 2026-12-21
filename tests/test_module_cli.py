@@ -558,6 +558,7 @@ def test_failed_checkout_reaches_lifecycle_caller(monkeypatch, command, phase):
     monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: None)
     monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *_: None)
     monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda *_: b'{"modules":[]}')
+    monkeypatch.setattr(Path, "touch", lambda *a, **kw: None)
     monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
     monkeypatch.setattr(Path, "resolve", lambda p, **kw: p)
     monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(

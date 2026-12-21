@@ -75,9 +75,10 @@ DEFAULT_CHAT_BASE_URL = "http://127.0.0.1:11434/v1"  # Ollama
 class LifecycleError(RuntimeError):
     """The composition cannot safely advance to the requested lifecycle state."""
 
-    def __init__(self, message: str, *, exit_code: int = 4) -> None:
+    def __init__(self, message: str, *, exit_code: int = 4, preserve_workspace: bool = False) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.preserve_workspace = preserve_workspace
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ def run_transaction(
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
     catalog_bytes: bytes | None = None,
+    update_guard: Path | None = None,
 ) -> dict[str, Any]:
     """Run the existing transaction CLI and return its JSON report."""
     command = [
@@ -140,6 +142,10 @@ def run_transaction(
         command.append("--apply")
     if catalog_bytes is not None:
         command.append("--catalog-stdin")
+    if update_guard is not None:
+        # Arm before dispatch: even a crash or a full disk after publication
+        # must not turn an uncertain checkout into an ordinary leftover.
+        update_guard.touch(exist_ok=False)
     completed = subprocess.run(
         command,
         cwd=TOOLS_DIR.parent,
@@ -156,10 +162,13 @@ def run_transaction(
     )
     if proc.returncode != 0:
         hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
+        retained: list[Path] = []
+        failure = _transaction_failure(proc, retained=retained)
         raise LifecycleError(
             (hint + "\n" if hint else "")
-            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {_transaction_failure(proc)}",
+            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {failure}",
             exit_code=proc.returncode,
+            preserve_workspace=any(path.is_relative_to(workspace) for path in retained),
         )
     try:
         report = json.loads(proc.stdout)
@@ -185,7 +194,7 @@ def _retained_checkout_notice(detail: dict[str, Any]) -> str | None:
     return f"{reason}. Keine Bereinigung." + (f" Fundort: {dest}" if dest else "")
 
 
-def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
+def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: list[Path] | None = None) -> str:
     """Only the failed entries of a transaction report, never the whole plan."""
     try:
         report = json.loads(proc.stdout)
@@ -194,6 +203,8 @@ def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
         for item in [*report["fetch"], *report["activate"]]:
             detail = item.get("detail") or {}
             notice = _retained_checkout_notice(detail)
+            if retained is not None and detail.get("dest") and (notice or detail.get("never_overwritten")):
+                retained.append(Path(detail["dest"]))
             if item.get("action") == "failed":
                 reasons[item.get("ref")] = notice or detail.get("error") or "failed"
             elif item.get("action") == "optional-unavailable" and notice:

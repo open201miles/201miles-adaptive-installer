@@ -623,6 +623,49 @@ class ForceRmtreeTests(unittest.TestCase):
         self.assertEqual(result.action, "fetched")
         cleanup.assert_not_called()
 
+    def test_prepared_source_must_still_be_owned_before_copy_or_publication(self):
+        from tools import fetch_place as fetch
+
+        source, dest = Path("stage/demo"), Path("workspace/modules/demo")
+        prepared = FetchOutcome("module:demo", "fetched",
+                                {"sha": VALID_SHA, "repository": "repo", "dest": str(source)}, created_identity=(1, 2))
+        for failure in ("before", "during", "copy", "collision"):
+            prepared.detail.pop("cleanup", None)
+            observations = 0
+
+            def identity(path):
+                nonlocal observations
+                if path == source:
+                    observations += 1
+                    if failure == "before" or (failure == "during" and observations == 3):
+                        return (1, 3)
+                return (1, 2)
+
+            with self.subTest(failure=failure), mock.patch.object(Path, "mkdir"), \
+                    mock.patch.object(Path, "lstat", side_effect=None if failure == "collision" else FileNotFoundError), \
+                    mock.patch.object(fetch, "_unredirected_directory_identity", side_effect=identity), \
+                    mock.patch.object(fetch.tempfile, "TemporaryDirectory") as temp, \
+                    mock.patch.object(fetch.shutil, "copytree") as copy, \
+                    mock.patch.object(fetch, "_publish_exclusive", side_effect=FileExistsError) as publish:
+                temp.return_value.__enter__.return_value = "scratch"
+                if failure == "copy":
+                    copy.side_effect = OSError("no space")
+                outcome = fetch._place_checkout("module:demo", "repo", VALID_SHA, dest, apply=True,
+                                                prepared={"module:demo": prepared})
+                self.assertEqual(outcome.action, "failed")
+                if failure in ("before", "during"):
+                    self.assertEqual(prepared.detail["cleanup"], "preserved-checkout")
+                if failure == "before":
+                    copy.assert_not_called()
+                if failure != "collision":
+                    publish.assert_not_called()
+                if failure == "copy":
+                    self.assertNotIn("dest", outcome.detail)
+                    self.assertNotIn("cleanup", outcome.detail)
+                else:
+                    self.assertEqual(outcome.detail["cleanup"], "preserved-checkout")
+                    self.assertEqual(outcome.detail["dest"], str(dest if failure == "collision" else source))
+
     def test_fetch_failure_never_attempts_partial_cleanup(self):
         failed_git = SimpleNamespace(returncode=1, stderr="fetch failed", stdout="")
         with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "mkdir"), \

@@ -519,6 +519,102 @@ def test_foreign_or_changed_module_content_is_refused_by_name(installed, change)
     assert events == [] and path.read_text(encoding="utf-8") == "my work"
 
 
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("failure", ["verification", "copy", "source-swap"])
+def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bound, failure):
+    """Run both update layers and the real placement/report code, without filesystem or Git writes."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from tools import fetch_place as fetch
+
+    workspace = ROOT / "synthetic" / "active"
+    stages, retained, discarded = [], set(), []
+    pin = "a" * 40
+    repository = "https://example.invalid/demo"
+    ref = "module:demo"
+    catalog = {"modules": [{"id": "demo", "commit_sha": pin, "source_of_truth": {
+        "type": "git-repository", "repository": repository,
+    }}]}
+    options = dict(bundles_root=ROOT, system_manifest=ROOT, skills_registry=ROOT, source_pins=ROOT, gui_archive=None)
+
+    def allocate(prefix, dir):
+        stages.append(dir / f"{prefix}{len(stages)}")
+        return str(stages[-1])
+
+    def scan(path, pattern):
+        if path == workspace.parent:
+            return [stage for stage in stages if stage.match(pattern)]
+        return []
+
+    def probe(path):
+        if path not in retained:
+            raise FileNotFoundError()
+        return SimpleNamespace()
+
+    def transaction(args, **kwargs):
+        candidate = Path(args[args.index("--workspace") + 1])
+        assert candidate.parent / ".checkout-pending" in retained
+        detail = {"catalog_id": "demo", "source_type": "git-repository", "repository": repository}
+        if bound:
+            detail["binding"] = {"commit": pin, "placement_id": "demo", "repository": repository}
+        comp = SimpleNamespace(ref=ref, status="unresolved", kind="module", detail=detail)
+        prepared = fetch.FetchOutcome(ref, "fetched", {"repository": repository, "sha": pin, "dest": "source"},
+                                      created_identity=(1, 2))
+        outcome, = fetch.plan_and_fetch([comp], catalog, candidate, apply=True, prepared={ref: prepared})
+        assert outcome.action == "failed"
+        if failure == "copy":
+            assert "cleanup" not in outcome.detail and "dest" not in outcome.detail
+        else:
+            assert outcome.detail["cleanup"] == "preserved-checkout"
+            if failure == "source-swap":
+                assert outcome.detail["phase"] == "prepared-identity" and outcome.detail["dest"] == "source"
+                copy.assert_not_called()
+            else:
+                assert outcome.detail["phase"] == ("provider-verification" if bound else "checkout-verification")
+        result = {"fetch": [outcome.as_dict()], "activate": []}
+        return subprocess.CompletedProcess(args, 4, json.dumps(result).encode(), b"")
+
+    monkeypatch.setattr(update, "_verify_installed", lambda *a: None)
+    monkeypatch.setattr(update, "_composition", lambda plan: ("demo", False, {}))
+    monkeypatch.setattr(lifecycle, "_read_json_snapshot", lambda p: ({"plan": {}, "runtime_launch": {}}, b""))
+    monkeypatch.setattr(lifecycle, "_read_json", lambda *a, **kw: {})
+    monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *a: None)
+    monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda p: b"{}")
+    monkeypatch.setattr(lifecycle.subprocess, "run", transaction)
+    copy = Mock(return_value=(1, 2), side_effect=OSError("interrupted") if failure == "copy" else None)
+    monkeypatch.setattr(fetch, "_copy_exclusive", copy)
+    monkeypatch.setattr(fetch, "_unredirected_directory_identity",
+                        lambda p: (1, 3) if failure == "source-swap" else (1, 2))
+    for name in ("verify_bound_provider", "verify_fetched_workspace_module"):
+        monkeypatch.setattr(fetch, name, Mock(side_effect=fetch.FetchError("synthetic proof rejection")))
+    monkeypatch.setattr(promotion, "discard", discarded.append)
+    monkeypatch.setattr(update.tempfile, "mkdtemp", allocate)
+    monkeypatch.setattr(update.os.path, "lexists", lambda path: False)
+    monkeypatch.setattr(Path, "resolve", lambda path, **kw: path)
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(Path, "exists", lambda path: path in stages)
+    monkeypatch.setattr(Path, "glob", scan)
+    monkeypatch.setattr(Path, "lstat", probe)
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "touch", lambda path, **kw: retained.add(path))
+    for attempt in range(2):
+        with pytest.raises(lifecycle.LifecycleError) as stopped:
+            update._update(workspace, ROOT / "catalog", options, {"lock_path": None}, 1, apply=True)
+        target = str(stages[-1] / "workspace" / "modules" / "demo")
+        if failure != "verification":
+            assert not stopped.value.preserve_workspace and target not in str(stopped.value)
+            assert ("Fundort: source" in str(stopped.value)) == (failure == "source-swap")
+            assert discarded == [stages[-1]]
+            return
+        assert stopped.value.preserve_workspace and target in str(stopped.value)
+        assert stages[-1] / ".checkout-pending" in retained
+        if not attempt:
+            orphan = stages[0].with_name(stages[0].name + "-orphan")
+            stages.append(orphan)
+    assert discarded == [orphan]
+
+
 def test_the_plan_changes_nothing(installed, monkeypatch):
     workspace, events = installed
     planned = lifecycle.lifecycle_plan(_transaction(workspace.parent / "elsewhere", "new"))

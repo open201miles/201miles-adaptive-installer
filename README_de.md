@@ -216,8 +216,8 @@ Die JSON-Ausgabe verwendet `ellmos.open-ocean.module-command.v1`. Das gespeicher
 | 0 | `planned`, `noop`, `installed`, `removed` | Vorschau, No-op oder abgeschlossene Aktion. |
 | 2 | `failed` | Ungültige Argumente oder unbekannte Katalog-ID. |
 | 3 | `failed` | Quellen, Bindings oder Pin ungültig; lokale `resolved_source`-Einträge werden derzeit abgelehnt. |
-| 4 | `failed` | Fetch oder sonstiger Vorgangsfehler. |
-| 5 | `preserved` | Fremde Inhalte oder lokale Git-Daten bleiben erhalten. |
+| 4 | `failed` | Ein Vorgang ist fehlgeschlagen, ohne dass der Installer einen Erhalt meldet. |
+| 5 | `preserved` | Nach einem fehlgeschlagenen Abruf oder einer fehlgeschlagenen Prüfung bleibt der Checkout zur Kontrolle erhalten. Auch fremde Inhalte oder lokale Git-Daten können betroffen sein. Den Fundort nennt `message`. |
 | 6 | `blocked` | Workspace-Lock oder aktiver Lifecycle-Start-Lock gefunden. |
 | 7 | `failed` | Sicherheitsprüfung des Workspace- oder Modulpfads fehlgeschlagen. |
 | 8 | `preserved` | Entfernen/Rollback konnte nicht sicher abgeschlossen werden; `quarantine_path` oder `message` prüfen. |
