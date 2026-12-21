@@ -178,6 +178,7 @@ _ACTIONS = {
                   "exists to not repeat)",
     "planned": "dry-run: this is what --apply would do (no git command has been run)",
     "fetched": "git fetch+checkout at the pinned SHA succeeded",
+    "present-in-workspace": "an existing workspace checkout matches the exact catalog pin",
     "present-pinned-provider": "the exact mile201-bound provider commit, identity, repository, and capabilities are already present",
     "runtime-provider-requires-binding": "a runtime.host module requires an exact component binding and provider-manifest verification",
     "skipped-present-in-workspace": "the workspace destination for this module already exists -- never overwrite",
@@ -363,11 +364,11 @@ def _safe_catalog_id(value: Any) -> bool:
 def verify_fetched_workspace_module(
     dest: Path, workspace: Path, catalog_id: str, repository: str, commit: str,
 ) -> dict[str, str]:
-    """Verify a newly fetched, unbound non-runtime module before resolution.
+    """Verify an unbound non-runtime Git checkout before resolution.
 
     This proof is deliberately narrower than the v2 provider binding used by
-    runtime.host: it verifies only exact catalog Git identity and the fresh
-    checkout's workspace placement. Existing directories are never adopted.
+    runtime.host: it verifies exact catalog Git identity, worktree cleanliness,
+    and workspace placement without taking ownership of the checkout.
     """
     if not _safe_catalog_id(catalog_id):
         raise FetchError("unsafe catalog module ID for workspace placement")
@@ -790,7 +791,21 @@ def plan_and_fetch(
             outcomes.append(FetchOutcome(comp.ref, "failed", {"reason": "workspace modules path is redirected"}))
             continue
         if dest.exists() or dest.is_symlink():
-            outcomes.append(FetchOutcome(comp.ref, "skipped-present-in-workspace", {"dest": str(dest)}))
+            detail = {"dest": str(dest), "never_overwritten": True}
+            try:
+                proof = verify_fetched_workspace_module(dest, workspace_root, catalog_id, catalog_repository, sha)
+            except (FetchError, OSError) as exc:
+                outcomes.append(FetchOutcome(
+                    comp.ref, "skipped-present-in-workspace", {**detail, "reason": str(exc)},
+                ))
+                continue
+            comp.status = "resolved"
+            comp.detail["local_path"] = proof["workspace_path"]
+            comp.detail["present_locally"] = True
+            outcomes.append(FetchOutcome(comp.ref, "present-in-workspace", {
+                **detail, "catalog_id": catalog_id, "sha": sha, "pin_source": "module-catalog",
+                "verification": proof,
+            }))
             continue
         try:
             outcome = fetch_module_at_sha(catalog_repository, sha, dest, dry_run=not apply)

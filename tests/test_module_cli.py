@@ -13,6 +13,8 @@ import pytest
 
 import ocean
 import tools.module_cli as module_cli
+import tools.ocean_lifecycle as lifecycle
+from tools.ocean_dev import main as ocean_dev_main
 from tools.resolve_bundles import canonical_hash
 
 
@@ -41,7 +43,8 @@ def _commit_repo(root: Path, remote: str) -> str:
 
 
 @pytest.fixture
-def fixture(tmp_path: Path) -> dict[str, Path | str]:
+def fixture(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, Path | str]:
+    include_new_module = getattr(request, "param", False)
     recipe = tmp_path / "recipe"
     bindings_path = recipe / "manifests" / "component.registry.bindings.v1.json"
     crosswalk_path = recipe / "manifests" / "skills.registry.crosswalk.v1.json"
@@ -85,6 +88,11 @@ def fixture(tmp_path: Path) -> dict[str, Path | str]:
         }],
         "choice_groups": [],
     }
+    if include_new_module:
+        bundle["components"].append({
+            **bundle["components"][0], "ref": {"ref": "module:new-module", "version": "0.1.0"},
+            "requirement": "optional",
+        })
     bundle["content_hash"] = canonical_hash(bundle)
     (bundle_dir / "bundle.v1.json").write_text(json.dumps(bundle), encoding="utf-8")
     recipe_origin = "https://example.invalid/installer-recipe.git"
@@ -137,10 +145,12 @@ def fixture(tmp_path: Path) -> dict[str, Path | str]:
         "id": "fixture-module",
         "provides": ["fixture.capability"],
     }), encoding="utf-8")
-    module_repository = module_source.as_uri()
+    module_remote = tmp_path / "module-remote.git"
+    module_repository = module_remote.as_uri()
     module_pin = _commit_repo(module_source, module_repository)
+    _git(tmp_path, "clone", "--bare", str(module_source), str(module_remote))
     catalog = tmp_path / "modules.catalog.json"
-    catalog.write_text(json.dumps({"modules": [{
+    module = {
         "id": "fixture-module",
         "kind": "library",
         "package": "fixture-module",
@@ -150,7 +160,11 @@ def fixture(tmp_path: Path) -> dict[str, Path | str]:
         "version": "0.1.0",
         "commit_sha": module_pin,
         "source_of_truth": {"type": "git-repository", "repository": module_repository},
-    }]}), encoding="utf-8")
+    }
+    modules = [module]
+    if include_new_module:
+        modules.append({**module, "id": "new-module"})
+    catalog.write_text(json.dumps({"modules": modules}), encoding="utf-8")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     return {
@@ -169,16 +183,7 @@ def fixture(tmp_path: Path) -> dict[str, Path | str]:
 
 def _invoke(fixture: dict[str, Path | str], action: str = "install", *, apply: bool = False,
             module_id: str = "fixture-module", json_output: bool = True, **overrides) -> tuple[int, dict]:
-    args = [
-        "module", action, module_id,
-        "--bundles-root", str(fixture["recipe"]),
-        "--system-manifest", str(fixture["system"]),
-        "--modules-catalog", str(fixture["catalog"]),
-        "--component-bindings", str(fixture["bindings"]),
-        "--source-pins", str(fixture["source_pins"]),
-        "--skills-registry", str(fixture["skills_registry"]),
-        "--workspace", str(fixture["workspace"]),
-    ]
+    args = ["module", action, module_id, *_composition_args(fixture)]
     if apply:
         args.append("--apply")
     if json_output:
@@ -190,10 +195,86 @@ def _invoke(fixture: dict[str, Path | str], action: str = "install", *, apply: b
     return code, {}
 
 
+def _composition_args(fixture):
+    return [
+        "--bundles-root", str(fixture["recipe"]),
+        "--system-manifest", str(fixture["system"]),
+        "--modules-catalog", str(fixture["catalog"]),
+        "--component-bindings", str(fixture["bindings"]),
+        "--source-pins", str(fixture["source_pins"]),
+        "--skills-registry", str(fixture["skills_registry"]),
+        "--workspace", str(fixture["workspace"]),
+    ]
+
+
 def _invoke_json(fixture, capsys, action="install", *, apply=False, module_id="fixture-module", **overrides):
     code, _ = _invoke(fixture, action, apply=apply, module_id=module_id, **overrides)
     captured = capsys.readouterr()
     return code, json.loads(captured.out)
+
+
+@pytest.mark.parametrize("fixture", [True], indirect=True)
+def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, capsys, monkeypatch):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    installed = workspace / "modules" / "fixture-module"
+    log_path = workspace / "ocean-dev.activation-log.json"
+
+    # Exercise the actual plan/up transaction without requiring a runtime provider or process.
+    provider = lifecycle.RuntimeProvider("fixture", "module:runtime", workspace, {}, None, {})
+    monkeypatch.setattr(lifecycle, "select_runtime_provider", lambda components: provider)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "start_runtime", lambda *args, **kwargs: {
+        "status": "running", "runtime_url": "http://127.0.0.1", "instance_id": "fixture",
+    })
+    args = _composition_args(fixture)
+    assert ocean.main(["plan", *args, "--json"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["readiness"]["full_composition"]
+    assert not log_path.exists()
+
+    assert ocean.main(["up", *args, "--apply", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["readiness"]["full_composition"]
+    state = json.loads((workspace / lifecycle.INSTALL_STATE).read_text(encoding="utf-8"))
+    for plan in (preview, state["plan"]):
+        transaction = plan["transaction"]
+        component = next(row for row in transaction["components"] if row["ref"] == "module:fixture-module")
+        outcome = next(row for row in transaction["fetch"] if row["ref"] == component["ref"])
+        assert component["status"] == "resolved"
+        assert component["detail"]["present_locally"] is True
+        assert outcome["action"] == "present-in-workspace"
+        assert outcome["detail"]["verification"]["head"] == fixture["module_pin"]
+
+    entries = json.loads(log_path.read_text(encoding="utf-8"))["entries"]
+    assert [entry["ref"] for entry in entries] == ["module:new-module"]
+    assert (workspace / "modules" / "new-module" / ".git").is_dir()
+    assert ocean_dev_main(["--rollback", str(log_path), "--workspace", str(workspace)]) == 0
+    assert not (workspace / "modules" / "new-module").exists()
+    assert installed.is_dir()
+    assert (installed / ".git").is_dir()
+    assert _git(installed, "rev-parse", "HEAD") == fixture["module_pin"]
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_up_transaction_preserves_checkout_at_wrong_commit(fixture, capsys, apply):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    installed = workspace / "modules" / "fixture-module"
+    _git(installed, "-c", "user.name=Ocean Test", "-c", "user.email=ocean-test@example.invalid",
+         "commit", "--allow-empty", "--no-gpg-sign", "-m", "different local commit")
+    wrong_head = _git(installed, "rev-parse", "HEAD")
+
+    args = [*_composition_args(fixture), "--json"]
+    if apply:
+        args.append("--apply")
+    assert ocean_dev_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["components"][0]["status"] == "unresolved"
+    outcome = report["fetch"][0]
+    assert outcome["action"] == "skipped-present-in-workspace"
+    assert "HEAD does not match the catalog commit pin" in outcome["detail"]["reason"]
+    assert not (workspace / "ocean-dev.activation-log.json").exists()
+    assert _git(installed, "rev-parse", "HEAD") == wrong_head
 
 
 def _bind_fixture_to_provider(fixture):
