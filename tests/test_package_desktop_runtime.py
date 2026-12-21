@@ -967,8 +967,11 @@ def test_review_private_ancestor_keeps_approval(monkeypatch, with_repository):
     if with_repository:
         entry["repository"] = private
     monkeypatch.setattr(package_desktop_runtime, "_read_remote_url", lambda *a, **kw: private)
-    monkeypatch.setattr(package_desktop_runtime, "_run_git_probe",
-                        lambda *a: subprocess.CompletedProcess(a, 0, stdout=commit))
+    def probe(*args):
+        output = f"refs/remotes/origin/main\t{commit}\t\n" if args[2] == "for-each-ref" else commit
+        return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+    monkeypatch.setattr(package_desktop_runtime, "_run_git_probe", probe)
     kwargs = dict(git=Path("git"), component="bach", commit=commit, check_repo=Path("fixture"),
                   uses_external_reference=False, main_ref="origin/main", remote_name="origin",
                   allowlist={("bach", commit): entry})
@@ -1008,6 +1011,15 @@ def test_review_exact_ref_and_remote(tmp_path, monkeypatch):
     with pytest.raises(DesktopRuntimeError, match="Referenz"):
         verify(other)
     _run_git(git, tmp_path, "update-ref", "refs/remotes/origin/main", main)
+    assert verify(main)["main_commit"] == main
+    for name in ("HEAD", "head", "HeAd"):
+        with pytest.raises(DesktopRuntimeError):
+            package_desktop_runtime._validate_main_ref("origin/" + name)
+    for name in ("HEAD", "alias"):
+        _run_git(git, tmp_path, "symbolic-ref", f"refs/remotes/origin/{name}", "refs/remotes/origin/main")
+    for name in ("head", "Main", "alias"):
+        with pytest.raises(DesktopRuntimeError, match="Referenz"):
+            verify(main, "origin/" + name, entry={"provenance": "fixture"})
     assert verify(main)["main_commit"] == main
     with pytest.raises(DesktopRuntimeError, match="kein Vorfahre"):
         verify(other)

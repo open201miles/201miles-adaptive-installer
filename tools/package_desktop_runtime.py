@@ -117,7 +117,7 @@ def _parse_remote_tracking_ref(main_ref: str) -> tuple[str, str]:
             or not _REF_SEGMENT_RE.fullmatch(segment)
         ):
             raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate ist ungültig.")
-    if parts[-1].endswith(".") or parts[-1] == "HEAD":
+    if parts[-1].endswith(".") or parts[-1].casefold() == "head":
         raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate darf nicht auf HEAD verweisen.")
     return main_ref, remote_name
 
@@ -349,9 +349,29 @@ def _verify_source_ancestry(
 
     tail = main_ref.removeprefix("refs/remotes/")
     # Exact lookup only. Preserve the caller's spelling in provenance and diagnostics.
-    ref_probe = _run_git_probe(git, check_repo, "show-ref", "--verify", "--hash", f"refs/remotes/{tail}")
-    main_commit = ref_probe.stdout.strip()
-    missing_ref = ref_probe.returncode != 0 or not _COMMIT_RE.fullmatch(main_commit)
+    target = f"refs/remotes/{tail}"
+    # A filesystem lookup can accept a case alias on Windows. Enumerate the
+    # actual spellings and bind the object ID and symbolic status to one row.
+    refs = _run_git_probe(git, check_repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)",
+                          "refs/remotes/")
+    if refs.returncode or refs.stderr:
+        raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Referenzliste nicht eindeutig lesbar.")
+    rows = [line.split("\t") for line in refs.stdout.splitlines()]
+    matches = [row for row in rows if row[0] == target]
+    if not matches and any(row[0].casefold() == target.casefold() for row in rows):
+        raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Referenz hat abweichende Schreibweise.")
+    missing_ref = not matches
+    if missing_ref:
+        # for-each-ref omits dangling symbolic refs.
+        symbolic = _run_git_probe(git, check_repo, "symbolic-ref", "--no-recurse", "-q", target)
+        if symbolic.returncode != 1:
+            raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Keine direkte Referenz.")
+        main_commit = ""
+    else:
+        if (len(matches) != 1 or len(matches[0]) != 3 or matches[0][2]
+                or not _COMMIT_RE.fullmatch(matches[0][1])):
+            raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Keine direkte Referenz.")
+        main_commit = matches[0][1]
     if missing_ref and allowlist_entry is None:
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Referenz '{main_ref}' fehlt im Git-Repository ({commit}); "
