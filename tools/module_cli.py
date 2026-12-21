@@ -18,6 +18,7 @@ import sys
 import tempfile
 import uuid
 import contextlib
+from unittest import mock
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -664,11 +665,23 @@ def _list_module_state(
 
 
 def execute_module_list(args: Any) -> tuple[dict[str, Any], int]:
+    # Every Git call reachable from list (source-pin checks, placement planning) stays lock-free and offline.
+    with mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}):
+        return _list_modules(args)
+
+
+def _list_modules(args: Any) -> tuple[dict[str, Any], int]:
     report: dict[str, Any] = {"schema": LIST_SCHEMA, "workspace": None, "modules": []}
     try:
         workspace = _resolve_workspace_once(args.workspace)
         report["workspace"] = str(workspace)
         _assert_resolved_workspace(workspace)
+        try:
+            _check_workspace_locks(workspace)
+            _check_start_lock_readonly(workspace)
+        except ModuleCommandError as exc:
+            # Install and remove would stop with exit 6 now; the states below stay a snapshot.
+            report["blocked"] = {"reason": "workspace-locked", "message": str(exc)}
         _unredirected_directory(workspace / "modules", allow_missing=True)
         _unredirected_directory(workspace / RECEIPT_DIRNAME, allow_missing=True)
         rows = _catalog_rows(args.modules_catalog)

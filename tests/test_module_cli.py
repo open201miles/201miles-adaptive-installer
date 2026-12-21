@@ -330,6 +330,7 @@ def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatc
 
     def preview_only(*args, **kwargs):
         assert kwargs["apply"] is False
+        assert (os.environ["GIT_OPTIONAL_LOCKS"], os.environ["GIT_NO_LAZY_FETCH"]) == ("0", "1")
         return plan_and_fetch(*args, **kwargs)
 
     monkeypatch.setattr(module_cli, "_module_write_lock", unexpected_call)
@@ -339,6 +340,8 @@ def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatc
     code, report = _invoke_json(fixture, capsys, "list")
 
     assert code == 0
+    assert "GIT_NO_LAZY_FETCH" not in os.environ
+    assert report.pop("blocked")["reason"] == "workspace-locked"
     assert report == {
         "schema": "ellmos.open-ocean.module-list.v1",
         "workspace": str(workspace.resolve()),

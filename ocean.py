@@ -764,6 +764,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(report["message"], file=sys.stderr)
             else:
                 print(f"Katalogmodule im Workspace {report['workspace']}")
+                if "blocked" in report:
+                    print(f"Modulaktionen gesperrt: {report['blocked']['message']}")
                 labels = {
                     "absent": "fehlt", "installed": "installiert", "unmanaged": "nicht verwaltet",
                     "modified": "Prüfung fehlgeschlagen", "pending": "Entfernung offen",
