@@ -961,7 +961,9 @@ def test_review_gui_repository_needs_reference():
 
 def test_review_exact_ref_and_remote(tmp_path, monkeypatch):
     git = Path(shutil.which("git"))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "NUL" if sys.platform == "win32" else "/dev/null")
+    global_config = tmp_path / "empty.gitconfig"
+    global_config.touch()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     _run_git(git, tmp_path, "init", "-q", "-b", "fixture")
     main = _commit_file(git, tmp_path, "fixture.txt", "a", "initial")
