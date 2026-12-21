@@ -13,6 +13,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tools.module_cli import CLI_SCHEMA, execute_module_command, module_input_defaults
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
@@ -36,6 +37,40 @@ from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
 
 DEFAULT_OCEAN_PORT = 8810
 ROLE_MANIFEST_ENV = "UNIFIED_GUI_ROLE_MANIFESTS"
+
+
+class _ModuleCommandArgumentParser(argparse.ArgumentParser):
+    """Keep JSON-mode parser failures inside the module command contract."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._module_args = list(args) if args is not None else list(sys.argv[1:])
+        self._module_json_requested = "--json" in self._module_args
+        return super().parse_known_args(args, namespace)
+
+    def error(self, message: str) -> None:
+        if not getattr(self, "_module_json_requested", False):
+            super().error(message)
+        args = getattr(self, "_module_args", [])
+        module_id = args[0] if args and not args[0].startswith("-") else None
+        action = self.prog.rsplit(" ", 1)[-1]
+        report = {
+            "schema": CLI_SCHEMA,
+            "module": {"id": module_id},
+            "pin": None,
+            "source": None,
+            "target": None,
+            "action": action,
+            "result": "failed",
+            "receipt_path": None,
+            "env_required": None,
+            "env_hint": None,
+            "changes": [],
+            "foreign_content": False,
+            "message": f"Argumente ungültig: {message}",
+            "quarantine_path": None,
+        }
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        self.exit(2)
 
 
 def _configure_utf8_output() -> None:
@@ -167,6 +202,35 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--wheelhouse", type=Path, help="Wheels nur aus diesem Ordner installieren, ohne Netzwerk")
     update.add_argument("--health-timeout", type=float, default=DEFAULT_HEALTH_TIMEOUT, help="siehe 'ocean up --health-timeout'")
     update.add_argument("--apply", action="store_true", help="laden, prüfen, Host kurz stoppen, austauschen und starten")
+    module = commands.add_parser("module", help="einzelne Katalogmodule sicher installieren oder entfernen")
+    module_actions = module.add_subparsers(
+        dest="module_action", metavar="ACTION", required=True, parser_class=_ModuleCommandArgumentParser,
+    )
+    module_defaults = module_input_defaults()
+    for action_name, action_help in (
+        ("install", "gepinnte Katalog-ID vorschauen oder installieren"),
+        ("remove", "Receipt-eigenes Modul vorschauen oder entfernen"),
+    ):
+        module_action = module_actions.add_parser(action_name, help=action_help)
+        module_action.add_argument("catalog_id", help="exakte ID aus dem Modulkatalog")
+        module_action.add_argument("--bundles-root", type=Path, required=True)
+        module_action.add_argument("--system-manifest", type=Path, required=True)
+        module_action.add_argument("--modules-catalog", type=Path, required=True)
+        module_action.add_argument(
+            "--component-bindings", type=Path, default=module_defaults["component_bindings"],
+            help="geprüftes mile201-Integrations-Overlay",
+        )
+        module_action.add_argument(
+            "--source-pins", type=Path, default=module_defaults["source_pins"],
+            help="gehashter Vertrag der Rezept- und Registry-Quellen",
+        )
+        module_action.add_argument(
+            "--skills-registry", type=Path, default=module_defaults["skills_registry"],
+            help="Skills Registry zur vollständigen Source-Pin-Prüfung",
+        )
+        module_action.add_argument("--workspace", type=Path, required=True)
+        module_action.add_argument("--apply", action="store_true", help="Änderung wirklich anwenden")
+        module_action.add_argument("--json", action="store_true", help="stabile JSON-Quittung ausgeben")
     start = commands.add_parser(
         "start",
         help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
@@ -590,8 +654,10 @@ def main(argv: list[str] | None = None) -> int:
     _configure_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if getattr(args, "workspace", None) is not None:
+    if getattr(args, "workspace", None) is not None and args.command != "module":
         # The supervisor runs in another folder. Links stay unresolved, the checks below look for them.
+        # Not for module: abspath folds ".." before links are resolved, and module_cli resolves the
+        # original path strictly itself.
         args.workspace = Path(os.path.abspath(args.workspace))
     if args.command is None:
         parser.print_help()
@@ -671,6 +737,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Der bisherige Stand läuft wieder: {report['runtime']['url']}", file=sys.stderr)
             return 4
         return 0
+    if args.command == "module":
+        report, exit_code = execute_module_command(args)
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(f"ocean module {args.module_action}: {report['module']['id']} — {report['result']}")
+            if report.get("message"):
+                print(report["message"])
+            if report.get("env_required"):
+                print("Python-Pakete fehlen oder sind nicht belegt; nächster Schritt: ocean env --apply")
+        return exit_code
     if args.command == "env":
         if args.apply:
             print("Python-Pakete werden geladen und geprüft. Das kann einige Minuten dauern.", file=sys.stderr)

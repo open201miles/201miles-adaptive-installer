@@ -4,10 +4,10 @@ sovereign-private's pilot installer, minus its known silent-default-branch-
 fallback bug (INSTALLER-REUSE-BEFUND_2026-08-07.md Sec. 5.4).
 
 Two kinds of tests here, deliberately:
-  - Synthetic-fixture tests (no git subprocess) for the decision logic in
-    plan_and_fetch: present / no-catalog-entry / unfetchable-source-type /
-    unpinnable / skipped-present-in-workspace. These need no git and no
-    network, matching the suite's "must pass on a bare machine" convention.
+  - Synthetic-fixture tests for the decision logic in plan_and_fetch, including
+    no-catalog-entry / unfetchable-source-type / unpinnable and unsafe existing
+    destinations. They need no network, matching the suite's "must pass on a
+    bare machine" convention.
   - A small number of REAL git tests against a disposable local throwaway
     repository (git supports a plain filesystem path as a remote), the same
     isolated-repo technique INSTALLER-REUSE-BEFUND Sec. 5.4 itself used to
