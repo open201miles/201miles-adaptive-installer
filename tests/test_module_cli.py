@@ -772,6 +772,23 @@ def test_repeat_install_at_same_pin_is_noop(fixture, capsys):
     assert Path(first["target"]).is_dir()
 
 
+def test_module_command_gets_the_workspace_path_as_given(monkeypatch):
+    # abspath would fold "a/../b" before a link in "a" is resolved; module_cli must see the original.
+    seen = {}
+
+    def capture(args):
+        seen["workspace"] = args.workspace
+        return {"module": {"id": "x"}, "result": "planned"}, 0
+
+    monkeypatch.setattr(ocean, "execute_module_command", capture)
+    given = Path("link") / ".." / "ws"
+    assert ocean.main([
+        "module", "install", "x", "--bundles-root", "b", "--system-manifest", "s",
+        "--modules-catalog", "c", "--workspace", str(given),
+    ]) == 0
+    assert seen["workspace"] == given
+
+
 def test_up_no_apply_guard_remains_unchanged(fixture, capsys):
     workspace = Path(fixture["workspace"]).parent / "up-workspace"
     code = ocean.main([

@@ -654,8 +654,10 @@ def main(argv: list[str] | None = None) -> int:
     _configure_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
-    if getattr(args, "workspace", None) is not None:
+    if getattr(args, "workspace", None) is not None and args.command != "module":
         # The supervisor runs in another folder. Links stay unresolved, the checks below look for them.
+        # Not for module: abspath folds ".." before links are resolved, and module_cli resolves the
+        # original path strictly itself.
         args.workspace = Path(os.path.abspath(args.workspace))
     if args.command is None:
         parser.print_help()
