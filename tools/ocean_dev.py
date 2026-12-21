@@ -116,7 +116,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
-from source_pins import SourcePinError, verify_source_pins  # noqa: E402
+from source_pins import SourcePinError, SourcePinVerification, verify_source_pins  # noqa: E402
 
 DEFAULT_WORKSPACE = Path.home() / "ocean-dev"
 
@@ -165,6 +165,7 @@ def _skills_source_root(skills_registry: Path) -> Path:
 def resolve_and_verify(
     args: argparse.Namespace,
     *,
+    source_pin_verification: SourcePinVerification | None = None,
     verified_skills_registry: dict[str, Any] | None = None,
     catalog: dict[str, Any] | None = None,
 ) -> tuple[list[Any], list[Any], str, dict[str, str] | None, dict[str, Any]]:
@@ -179,6 +180,13 @@ def resolve_and_verify(
         ring=args.ring,
     )
     component_bindings = load_component_bindings(args.component_bindings)
+    # Private desktop pins describe the registry itself. Only marker supplies
+    # a second overlay, and --no-component-bindings consumes no overlay at all.
+    if (source_pin_verification is not None and source_pin_verification.separate_marker_overlay
+            and args.component_bindings is not None):
+        expected = source_pin_verification.module_binding_hash(args.bundles_root, args.component_bindings)
+        if component_bindings.get("content_hash") != expected:
+            raise ResolveError("Module bindings do not match the pinned marker recipe")
 
     verifications = []
     component_lists = []
@@ -798,6 +806,7 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
             emitter(f"ERROR: {exc}", file=sys.stderr)
             return 3
 
+    source_pin_verification = None
     source_pin_receipt = None
     verified_skills_registry = None
     catalog = None
@@ -829,6 +838,7 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
             component_bindings,
         ) = resolve_and_verify(
             args,
+            source_pin_verification=source_pin_verification,
             verified_skills_registry=verified_skills_registry,
             catalog=catalog,
         )

@@ -674,7 +674,7 @@ class PlanAndFetchTests(unittest.TestCase):
 
         outcomes = plan_and_fetch([comp], self.catalog_path, self.workspace, apply=True)
 
-        self.assertEqual(outcomes[0].action, "placed")
+        self.assertEqual(outcomes[0].action, "present-in-workspace")
         self.assertEqual((dest / "src" / "marker.py").read_text(encoding="utf-8"), "x = 1")
 
     def test_apply_fails_closed_when_a_pre_existing_placement_no_longer_matches_its_source(self):

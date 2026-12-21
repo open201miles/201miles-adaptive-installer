@@ -604,6 +604,7 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
             )
         try:
             _copy_exclusive(source, dest, checkout=False)
+            action = "placed"
         except (FetchError, OSError) as exc:
             return FetchOutcome(comp.ref, "failed", {"error": str(exc)})
     else:
@@ -624,8 +625,10 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
                 comp.ref, "failed",
                 {"reason": f"workspace placement at {dest} no longer matches its resolved source {source}"},
             )
+        # Equality is evidence of reuse, not ownership for rollback.
+        action = "present-in-workspace"
     comp.detail["local_path"] = str(dest.resolve(strict=False))
-    return FetchOutcome(comp.ref, "placed", {"source": raw_local_path, "dest": comp.detail["local_path"]})
+    return FetchOutcome(comp.ref, action, {"source": raw_local_path, "dest": comp.detail["local_path"]})
 
 
 def _place_checkout(

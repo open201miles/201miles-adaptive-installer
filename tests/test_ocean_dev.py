@@ -36,6 +36,45 @@ def _component(kind: str, name: str, requirement: str = "recommended") -> dict:
     }
 
 
+class MarkerTransactionTests(unittest.TestCase):
+    def test_overlay_checked_before_resolution_only_for_public_marker(self):
+        from tools import ocean_dev
+
+        args = SimpleNamespace(skeleton=None, system_manifest=None, ring=None,
+                               bundles_root=Path("recipe"), component_bindings=Path("overlay"))
+        pins = SimpleNamespace(separate_marker_overlay=True, module_binding_hash=mock.Mock(return_value="pin"))
+        bindings = {"content_hash": "different", "bindings": {}}
+        with mock.patch.object(ocean_dev, "load_bundle_selection", return_value=([], "fixture", None)), \
+                mock.patch.object(ocean_dev, "load_component_bindings", return_value=bindings):
+            with self.assertRaisesRegex(ocean_dev.ResolveError, "pinned marker"):
+                ocean_dev.resolve_and_verify(args, source_pin_verification=pins)
+            pins.module_binding_hash.assert_called_once_with(args.bundles_root, args.component_bindings)
+            bindings["content_hash"] = "pin"
+            self.assertIs(ocean_dev.resolve_and_verify(args, source_pin_verification=pins)[-1], bindings)
+            pins.separate_marker_overlay = False
+            pins.module_binding_hash.reset_mock()
+            bindings["content_hash"] = "desktop"
+            ocean_dev.resolve_and_verify(args, source_pin_verification=pins)
+            pins.module_binding_hash.assert_not_called()
+
+
+def test_reused_local_module_is_not_owned_by_rollback(tmp_path):
+    source = tmp_path / "source"
+    dest = tmp_path / "modules" / "demo"
+    for folder in (source, dest):
+        folder.mkdir(parents=True)
+        (folder / "demo.py").write_text("x = 1", encoding="utf-8")
+    comp = SimpleNamespace(ref="module:demo", detail={"catalog_id": "demo", "local_path": str(source)})
+    with mock.patch.object(fetch_place, "_copy_exclusive") as copy:
+        outcome = fetch_place._place_resolved_module(comp, dest.parent, apply=True)
+        copy.assert_not_called()
+    assert outcome.action == "present-in-workspace"
+    assert Path(comp.detail["local_path"]) == dest.resolve()
+    log = tmp_path / "activation.json"
+    write_activation_log(log, [outcome], [])
+    assert not log.exists()
+
+
 class ProviderFailureReportTests(unittest.TestCase):
     def test_retained_provider_diagnostic_does_not_echo_raw_errors(self):
         from tools.ocean_dev import render_text
