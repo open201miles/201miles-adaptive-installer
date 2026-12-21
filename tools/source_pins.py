@@ -197,6 +197,8 @@ def _normalized_repository(
     if host is None or scheme not in _DEFAULT_REPOSITORY_PORTS:
         return None
     host = host.lower().removesuffix(".")  # absolute DNS form: github.com. is github.com
+    if not host or host.endswith("."):
+        return None
     default_port = _DEFAULT_REPOSITORY_PORTS[scheme]
     if scheme == "ssh" and host == "ssh.github.com":
         default_port = 443

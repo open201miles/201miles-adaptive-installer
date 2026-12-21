@@ -493,3 +493,8 @@ def test_repin_refuses_a_dirty_recipe_and_registry_bytes_that_disagree_with_the_
     registry.write_bytes(b'{"components": ["drift"]}\n')
     with pytest.raises(SourcePinError, match="differ from the provider binding pin"):
         repin_source_pins(fixture["contract_path"], recipe, registry)
+
+
+@pytest.mark.parametrize("value", ["https://./a/b", "https://../a/b", "https://github.com../open201miles/201miles-bundles", "git@github.com..:open201miles/201miles-bundles"])
+def test_malformed_dot_hosts_are_rejected(value):
+    assert source_pins._normalized_repository(value) is None
