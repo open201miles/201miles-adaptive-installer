@@ -519,6 +519,8 @@ Kopie der Datenbank in `.previous-generations`, Daten einer wieder zurückgenomm
 
 `plan`, `up` und `update` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
+Der öffentliche Quellenvertrag für `marker` enthält den LF-normalisierten SHA-256-Wert von `marker/modules.catalog.json` am gepinnten Rezept-Commit. Bei einem Rezeptwechsel führst du `python -m tools.source_pins --contract architecture/marker.source-pins.v1.json --repin ../bundles ../skills/registry/components.json --write` mit einem sauberen Bundles-Checkout am neuen Commit aus. Der Befehl liest den Katalog aus dem Git-Commit. Verträge für veränderliche Kataloge können den Prüfwert weglassen. In diesem Fall geben `up` und `module install|remove` eine Warnung aus.
+
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
 

@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "d4f068cb98e758462e7c5615b3a53dd9a0c92afbbbe33ffccf1cb15d3232e737",
+      "source_sha256": "25802089712ac7f832a6ee56f4ca9b87183f8815d633c8d266a257184a2bf8e3",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "1f81cd2c305cb3971a629258aa51a80bee036469d47e7cb45297dd06f5ba3912",
+          "target_sha256": "e3622f31f1cb909d6b7346782a32a1251a63998f66b9437826835b1806253fa1",
           "verified_not_older_than_source": true
         }
       },
@@ -71,7 +71,6 @@
           "python ocean.py up --help",
           "python ocean.py module install --help",
           "python ocean.py module remove --help",
-          "python ocean.py module list --help",
           "python ocean.py status --help",
           "python ocean.py down --help",
           "python tools/ocean_dev.py --help"
@@ -105,11 +104,11 @@
       "title": "Open-Ocean Changelog",
       "source_path": "CHANGELOG_de.md",
       "source_language": "de",
-      "source_sha256": "c154ddc1c2c9445188725370099c36df3436f3a0a0fae70eea468a423b1284c3",
+      "source_sha256": "53d4c7b30508d79f5dc4b3d04812eb712750849a4622f4dc6ffae997a6ab4ae5",
       "translations": {
         "en": {
           "target_path": "CHANGELOG.md",
-          "target_sha256": "40101f248dc1cb99b505fc4d507b08cf9e7b6c746a81ce9a39704bd33e60fc1b",
+          "target_sha256": "4226beef7c1424d5693c1aec899676f29d5317041ad802c8cd8e07aea0a3cb85",
           "verified_not_older_than_source": true
         }
       },

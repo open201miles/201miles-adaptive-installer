@@ -542,7 +542,7 @@ def test_plan_and_up_name_the_update_command_instead_of_dumping_the_plan(install
         {"ref": "module:other", "action": "planned", "detail": {"dest": "somewhere"}},
     ], "activate": []}
     monkeypatch.setattr(lifecycle.subprocess, "run", lambda command, **_options: subprocess.CompletedProcess(
-        command, 4, json.dumps(failed), ""))
+        command, 4, json.dumps(failed).encode("utf-8"), b""))
     pins = workspace.parent / "pins.json"
     unused = workspace.parent / "unused.json"
     inputs = {"bundles_root": workspace.parent, "system_manifest": unused, "modules_catalog": unused,

@@ -16,11 +16,15 @@
     "skills_crosswalk": {
       "path": "marker/skills-crosswalk.json",
       "sha256": "5875bafd3c61f4bbdbd0dbd8f7ce1e26870e1d03289ada235f6aeaf7f8b6265e"
+    },
+    "modules_catalog": {
+      "path": "marker/modules.catalog.json",
+      "sha256": "3f5661973a119f0ff4856bcb5246af2004874917739b820bfc20d621922c338c"
     }
   },
   "skills_registry": {
     "uri": "repo://open201miles/skills@dccfdd8a8f82979ee730ac968438f4f2b1bd1209/registry/components.json",
     "sha256": "6500daebb9b546f102509c1e7188d0e3b23334ee8a8af5fbef4bc56457431910"
   },
-  "content_hash": "df99ebfbf4265487a1cb1457fcfa824f0756a79c2c43d21e81009f2fdc5ed9b4"
+  "content_hash": "4c4d1ec555070fe361a32e9ce3d886d0dd9636351a19e00b942a17bb8096b388"
 }

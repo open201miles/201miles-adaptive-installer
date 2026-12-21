@@ -45,10 +45,11 @@ from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
+    UNPINNED_CATALOG_WARNING,
     CatalogHandoffError,
-    capture_selected_catalog,
+    parse_catalog,
     public_catalog_snapshot,
-    transaction_catalog_bytes,
+    read_catalog_bytes,
 )
 
 
@@ -112,6 +113,7 @@ def run_transaction(
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
+    catalog_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Run the existing transaction CLI and return its JSON report."""
     command = [
@@ -136,13 +138,21 @@ def run_transaction(
                         "--gui-archive-sha256", str(gui_archive_sha256)])
     if apply:
         command.append("--apply")
-    proc = subprocess.run(
+    if catalog_bytes is not None:
+        command.append("--catalog-stdin")
+    completed = subprocess.run(
         command,
         cwd=TOOLS_DIR.parent,
+        input=catalog_bytes,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    if UNPINNED_CATALOG_WARNING in stderr.splitlines():
+        print(UNPINNED_CATALOG_WARNING, file=sys.stderr)
+        stderr = stderr.replace(UNPINNED_CATALOG_WARNING, "", 1)
+    proc = subprocess.CompletedProcess(
+        completed.args, completed.returncode, completed.stdout.decode("utf-8", errors="replace"), stderr,
     )
     if proc.returncode != 0:
         hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
@@ -1455,24 +1465,18 @@ def _run_transaction_with_catalog_capture(
         # run_transaction executes the CLI from the Open Ocean project root.
         selected_path = TOOLS_DIR.parent / selected_path
     try:
-        _raw, parsed, source_digest = capture_selected_catalog(selected_path)
-        staged_bytes = transaction_catalog_bytes(parsed, selected_path)
+        raw = read_catalog_bytes(selected_path)
+        # The path carries the origin for relative resolved_source entries.
+        # The child verifies and parses the captured bytes from its pipe.
+        transaction = run_transaction(
+            **transaction_options, modules_catalog=selected_path, catalog_bytes=raw,
+        )
+        return transaction, parse_catalog(raw, selected_path), sha256(raw).hexdigest()
     except CatalogHandoffError as exc:
-        raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}") from exc
-
-    # Keep the transaction's existing no-workspace-writes guarantee for a failed preflight.
-    try:
-        with tempfile.TemporaryDirectory(prefix=".ocean-catalog-capture-") as temporary_dir:
-            transaction_catalog = Path(temporary_dir) / "modules.catalog.json"
-            transaction_catalog.write_bytes(staged_bytes)
-            transaction = run_transaction(
-                **{**transaction_options, "modules_catalog": transaction_catalog},
-            )
-            if transaction_catalog.read_bytes() != staged_bytes:
-                raise LifecycleError("Die erfasste Modulkatalog-Kopie änderte sich während der Transaktion.")
+        raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}", exit_code=3) from exc
     except OSError as exc:
-        raise LifecycleError("Die erfasste Modulkatalog-Kopie konnte nicht verarbeitet werden.") from exc
-    return transaction, parsed, source_digest
+        raise LifecycleError("Die Installer-Transaktion konnte den erfassten Modulkatalog nicht verarbeiten.",
+                             exit_code=3) from exc
 
 
 # The first import after an installation reads every package from disk, often through a virus scanner.
