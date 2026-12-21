@@ -57,7 +57,7 @@ working local installation. Every component is checked against a SHA-256 pin bef
 written, placed into an isolated workspace, activated there, and recorded so that the whole
 installation can be rolled back exactly.
 
-- **Offline by design** — no telemetry, no network calls beyond the pinned fetches you ask for.
+- **Local-first** — no telemetry. Installations fetch pinned sources, and previews use local Git source-pin checks.
 - **Dry-run first** — use `plan` to validate a composition. Placement requires `up --apply`.
 - **Fail-closed** — a hash mismatch stops the run before the first write.
 - **Reversible** — every change is logged and unwound in reverse order.
@@ -186,9 +186,18 @@ sequenceDiagram
 
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
 
-`ocean module list --json` uses the same workspace and source options, without a catalog ID. It verifies the local source inputs and returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It takes no write lock, writes no files and performs no network fetches. The list skips catalog entries the installer cannot address.
+`ocean module list --json` uses the same workspace and source options, without a catalog ID. It returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It runs the same local source-pin checks as an install preview. The command takes no write lock and performs no fetch or clone of its own. It skips unresolvable catalog entries individually and includes receipt-backed placements even when the install plan would skip them.
 
-Each row contains the exact `id`, a display `name` when provided, the workspace-relative `target`, and the commit `pin` (`kind` and `value`). The state is `absent` if the target is missing, `installed` if a matching installation receipt identifies the existing placement, or `unmanaged` for other existing targets. Installed rows use the receipt pin for `remove --expect-commit`. Other rows use the catalog or binding pin. Removal still checks the contents before changing the workspace.
+Each row contains the exact `id`, a display `name` when provided, the workspace-relative `target`, and the commit `pin` (`kind` and `value`). The state describes the placement and receipt at the time of the check. Actions still check workspace locks and revalidate before making changes.
+
+| State | Condition | `reason` |
+|---|---|---|
+| `absent` | Target is missing, the receipt allows installation, and install planning succeeds. A `removed` receipt allows reinstall. | |
+| `installed` | The current placement passes the same receipt, content, and Git checks as removal. The receipt pin can be used with `remove --expect-commit`. | |
+| `pending` | A valid `removing` receipt exists, even if the target is missing. | `removal-pending` |
+| `blocked` | The target is missing and an existing receipt is invalid or foreign. | `invalid-receipt` |
+| `modified` | The target and an installation receipt exist, but the removal check fails. This includes legacy receipts without a Git metadata hash. | `placement-verification-failed` |
+| `unmanaged` | The target exists and has no valid installation receipt. | `no-installation-receipt` |
 
 Pass `--expect-commit <commit>` to bind either command to a confirmed commit of exactly 40 lowercase hexadecimal characters. Preview checks the resolved source pin for installation and the workspace receipt's pin for removal. Apply repeats the check under the workspace write lock before changing the module or its receipt.
 

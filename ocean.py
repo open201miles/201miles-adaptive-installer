@@ -764,7 +764,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(report["message"], file=sys.stderr)
             else:
                 print(f"Katalogmodule im Workspace {report['workspace']}")
-                labels = {"absent": "fehlt", "installed": "installiert", "unmanaged": "nicht verwaltet"}
+                labels = {
+                    "absent": "fehlt", "installed": "installiert", "unmanaged": "nicht verwaltet",
+                    "modified": "Prüfung fehlgeschlagen", "pending": "Entfernung offen",
+                    "blocked": "gesperrt",
+                }
                 for module in report["modules"]:
                     name = f" ({module['name']})" if "name" in module else ""
                     print(f"{module['id']}{name} — {labels[module['state']]} — {module['target']}")

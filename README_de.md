@@ -57,7 +57,7 @@ lokale Installation. Jede Komponente wird vor dem ersten Schreibzugriff gegen ei
 SHA-256-Pin geprüft, in einen isolierten Arbeitsordner gelegt, dort aktiviert und so
 protokolliert, dass sich die ganze Installation exakt zurückrollen lässt.
 
-- **Offline gebaut** — keine Telemetrie, keine Netzzugriffe außer den gepinnten Abrufen, die du anforderst.
+- **Lokal ausgerichtet** — keine Telemetrie. Installationen rufen gepinnte Quellen ab. Die Vorschau verwendet lokale Git-Prüfungen der Quell-Pins.
 - **Erst Probelauf** — `plan` prüft die Komposition. Die Platzierung erfordert `up --apply`.
 - **Fail-Closed** — eine Hash-Abweichung stoppt den Lauf vor dem ersten Schreibzugriff.
 - **Umkehrbar** — jede Änderung wird protokolliert und in umgekehrter Reihenfolge zurückgenommen.
@@ -187,9 +187,18 @@ sequenceDiagram
 
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
 
-`ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl prüft die lokalen Quellen und gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück. Er setzt keine Schreibsperre, schreibt keine Dateien und lädt nichts aus dem Netzwerk. Katalogeinträge, die der Installer nicht adressieren kann, überspringt er.
+`ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück und verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau. Er setzt keine Schreibsperre und führt selbst weder einen Fetch noch einen Klon aus. Nicht auflösbare Katalogeinträge überspringt er einzeln. Installationen mit gültigem Beleg zeigt er auch dann an, wenn die Installationsplanung sie überspringen würde.
 
-Jeder Eintrag enthält die exakte `id`, den Anzeigenamen `name`, falls vorhanden, das zum Workspace relative Ziel `target` und den Commit-Pin `pin` mit `kind` und `value`. Der Status ist `absent` bei fehlendem Ziel, `installed` bei einem vorhandenen Ziel mit passendem Installationsbeleg oder `unmanaged` bei einem sonstigen vorhandenen Ziel. Installierte Einträge liefern den Pin aus dem Beleg für `remove --expect-commit`. Die übrigen Einträge liefern den Pin aus dem Katalog oder der Komponentenbindung. Vor dem Entfernen prüft der Installer weiterhin den Inhalt des Zielverzeichnisses.
+Jeder Eintrag enthält die exakte `id`, den Anzeigenamen `name`, falls vorhanden, das zum Workspace relative Ziel `target` und den Commit-Pin `pin` mit `kind` und `value`. Der Status beschreibt Ziel und Beleg zum Prüfzeitpunkt. Vor einer Änderung prüfen die Aktionsbefehle die Workspace-Sperren und wiederholen die Prüfung.
+
+| Status | Bedingung | `reason` |
+|---|---|---|
+| `absent` | Das Ziel fehlt, der Beleg lässt die Installation zu und die Installationsplanung ist erfolgreich. Ein Beleg mit Status `removed` erlaubt die Neuinstallation. | |
+| `installed` | Das vorhandene Ziel besteht dieselben Beleg-, Inhalts- und Git-Prüfungen wie beim Entfernen. Der Pin aus dem Beleg ist für `remove --expect-commit` geeignet. | |
+| `pending` | Ein gültiger Beleg mit Status `removing` liegt vor, auch bei fehlendem Ziel. | `removal-pending` |
+| `blocked` | Das Ziel fehlt und ein vorhandener Beleg ist ungültig oder fremd. | `invalid-receipt` |
+| `modified` | Ziel und Installationsbeleg sind vorhanden, aber die Prüfung für das Entfernen schlägt fehl. Dazu zählen Altbelege ohne Git-Metadaten-Hash. | `placement-verification-failed` |
+| `unmanaged` | Das Ziel ist vorhanden und hat keinen gültigen Installationsbeleg. | `no-installation-receipt` |
 
 Mit `--expect-commit <commit>` bindest du beide Befehle an einen bestätigten Commit aus genau 40 kleingeschriebenen Hexadezimalzeichen. Die Vorschau prüft beim Installieren den aufgelösten Quell-Pin und beim Entfernen den Pin aus dem Workspace-Receipt. Mit `--apply` wiederholt der Installer die Prüfung unter der Schreibsperre, bevor er das Modul oder sein Receipt ändert.
 

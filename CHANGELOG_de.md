@@ -8,7 +8,7 @@
 
 ### Hinzugefügt
 
-- `ocean module list` zeigt lokal an, welche Katalogmodule fehlen, vom Installer installiert wurden oder außerhalb seiner Verwaltung liegen. Über `--json` können Anwendungen die Belegprüfung des Installers nutzen.
+- `ocean module list` zeigt an, welche Module installiert werden können, welche vorhandenen Installationen die Prüfung bestehen und wo Hindernisse vorliegen. `--json` liefert Ursachencodes für gesperrte, zur Entfernung vorgemerkte, veränderte und nicht verwaltete Module. Der Befehl verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau und führt selbst weder einen Fetch noch einen Klon aus.
 
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
 

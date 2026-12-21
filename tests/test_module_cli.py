@@ -324,10 +324,16 @@ def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatc
         }
 
     def unexpected_call(*args, **kwargs):
-        pytest.fail("module list must not enter the write-lock or fetch path")
+        pytest.fail("module list must not enter the write-lock path")
+
+    plan_and_fetch = module_cli.plan_and_fetch
+
+    def preview_only(*args, **kwargs):
+        assert kwargs["apply"] is False
+        return plan_and_fetch(*args, **kwargs)
 
     monkeypatch.setattr(module_cli, "_module_write_lock", unexpected_call)
-    monkeypatch.setattr(module_cli, "plan_and_fetch", unexpected_call)
+    monkeypatch.setattr(module_cli, "plan_and_fetch", preview_only)
     before = snapshot()
 
     code, report = _invoke_json(fixture, capsys, "list")
@@ -380,6 +386,98 @@ def test_module_list_rejects_invalid_inputs(fixture, capsys):
     with pytest.raises(SystemExit) as exc:
         ocean.main(["module", "list", "fixture-module", *_composition_args(fixture)])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_module_list_blocks_invalid_receipt_without_target(fixture, capsys, foreign):
+    _, preview = _invoke_json(fixture, capsys)
+    receipt_path = Path(preview["receipt_path"])
+    receipt_path.parent.mkdir()
+    if foreign:
+        receipt = module_cli._receipt_payload(
+            "other-module", fixture["module_pin"], fixture["module_repository"],
+            "modules/fixture-module", (1, 2), "a" * 64, "b" * 64,
+        )
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    else:
+        receipt_path.write_text("{", encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "blocked"
+    assert listed["modules"][0]["reason"] == "invalid-receipt"
+    code, install = _invoke_json(fixture, capsys, apply=True)
+    assert code == 5
+    assert install["result"] == "preserved"
+    assert not Path(install["target"]).exists()
+
+
+@pytest.mark.parametrize("change", ["contents", "git-metadata", "legacy-receipt"])
+def test_module_list_checks_remove_placement(fixture, capsys, change):
+    code, installed = _invoke_json(fixture, capsys, apply=True)
+    assert code == 0
+    target = Path(installed["target"])
+    if change == "contents":
+        (target / "module.py").write_text("changed\n", encoding="utf-8")
+    elif change == "git-metadata":
+        with (target / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write("\n[fixture]\n\tchanged = true\n")
+    else:
+        receipt_path = Path(installed["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        del receipt["git_meta_sha256"]
+        receipt["content_hash"] = canonical_hash(receipt)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "modified"
+    assert listed["modules"][0]["reason"] == "placement-verification-failed"
+    code, removal = _invoke_json(fixture, capsys, "remove")
+    assert code == 5
+    assert removal["result"] == "preserved"
+
+
+def test_module_list_isolates_catalog_resolution_error(fixture, capsys):
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"].insert(0, {"id": "invalid-source", "source_of_truth": None})
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert [(row["id"], row["state"]) for row in listed["modules"]] == [("fixture-module", "absent")]
+    code, install = _invoke_json(fixture, capsys)
+    assert code == 0
+    assert install["result"] == "planned"
+
+
+def test_module_list_keeps_receipt_backed_runtime_provider(fixture, capsys):
+    code, installed = _invoke_json(fixture, capsys, apply=True)
+    assert code == 0
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["provides"] = ["runtime.host"]
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "installed"
+    assert listed["modules"][0]["pin"] == installed["pin"]
+    code, removal = _invoke_json(fixture, capsys, "remove", apply=True)
+    assert code == 0
+    assert removal["result"] == "removed"
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"] == []
+
+
+def test_module_list_allows_reinstall_after_removal(fixture, capsys):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "absent"
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
 
 
 def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
@@ -941,6 +1039,14 @@ def test_remove_partial_delete_then_retry_reports_pending(fixture, capsys, monke
     assert retry_code == module_cli.PENDING_EXIT_CODE
     assert retry["result"] == "pending"
     assert Path(retry["quarantine_path"]) == quarantine_target
+    assert not Path(retry["target"]).exists()
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "pending"
+    assert listed["modules"][0]["reason"] == "removal-pending"
+    code, install = _invoke_json(fixture, capsys, apply=True)
+    assert code == module_cli.PENDING_EXIT_CODE
+    assert install["result"] == "pending"
 
 
 def test_remove_content_change_after_quarantine_is_reported_with_location(fixture, capsys, monkeypatch):

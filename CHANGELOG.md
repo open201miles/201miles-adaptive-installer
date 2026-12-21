@@ -8,7 +8,7 @@
 
 ### Added
 
-- `ocean module list` reports absent, installer-managed, and unmanaged catalog modules locally. The `--json` output lets clients use the installer's receipt checks.
+- `ocean module list` reports installation readiness, verified placements, and blockers. The `--json` output includes reason codes for blocked, pending, modified, and unmanaged modules. The command uses the same local source-pin checks as an install preview and performs no fetch or clone of its own.
 
 ### Changed: the `marker` recipe brings notes, roles, schedules and working agents
 
