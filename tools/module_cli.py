@@ -550,7 +550,7 @@ def _catalog_entry(modules_catalog: Path, module_id: str) -> dict[str, Any]:
     return matches[0]
 
 
-def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str, ResolvedComponent]:
     entry = _catalog_entry(args.modules_catalog, module_id)
     try:
         load_system_manifest(args.system_manifest)
@@ -564,7 +564,7 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str,
                                  exit_code=3)
 
     component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-    resolve_module(component, args.modules_catalog, bindings)
+    resolve_module(component, args.modules_catalog, bindings, catalog_entry=entry)
     if component.detail.get("catalog_id") != module_id:
         reason = component.detail.get("reason", "Modul ist nicht aufgelöst.")
         raise ModuleCommandError(f"Modul kann nicht aufgelöst werden: {reason}", exit_code=3)
@@ -590,7 +590,7 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str,
         raise ModuleCommandError("Modul besitzt keinen gültigen vollständigen Commit-Pin.", exit_code=3)
     if not isinstance(repository, str) or not repository.strip():
         raise ModuleCommandError("Modul besitzt keine geprüfte Git-Quelle.", exit_code=3)
-    return entry, pin, repository, bindings
+    return entry, pin, repository, component
 
 
 def _env_required(module_path: Path, workspace: Path) -> bool:
@@ -658,6 +658,8 @@ def _resolve_preview(
     receipt_path: Path,
     pin: str,
     repository: str,
+    component: ResolvedComponent,
+    entry: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     if target.exists() or target.is_symlink():
         try:
@@ -680,9 +682,9 @@ def _resolve_preview(
         return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="noop",
                        message="Zielverzeichnis ist nicht vorhanden."), 0
 
-    component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-    resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
-    outcomes = plan_and_fetch([component], args.modules_catalog, args.workspace, apply=False)
+    outcomes = plan_and_fetch(
+        [component], args.modules_catalog, args.workspace, apply=False, resolved_catalog_source=(entry, pin),
+    )
     outcome = outcomes[0] if outcomes else None
     if outcome is None or outcome.action != "planned":
         detail = outcome.detail if outcome is not None else {}
@@ -702,6 +704,8 @@ def _install_apply(
     receipt_path: Path,
     pin: str,
     repository: str,
+    component: ResolvedComponent,
+    entry: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     workspace = args.workspace
     modules_root = workspace / "modules"
@@ -737,10 +741,10 @@ def _install_apply(
     promoted = False
     preserve_staging = False
     try:
-        component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-        resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
         _check_workspace_locks(workspace)
-        outcomes = plan_and_fetch([component], args.modules_catalog, stage_root, apply=True)
+        outcomes = plan_and_fetch(
+            [component], args.modules_catalog, stage_root, apply=True, resolved_catalog_source=(entry, pin),
+        )
         outcome = outcomes[0] if outcomes else None
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
@@ -1022,7 +1026,7 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
         target = workspace / "modules" / safe_target_id
         receipt_path = workspace / RECEIPT_DIRNAME / f"{safe_target_id}.json"
 
-        def prepare() -> dict[str, Any] | None:
+        def prepare() -> tuple[dict[str, Any] | None, ResolvedComponent, dict[str, Any]]:
             nonlocal pin, repository
             _assert_resolved_workspace(workspace)
             _check_workspace_locks(workspace)
@@ -1034,11 +1038,14 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
                 if target.is_symlink():
                     raise ModuleCommandError("Modulziel ist ein Symlink oder Reparse-Point.", exit_code=7)
                 _unredirected_directory(target)
-            _entry, pin, repository, _bindings = _verify_inputs(args, module_id)
+            entry, pin, repository, component = _verify_inputs(args, module_id)
             _check_workspace_locks(workspace)
-            return _read_receipt(receipt_path, module_id, f"modules/{module_id}")
+            receipt = _read_receipt(receipt_path, module_id, f"modules/{module_id}")
+            return receipt, component, entry
 
-        def run_prepared(receipt: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
+        def run_prepared(
+            receipt: dict[str, Any] | None, component: ResolvedComponent, entry: dict[str, Any],
+        ) -> tuple[dict[str, Any], int]:
             assert target is not None and receipt_path is not None and workspace is not None
             assert pin is not None and repository is not None
             if expected_commit is not None:
@@ -1090,11 +1097,13 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
             if not (target.exists() or target.is_symlink()):
                 _unredirected_directory(workspace / "modules", allow_missing=True)
             if not args.apply:
-                report, code = _resolve_preview(args, module_id, action, target, receipt_path, pin, repository)
+                report, code = _resolve_preview(
+                    args, module_id, action, target, receipt_path, pin, repository, component, entry,
+                )
                 _check_workspace_locks(workspace)
                 _check_start_lock_readonly(workspace)
                 return report, code
-            return _install_apply(args, module_id, target, receipt_path, pin, repository)
+            return _install_apply(args, module_id, target, receipt_path, pin, repository, component, entry)
 
         if args.apply:
             # The lifecycle lock is held from the first workspace check through
@@ -1104,18 +1113,18 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
             _assert_start_lock_path(workspace)
             with _module_write_lock(workspace):
                 _check_workspace_locks(workspace)
-                receipt = prepare()
+                prepared = prepare()
                 _check_workspace_locks(workspace)
-                report, code = run_prepared(receipt)
+                report, code = run_prepared(*prepared)
         else:
             # Preview observes both lock mechanisms without creating or changing files.
             _assert_resolved_workspace(workspace)
             _check_workspace_locks(workspace)
             _check_start_lock_readonly(workspace)
-            receipt = prepare()
+            prepared = prepare()
             _check_workspace_locks(workspace)
             _check_start_lock_readonly(workspace)
-            report, code = run_prepared(receipt)
+            report, code = run_prepared(*prepared)
         if code == 0:
             report["expected_commit"] = expected_commit
         return report, code

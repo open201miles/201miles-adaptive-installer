@@ -290,6 +290,32 @@ def test_install_expected_commit_mismatch_leaves_workspace_unchanged(fixture, ca
     module_cli._check_start_lock_readonly(workspace)
 
 
+def test_install_fetches_locked_pin_after_catalog_changes(fixture, capsys, monkeypatch):
+    workspace = Path(fixture["workspace"])
+    catalog_path = Path(fixture["catalog"])
+    pin = fixture["module_pin"]
+    resolve_module = module_cli.resolve_module
+    resolutions = 0
+
+    def resolve_then_change_catalog(component, path, bindings, **kwargs):
+        nonlocal resolutions
+        resolutions += 1
+        resolve_module(component, path, bindings, **kwargs)
+        if resolutions == 1:
+            catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+            catalog["modules"][0]["commit_sha"] = "0" * 40
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    monkeypatch.setattr(module_cli, "resolve_module", resolve_then_change_catalog)
+    code, report = _invoke_json(fixture, capsys, apply=True, expect_commit=pin)
+
+    assert code == 0, report
+    assert resolutions == 1
+    assert report["result"] == "installed"
+    assert _git(Path(report["target"]), "rev-parse", "HEAD") == pin
+    assert not list(workspace.glob("modules/.ocean-module-stage-*"))
+
+
 def test_unknown_catalog_id_is_rejected(fixture, capsys):
     code, report = _invoke_json(fixture, capsys, module_id="missing-module")
 
@@ -677,7 +703,7 @@ def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(
 ):
     stage_roots = []
 
-    def retain_checkout(_components, _catalog, workspace, *, apply):
+    def retain_checkout(_components, _catalog, workspace, *, apply, resolved_catalog_source):
         assert apply is True
         stage = Path(workspace)
         stage_roots.append(stage)
