@@ -42,8 +42,17 @@ python -m tools.package_desktop_runtime --resources "path/to/resources" --gui-re
 Der Referenzklon bleibt außerhalb der Paketressourcen. Falls die mile200- oder
 Installer-Staging-Klone ihre Remote-Referenzen entfernt haben, ergänze
 `--bach-reference-repo` bzw. `--ocean-reference-repo` mit einem aktuellen Klon der
-jeweiligen Quelle. Erfolgreich geprüfte Commits erscheinen im Feld
-`source_provenance` des Paketindex `composition/desktop-runtime.json`.
+jeweiligen Quelle. `--main-ref` akzeptiert ausschließlich Remote-Tracking-Referenzen
+(z. B. `origin/main` oder `refs/remotes/origin/main`); lokale Branches und Tags
+werden abgewiesen. Zudem prüft das Gate die konfigurierte Remote-URL gegen die
+erwarteten kanonischen Repositories (`open201miles/201miles-adaptive-installer`,
+`ellmos-ai/bach`, `open201miles/201miles-universal-gui` sowie die
+Weiterleitungs-Altnamen für Installer und GUI) und protokolliert `remote_name` und
+`remote_url` neben dem Commit im Feld `source_provenance` des Paketindex
+`composition/desktop-runtime.json`. Rezepte (`recipe`) und `module-mirrors` werden
+weiterhin über ihren Commit- und Katalogabgleich geprüft; ein separates
+Abstammungs-Gate dafür erfordert eigene Referenzklon-Optionen.
 Ein ausdrücklich freigegebener privater GUI-Pin benötigt einen Eintrag für
 `gui` und den exakten Commit in der mit `--private-pin-allowlist` übergebenen
-Liste. Die SHA-256-Prüfung des ZIP gilt auch für diesen Pfad.
+Liste (bei gesetztem Feld `repository` wird auch die Remote-URL dagegen geprüft).
+Die SHA-256-Prüfung des ZIP gilt auch für diesen Pfad.

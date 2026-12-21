@@ -85,7 +85,22 @@ def _create_branched_repo(
     }
 
 
-def _clone_snapshot(git: Path, remote: Path, target: Path, commit: str, *, strip_origin: bool = False) -> Path:
+_CANONICAL_REMOTE_URLS = {
+    "ocean": "https://github.com/open201miles/201miles-adaptive-installer.git",
+    "bach": "https://github.com/ellmos-ai/bach.git",
+    "gui": "https://github.com/open201miles/201miles-universal-gui.git",
+}
+
+
+def _clone_snapshot(
+    git: Path,
+    remote: Path,
+    target: Path,
+    commit: str,
+    *,
+    strip_origin: bool = False,
+    origin_url: str | None = None,
+) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     _run_git(git, remote.parent, "clone", "--quiet", str(remote), str(target))
     _run_git(git, target, "checkout", "--detach", commit)
@@ -94,6 +109,8 @@ def _clone_snapshot(git: Path, remote: Path, target: Path, commit: str, *, strip
         for ref in _run_git(git, target, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes").splitlines():
             if ref.strip():
                 _run_git(git, target, "update-ref", "-d", ref.strip())
+    elif origin_url is not None:
+        _run_git(git, target, "remote", "set-url", "origin", origin_url)
     return target
 
 
@@ -144,18 +161,46 @@ def source_repo_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[str,
     snap_root = root / "snapshots"
     snapshots: dict[str, dict[str, Path]] = {
         "ocean": {
-            "main_head": _clone_snapshot(git, ocean_info["remote"], snap_root / "ocean-main_head", ocean_info["main_head"]),
-            "unmerged": _clone_snapshot(git, ocean_info["remote"], snap_root / "ocean-unmerged", ocean_info["unmerged"]),
+            "main_head": _clone_snapshot(
+                git,
+                ocean_info["remote"],
+                snap_root / "ocean-main_head",
+                ocean_info["main_head"],
+                origin_url=_CANONICAL_REMOTE_URLS["ocean"],
+            ),
+            "unmerged": _clone_snapshot(
+                git,
+                ocean_info["remote"],
+                snap_root / "ocean-unmerged",
+                ocean_info["unmerged"],
+                origin_url=_CANONICAL_REMOTE_URLS["ocean"],
+            ),
             "stripped_main_head": _clone_snapshot(
                 git, ocean_info["remote"], snap_root / "ocean-stripped_main", ocean_info["main_head"], strip_origin=True
             ),
         },
         "bach": {
-            "main_head": _clone_snapshot(git, bach_info["remote"], snap_root / "bach-main_head", bach_info["main_head"]),
-            "main_ancestor": _clone_snapshot(
-                git, bach_info["remote"], snap_root / "bach-main_ancestor", bach_info["main_ancestor"]
+            "main_head": _clone_snapshot(
+                git,
+                bach_info["remote"],
+                snap_root / "bach-main_head",
+                bach_info["main_head"],
+                origin_url=_CANONICAL_REMOTE_URLS["bach"],
             ),
-            "unmerged": _clone_snapshot(git, bach_info["remote"], snap_root / "bach-unmerged", bach_info["unmerged"]),
+            "main_ancestor": _clone_snapshot(
+                git,
+                bach_info["remote"],
+                snap_root / "bach-main_ancestor",
+                bach_info["main_ancestor"],
+                origin_url=_CANONICAL_REMOTE_URLS["bach"],
+            ),
+            "unmerged": _clone_snapshot(
+                git,
+                bach_info["remote"],
+                snap_root / "bach-unmerged",
+                bach_info["unmerged"],
+                origin_url=_CANONICAL_REMOTE_URLS["bach"],
+            ),
             "stripped_main_head": _clone_snapshot(
                 git, bach_info["remote"], snap_root / "bach-stripped_main", bach_info["main_head"], strip_origin=True
             ),
@@ -164,11 +209,27 @@ def source_repo_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[str,
             ),
         },
         "gui": {
-            "main_head": _clone_snapshot(git, gui_info["remote"], snap_root / "gui-main_head", gui_info["main_head"]),
-            "main_ancestor": _clone_snapshot(
-                git, gui_info["remote"], snap_root / "gui-main_ancestor", gui_info["main_ancestor"]
+            "main_head": _clone_snapshot(
+                git,
+                gui_info["remote"],
+                snap_root / "gui-main_head",
+                gui_info["main_head"],
+                origin_url=_CANONICAL_REMOTE_URLS["gui"],
             ),
-            "unmerged": _clone_snapshot(git, gui_info["remote"], snap_root / "gui-unmerged", gui_info["unmerged"]),
+            "main_ancestor": _clone_snapshot(
+                git,
+                gui_info["remote"],
+                snap_root / "gui-main_ancestor",
+                gui_info["main_ancestor"],
+                origin_url=_CANONICAL_REMOTE_URLS["gui"],
+            ),
+            "unmerged": _clone_snapshot(
+                git,
+                gui_info["remote"],
+                snap_root / "gui-unmerged",
+                gui_info["unmerged"],
+                origin_url=_CANONICAL_REMOTE_URLS["gui"],
+            ),
         },
         "recipe": {
             "main_head": _clone_snapshot(git, recipe_info["remote"], snap_root / "recipe-main_head", recipe_info["main_head"]),
@@ -335,6 +396,8 @@ def test_prepare_resources_accepts_origin_main_head_and_ancestor(
         "main_ref": "origin/main",
         "main_commit": fixture["ocean"]["main_head"],
         "reference_repo": "packaged",
+        "remote_name": "origin",
+        "remote_url": _CANONICAL_REMOTE_URLS["ocean"],
     }
     assert provenance["bach"] == {
         "commit": fixture["bach"]["main_ancestor"],
@@ -342,6 +405,8 @@ def test_prepare_resources_accepts_origin_main_head_and_ancestor(
         "main_ref": "origin/main",
         "main_commit": fixture["bach"]["main_head"],
         "reference_repo": "packaged",
+        "remote_name": "origin",
+        "remote_url": _CANONICAL_REMOTE_URLS["bach"],
     }
     assert provenance["gui"] == {
         "commit": fixture["gui"]["main_ancestor"],
@@ -349,6 +414,8 @@ def test_prepare_resources_accepts_origin_main_head_and_ancestor(
         "main_ref": "origin/main",
         "main_commit": fixture["gui"]["main_head"],
         "reference_repo": "external_reference",
+        "remote_name": "origin",
+        "remote_url": _CANONICAL_REMOTE_URLS["gui"],
     }
     assert (fixture["resources"] / "desktop_backend.py").is_file()
     written_index = json.loads((fixture["composition"] / "desktop-runtime.json").read_text(encoding="utf-8"))
@@ -449,16 +516,159 @@ def test_prepare_resources_accepts_stripped_origin_with_reference_repos_or_custo
     assert index["source_provenance"]["ocean"]["reference_repo"] == "external_reference"
     assert index["source_provenance"]["bach"]["reference_repo"] == "external_reference"
 
-    # Also accept a custom --main-ref when staged clones retain a local branch instead of origin/main.
+    # Full remote-tracking ref syntax is accepted.
+    remote_ref_index = package_desktop_runtime.prepare_resources(
+        fixture["resources"],
+        ocean_reference_repo=ref_ocean,
+        bach_reference_repo=ref_bach,
+        main_ref="refs/remotes/origin/main",
+    )
+    assert remote_ref_index["source_provenance"]["bach"]["main_ref"] == "refs/remotes/origin/main"
+    assert remote_ref_index["source_provenance"]["bach"]["remote_name"] == "origin"
+    assert remote_ref_index["source_provenance"]["bach"]["reference_repo"] == "external_reference"
+
+    # Local branch refs are rejected even if present inside the staged clone.
     _run_git(fixture["git"], fixture["ocean_pkg"], "update-ref", "refs/heads/release-main", fixture["ocean"]["main_head"])
     _run_git(fixture["git"], fixture["bach_pkg"], "update-ref", "refs/heads/release-main", fixture["bach"]["main_head"])
     _run_git(fixture["git"], fixture["composition"] / "gui", "update-ref", "refs/heads/release-main", fixture["gui"]["main_head"])
-    custom_index = package_desktop_runtime.prepare_resources(
-        fixture["resources"],
-        main_ref="refs/heads/release-main",
+    with pytest.raises(DesktopRuntimeError, match="Remote-Tracking-Referenz"):
+        package_desktop_runtime.prepare_resources(
+            fixture["resources"],
+            main_ref="refs/heads/release-main",
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_ref",
+    [
+        "",
+        "main",
+        "HEAD",
+        "origin/HEAD",
+        "refs/heads/main",
+        "refs/tags/v1.0.0",
+        "refs/origin/main",
+        "origin/../main",
+        "origin/main.lock",
+        "origin/main@{0}",
+        "origin//main",
+        "origin/main/",
+        "--upload-pack=evil",
+        "origin/main ",
+        "origin/my branch",
+        r"origin\main",
+    ],
+)
+def test_validate_main_ref_rejects_non_remote_tracking_or_unsafe_refs(bad_ref: str) -> None:
+    with pytest.raises(DesktopRuntimeError, match="Main-Referenz"):
+        package_desktop_runtime._validate_main_ref(bad_ref)
+
+
+def test_prepare_resources_accepts_legacy_redirect_and_ssh_remote_urls(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch, bundle_gui_repo=True)
+    _run_git(fixture["git"], fixture["ocean_pkg"], "remote", "set-url", "origin", "https://github.com/ellmos-ai/open-ocean")
+    _run_git(fixture["git"], fixture["bach_pkg"], "remote", "set-url", "origin", "git@github.com:ellmos-ai/bach.git")
+    _run_git(
+        fixture["git"],
+        fixture["composition"] / "gui",
+        "remote",
+        "set-url",
+        "origin",
+        "ssh://git@github.com/ellmos-ai/ellmos-system-gui.git",
     )
-    assert custom_index["source_provenance"]["bach"]["main_ref"] == "refs/heads/release-main"
-    assert custom_index["source_provenance"]["bach"]["reference_repo"] == "packaged"
+
+    index = package_desktop_runtime.prepare_resources(fixture["resources"])
+    assert index["source_provenance"]["ocean"]["remote_url"] == "https://github.com/ellmos-ai/open-ocean"
+    assert index["source_provenance"]["bach"]["remote_url"] == "git@github.com:ellmos-ai/bach.git"
+    assert index["source_provenance"]["gui"]["remote_url"] == "ssh://git@github.com/ellmos-ai/ellmos-system-gui.git"
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://github.com/attacker-fork/bach.git",
+        "http://github.com/ellmos-ai/bach.git",
+        "https://user:token@github.com/ellmos-ai/bach.git",
+        "https://github.com.evil.example/ellmos-ai/bach.git",
+        "https://github.com/ellmos-ai/bach.git?ref=main",
+        "file:///tmp/bach.git",
+        r"C:\local\bach.git",
+    ],
+)
+def test_prepare_resources_rejects_unexpected_or_unsafe_remote_url(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_url: str,
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch, bundle_gui_repo=True)
+    _run_git(fixture["git"], fixture["bach_pkg"], "remote", "set-url", "origin", bad_url)
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(bach\): Remote-URL"):
+        package_desktop_runtime.prepare_resources(fixture["resources"])
+
+
+def test_prepare_resources_rejects_missing_remote_url(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(source_repo_templates, tmp_path, monkeypatch, bundle_gui_repo=True)
+    _run_git(fixture["git"], fixture["bach_pkg"], "config", "--unset", "remote.origin.url")
+    with pytest.raises(DesktopRuntimeError, match=r"Paketbau-Gate \(bach\): Remote-URL für 'origin' fehlt"):
+        package_desktop_runtime.prepare_resources(fixture["resources"])
+
+
+def test_private_pin_allowlist_validates_optional_repository_field(
+    source_repo_templates: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = _build_package_fixture(
+        source_repo_templates,
+        tmp_path,
+        monkeypatch,
+        bach_ref="unmerged",
+        bundle_gui_repo=True,
+    )
+    _run_git(fixture["git"], fixture["bach_pkg"], "remote", "set-url", "origin", "https://github.com/org/private-bach.git")
+    allowlist_path = tmp_path / "allowlist.json"
+    _write_json(
+        allowlist_path,
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {
+                    "component": "bach",
+                    "commit": fixture["bach"]["unmerged"],
+                    "provenance": "Privater Integrations-Pin",
+                    "repository": "https://github.com/org/private-bach.git",
+                }
+            ],
+        },
+    )
+    index = package_desktop_runtime.prepare_resources(fixture["resources"], private_pin_allowlist=allowlist_path)
+    assert index["source_provenance"]["bach"]["remote_url"] == "https://github.com/org/private-bach.git"
+
+    _write_json(
+        allowlist_path,
+        {
+            "schema": package_desktop_runtime.PRIVATE_PIN_ALLOWLIST_SCHEMA,
+            "pins": [
+                {
+                    "component": "bach",
+                    "commit": fixture["bach"]["unmerged"],
+                    "provenance": "Falsch deklariertes Allowlist-Repo",
+                    "repository": "https://github.com/org/other-repo.git",
+                }
+            ],
+        },
+    )
+    with pytest.raises(DesktopRuntimeError, match="Allowlist-Repository"):
+        package_desktop_runtime.prepare_resources(fixture["resources"], private_pin_allowlist=allowlist_path)
 
 
 def test_prepare_resources_rejects_broken_explicit_reference_repo_or_missing_allowlist(
