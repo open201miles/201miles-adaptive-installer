@@ -36,6 +36,69 @@ def _component(kind: str, name: str, requirement: str = "recommended") -> dict:
     }
 
 
+class StageCleanupTests(unittest.TestCase):
+    def run_stage(self, identities, *, retained=False, fd_safe=True, entry=None, denied=False):
+        from tools import ocean_dev as dev
+
+        comp = SimpleNamespace(ref="module:fixture", requirement="required")
+        plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
+        stage = Path("synthetic-stage")
+        checkout = stage / "modules" / "fixture"
+        result = fetch_place.FetchOutcome(comp.ref, "fetched", {"dest": str(checkout)}, created_identity=(1, 2))
+        if retained:
+            result = fetch_place.FetchOutcome(comp.ref, "failed", {"cleanup": "preserved-checkout"})
+        with dev.ExitStack() as mocks:
+            def patch(obj, name, **kw):
+                return mocks.enter_context(mock.patch.object(obj, name, **kw))
+
+            patch(dev.tempfile, "mkdtemp", return_value=str(stage))
+            patch(Path, "resolve", return_value=stage.parent)
+            patch(dev, "_unredirected_directory_identity", side_effect=identities)
+            patch(dev, "plan_and_fetch", return_value=[result])
+            scan = patch(dev.os, "scandir")
+            scan.return_value.__enter__.return_value = [entry] if entry else []
+            cleanup = patch(dev.shutil, "rmtree", side_effect=PermissionError if denied else None)
+            cleanup.avoids_symlink_attacks = fd_safe
+            forced = patch(dev, "force_rmtree")
+            chmod = patch(dev.os, "chmod")
+            path_chmod = patch(Path, "chmod")
+            with dev.ExitStack() as stack:
+                dev._stage_sources(stack, [comp], {}, [plan])
+            forced.assert_not_called()
+            chmod.assert_not_called()
+            path_chmod.assert_not_called()
+            if retained:
+                self.assertEqual(plan.action, "failed")
+            return cleanup
+
+    def test_shared_stage_cleanup_needs_known_unchanged_identities(self):
+        root, module, other = (1, 1), (1, 2), (1, 3)
+        for observed in ([(1, 0)], [root, other], [root, root, other],
+                         [root, root, module, other], [root, PermissionError()]):
+            self.run_stage(observed).assert_not_called()
+        self.run_stage([root, root, module, root]).assert_called_once_with(Path("synthetic-stage"))
+
+    def test_retained_provider_protects_shared_stage(self):
+        self.run_stage([(1, 1)], retained=True).assert_not_called()
+
+    def test_path_based_cleanup_rejects_links_and_reparse_points(self):
+        import stat
+
+        for mode, attributes in ((stat.S_IFLNK, 0), (stat.S_IFDIR, 0x400), (stat.S_IFREG, 0x400)):
+            entry = mock.Mock()
+            entry.stat.return_value = SimpleNamespace(st_mode=mode, st_file_attributes=attributes)
+            self.run_stage([(1, 1), (1, 1)], fd_safe=False, entry=entry).assert_not_called()
+            entry.stat.assert_called_once_with(follow_symlinks=False)
+
+    def test_readonly_hard_link_does_not_trigger_permission_retry(self):
+        import stat
+
+        entry = mock.Mock()
+        entry.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=2)
+        cleanup = self.run_stage([(1, 1), (1, 1), (1, 2), (1, 1)], fd_safe=False, entry=entry, denied=True)
+        cleanup.assert_called_once_with(Path("synthetic-stage"))
+
+
 class MarkerTransactionTests(unittest.TestCase):
     def test_overlay_checked_before_resolution_only_for_public_marker(self):
         from tools import ocean_dev
@@ -289,35 +352,6 @@ class OceanDevIntegrationTests(unittest.TestCase):
         self.assertEqual(self._run_report(apply=False)[0], 0)
         self.assertEqual(self._run_report()[0], 0)
         self.assertTrue(list(self.workspace.rglob("SKILL.md")))
-
-    def test_shared_stage_cleanup_needs_known_unchanged_identities(self):
-        from tools import ocean_dev
-
-        comp = SimpleNamespace(ref="module:fixture", requirement="required")
-        for identities, allowed in (([(1, 0)], False), ([(1, 1), (1, 2)], False),
-                                    ([(1, 1), (1, 1), (1, 3)], False), ([(1, 1), (1, 1), (1, 2)], True)):
-            plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
-            result = fetch_place.FetchOutcome(comp.ref, "fetched", {"dest": "fixture"}, created_identity=(1, 2))
-            with mock.patch.object(ocean_dev.tempfile, "mkdtemp", return_value=str(self.root)), \
-                    mock.patch.object(ocean_dev, "_unredirected_directory_identity", side_effect=identities), \
-                    mock.patch.object(ocean_dev, "force_rmtree") as cleanup, \
-                    mock.patch.object(ocean_dev, "plan_and_fetch", return_value=[result]), \
-                    ocean_dev.ExitStack() as stack:
-                ocean_dev._stage_sources(stack, [comp], {}, [plan])
-            self.assertEqual(cleanup.called, allowed)
-
-    def test_retained_provider_protects_shared_stage(self):
-        from tools import ocean_dev
-
-        comp = SimpleNamespace(ref="module:fixture", requirement="required")
-        plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
-        retained = fetch_place.FetchOutcome(comp.ref, "failed", {"cleanup": "preserved-checkout"})
-        with mock.patch.object(ocean_dev, "force_rmtree") as cleanup, \
-                mock.patch.object(ocean_dev, "plan_and_fetch", return_value=[retained]), \
-                ocean_dev.ExitStack() as stack:
-            ocean_dev._stage_sources(stack, [comp], {}, [plan])
-        cleanup.assert_not_called()
-        self.assertEqual(plan.action, "failed")
 
     def test_direct_apply_uses_one_catalog_and_blocks_incomplete_placement(self):
         from tools import ocean_dev

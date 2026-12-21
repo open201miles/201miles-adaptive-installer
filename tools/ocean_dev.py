@@ -57,6 +57,8 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import stat
 import sys
 import tempfile
 from contextlib import ExitStack
@@ -633,6 +635,20 @@ def render_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _check_stage_entries(stage: Path) -> None:
+    """Reject links and Windows reparse points before path-based tree removal."""
+    pending = [stage]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if (stat.S_ISLNK(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise FetchError("redirected staging entry")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+
+
 def _stage_sources(
     stack: ExitStack, components: list[ResolvedComponent], catalog: Path | dict[str, Any],
     prospective: list[FetchOutcome],
@@ -642,8 +658,11 @@ def _stage_sources(
     if not pending:
         return {}
     # A TemporaryDirectory finalizer would also remove retained checkouts.
-    stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-")).resolve()
+    stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-"))
     try:
+        # Canonicalize the temporary parent (e.g. /var on macOS), never a
+        # replacement link at the directory we just created.
+        stage = stage.parent.resolve(strict=True) / stage.name
         identity = _unredirected_directory_identity(stage)
         if not identity or not identity[1]:
             raise FetchError("unknown staging identity")
@@ -660,15 +679,23 @@ def _stage_sources(
         try:
             if _unredirected_directory_identity(stage) != identity:
                 return
+            # fd-based rmtree unlinks symlinks without traversing them. On
+            # path-based platforms also reject junctions and other reparse points.
+            if not shutil.rmtree.avoids_symlink_attacks:
+                _check_stage_entries(stage)
             for result in staged.values():
                 if result.action == "fetched":
                     expected = result.created_identity
                     if (not expected or not expected[1]
                             or _unredirected_directory_identity(Path(result.detail["dest"])) != expected):
                         return
+            if _unredirected_directory_identity(stage) != identity:
+                return
+            # Never chmod checkout entries, including hard links. Leave
+            # read-only remnants rather than retrying through an unsafe path.
+            shutil.rmtree(stage)
         except (OSError, FetchError):
-            return
-        force_rmtree(stage)
+            print("Staging directory could not be safely removed.", file=sys.stderr)
 
     if staged.keys() == pending.keys() and not any(preserves_checkout(o) for o in staged.values()):
         stack.callback(cleanup_owned_stage)
