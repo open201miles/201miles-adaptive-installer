@@ -923,3 +923,82 @@ def test_package_desktop_runtime_cli_gate_and_provenance_output(
     assert output["source_provenance"]["bach"]["status"] == "private_pin_allowlist"
     assert output["source_provenance"]["gui"]["status"] == "origin_main_ancestor"
     assert output["source_provenance"]["gui"]["reference_repo"] == "external_reference"
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/ellmos-ai/bach.git",
+    "git@github.com:ellmos-ai/bach.git",
+    "ssh://git@ssh.github.com:443/ellmos-ai/bach.git",
+])
+def test_review_public_url_and_slug(url):
+    for expected in [None, "ellmos-ai/bach"]:
+        package_desktop_runtime._verify_remote_url(
+            component="bach", remote_name="origin", remote_url=url, expected_repository=expected,
+        )
+
+
+@pytest.mark.parametrize("url", [
+    "git@github.com/ellmos-ai/bach.git", "ssh://git@github.com:ellmos-ai/bach.git",
+    "https://github.com/ellmos-ai/.git", "http://example.invalid/a/b",
+    "https://placeholder@example.invalid/a/b", "file:" + "///example.invalid/a/b",
+])
+def test_review_invalid_url_not_echoed(url):
+    with pytest.raises(DesktopRuntimeError) as error:
+        package_desktop_runtime._verify_remote_url(
+            component="bach", remote_name="origin", remote_url=url, expected_repository=url,
+        )
+    assert url not in str(error.value)
+
+
+def test_review_gui_repository_needs_reference():
+    with pytest.raises(DesktopRuntimeError, match="--gui-reference-repo"):
+        package_desktop_runtime._verify_source_ancestry(
+            git=Path("git"), component="gui", commit="a" * 40, check_repo=None,
+            uses_external_reference=False, main_ref="origin/main", remote_name="origin",
+            allowlist={("gui", "a" * 40): {"repository": "org/gui", "provenance": "fixture"}},
+        )
+
+
+def test_review_exact_ref_and_remote(tmp_path, monkeypatch):
+    git = Path(shutil.which("git"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "NUL" if sys.platform == "win32" else "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    _run_git(git, tmp_path, "init", "-q", "-b", "fixture")
+    main = _commit_file(git, tmp_path, "fixture.txt", "a", "initial")
+    other = _commit_file(git, tmp_path, "fixture.txt", "b", "second")
+    public = _CANONICAL_REMOTE_URLS["bach"]
+    private = "https://example.invalid/fixture/repo"
+    _run_git(git, tmp_path, "remote", "add", "origin", public)
+    for prefix in ("heads", "tags"):
+        _run_git(git, tmp_path, "update-ref", f"refs/{prefix}/origin/main", other)
+
+    def verify(commit, ref="origin/main", entry=None):
+        return package_desktop_runtime._verify_source_ancestry(
+            git=git, component="bach", commit=commit, check_repo=tmp_path,
+            uses_external_reference=False, main_ref=ref, remote_name="origin",
+            allowlist={} if entry is None else {("bach", commit): entry},
+        )
+
+    with pytest.raises(DesktopRuntimeError, match="Referenz"):
+        verify(other)
+    _run_git(git, tmp_path, "update-ref", "refs/remotes/origin/main", main)
+    assert verify(main)["main_commit"] == main
+    with pytest.raises(DesktopRuntimeError, match="kein Vorfahre"):
+        verify(other)
+    _run_git(git, tmp_path, "config", "remote.origin/sub.url", private)
+    _run_git(git, tmp_path, "update-ref", "refs/remotes/origin/sub/main", main)
+    with pytest.raises(DesktopRuntimeError, match="eindeutig"):
+        verify(main, "origin/sub/main")
+    _run_git(git, tmp_path, "config", f"url.{private}.insteadOf", public)
+    with pytest.raises(DesktopRuntimeError, match="Remote-URL"):
+        verify(main)
+    _run_git(git, tmp_path, "remote", "set-url", "origin", private)
+    assert verify(other, entry={"repository": private, "provenance": "fixture"})["remote_url"] == private
+    _run_git(git, tmp_path, "remote", "set-url", "origin", "https://placeholder@example.invalid/a/b")
+    with pytest.raises(DesktopRuntimeError) as error:
+        verify(other, entry={"provenance": "fixture"})
+    assert "placeholder" not in str(error.value)
+    _run_git(git, tmp_path, "remote", "set-url", "origin", private)
+    _run_git(git, tmp_path, "config", "--add", "remote.origin.url", public)
+    with pytest.raises(DesktopRuntimeError, match="Remote-URL"):
+        verify(main)

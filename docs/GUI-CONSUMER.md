@@ -56,3 +56,16 @@ Ein ausdrücklich freigegebener privater GUI-Pin benötigt einen Eintrag für
 `gui` und den exakten Commit in der mit `--private-pin-allowlist` übergebenen
 Liste (bei gesetztem Feld `repository` wird auch die Remote-URL dagegen geprüft).
 Die SHA-256-Prüfung des ZIP gilt auch für diesen Pfad.
+
+Das Gate löst Kurzformen ausschließlich unter `refs/remotes/` auf. Ein zweites
+Remote mit überlappendem Namen sperrt die Prüfung für mehrdeutige Pfade.
+Alle lokalen und von Git effektiv verwendeten Abrufadressen müssen auf dasselbe
+Repository zeigen. Dazu prüft das Gate auch Umschreibungen durch `insteadOf`
+ohne Netzabruf. Bei abweichenden Quellen oder eingebetteten Zugangsdaten
+bricht es ab, ohne die Adresse in den Paketindex oder die Fehlermeldung zu übernehmen.
+
+Für GitHub kann `repository` auch als `owner/repo` angegeben werden. Für private
+Server sind HTTPS, SSH mit dem Transportbenutzer `git` und die SCP-Schreibweise
+`git@host:gruppe/repo` zulässig. Verwende dabei dasselbe Protokoll und denselben
+Pfad wie im lokalen Klon. Bei gesetztem `repository` erfordert ein reines GUI-ZIP
+zusätzlich `--gui-reference-repo`. Die Freigabeliste ersetzt diese Prüfung nicht.

@@ -28,8 +28,12 @@ _COMMIT_RE = re.compile(r"[a-f0-9]{40}")
 _GOVERNED_COMPONENTS = ("ocean", "bach", "gui")
 _REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _REF_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
-_GITHUB_HTTPS_RE = re.compile(r"https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?", re.IGNORECASE)
-_GITHUB_SSH_RE = re.compile(r"(?:ssh://)?git@github\.com[:/]([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?", re.IGNORECASE)
+_GITHUB_SLUG_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+# Deliberately narrow transports: no passwords, query strings, escapes or file paths.
+_REPO_URL_RE = re.compile(
+    r"(?:(?:https://|ssh://git@)(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]{1,5}))?/"
+    r"|git@(?P<scp>[A-Za-z0-9.-]+):)(?P<path>[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)/?"
+)
 EXPECTED_ORIGIN_REPOS: dict[str, frozenset[str]] = {
     "ocean": frozenset(
         {
@@ -103,7 +107,7 @@ def _parse_remote_tracking_ref(main_ref: str) -> tuple[str, str]:
             "(z. B. 'origin/main' oder 'refs/remotes/origin/main') sein."
         )
     remote_name = parts[0]
-    if not _REMOTE_NAME_RE.fullmatch(remote_name) or remote_name == "refs":
+    if not _REMOTE_NAME_RE.fullmatch(remote_name) or remote_name == "refs" or remote_name.endswith(".lock"):
         raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate nennt kein gültiges Remote.")
     for segment in parts[1:]:
         if (
@@ -113,7 +117,7 @@ def _parse_remote_tracking_ref(main_ref: str) -> tuple[str, str]:
             or not _REF_SEGMENT_RE.fullmatch(segment)
         ):
             raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate ist ungültig.")
-    if parts[-1] == "HEAD":
+    if parts[-1].endswith(".") or parts[-1] == "HEAD":
         raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate darf nicht auf HEAD verweisen.")
     return main_ref, remote_name
 
@@ -124,29 +128,48 @@ def _validate_main_ref(main_ref: str) -> str:
     return validated_ref
 
 
-def _normalize_github_repo_slug(url: str | None) -> str | None:
-    """Normalize a canonical GitHub HTTPS or SSH URL to lowercase 'owner/repo', else None."""
-    if not isinstance(url, str):
+def _repository_identity(value: str, *, allow_slug: bool = False) -> tuple[str, str] | None:
+    if allow_slug and _GITHUB_SLUG_RE.fullmatch(value):
+        value = "https://github.com/" + value
+    match = _REPO_URL_RE.fullmatch(value)
+    if not match:
         return None
-    cleaned = url.strip()
-    if not cleaned or any(ch.isspace() for ch in cleaned):
+    host = (match["host"] or match["scp"]).lower()
+    port = match["port"]
+    path = match["path"].removesuffix(".git")
+    if (any(not label or label.startswith("-") or label.endswith("-") for label in host.split("."))
+            or any(not part or part in {".", "..", ".git"} for part in path.split("/"))
+            or (port and not 0 < int(port) <= 65535)):
         return None
-    match = _GITHUB_HTTPS_RE.fullmatch(cleaned) or _GITHUB_SSH_RE.fullmatch(cleaned)
-    if match is None:
-        return None
-    owner, repo = match.group(1), match.group(2)
-    if owner in {".", ".."} or repo in {".", ".."} or ".." in owner or ".." in repo:
-        return None
-    return f"{owner}/{repo}".lower()
+    if host in {"github.com", "ssh.github.com"}:
+        allowed_port = "443" if value.startswith("https://") or host == "ssh.github.com" else "22"
+        if (port not in (None, allowed_port) or not _GITHUB_SLUG_RE.fullmatch(path)
+                or ".." in path or (host == "ssh.github.com" and value.startswith("https://"))):
+            return None
+        return "github.com", path.lower()
+    # Private hosts can distinguish case, transport, ports and relative SCP paths.
+    return value[:match.start("path")], path
 
 
-def _read_remote_url(git: Path, repo: Path, remote_name: str) -> str | None:
-    """Read the configured URL for remote_name from repo without mutating Git state."""
-    probe = _run_git_probe(git, repo, "config", "--get", f"remote.{remote_name}.url")
-    if probe.returncode != 0:
-        return None
-    value = probe.stdout.strip()
-    return value or None
+def _read_remote_url(git: Path, repo: Path, remote_name: str, *, component: str, ref: str) -> str:
+    error = f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}'"
+    remotes = _run_git_probe(git, repo, "remote")
+    if remotes.returncode or any(
+        name.startswith(remote_name + "/") and ref.startswith(name + "/")
+        for name in remotes.stdout.splitlines()
+    ):
+        raise DesktopRuntimeError(f"{error} ist nicht eindeutig zugeordnet.")
+    local = _run_git_probe(git, repo, "config", "--local", "--null", "--get-all", f"remote.{remote_name}.url")
+    if local.returncode or not local.stdout.endswith("\0"):
+        raise DesktopRuntimeError(f"{error} fehlt im Git-Repository.")
+    raw = local.stdout[:-1].split("\0")
+    effective = _run_git_probe(git, repo, "remote", "get-url", "--all", remote_name)
+    urls = effective.stdout.removesuffix("\n").split("\n")
+    identity = _repository_identity(raw[0])
+    if (effective.returncode or identity is None or len(raw) != len(urls)
+            or any(_repository_identity(url) != identity for url in raw + urls)):
+        raise DesktopRuntimeError(f"{error} ist ungültig oder widersprüchlich.")
+    return raw[0]
 
 
 def _verify_remote_url(
@@ -162,26 +185,16 @@ def _verify_remote_url(
             f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' fehlt im Git-Repository. "
             f"Gib --{component}-reference-repo mit öffentlichem Remote an."
         )
-    actual_slug = _normalize_github_repo_slug(remote_url)
+    actual = _repository_identity(remote_url)
     if expected_repository is not None:
-        expected_slug = _normalize_github_repo_slug(expected_repository)
-        if expected_slug is not None:
-            if actual_slug == expected_slug:
-                return
-        elif remote_url.strip().rstrip("/").removesuffix(".git").lower() == (
-            expected_repository.strip().rstrip("/").removesuffix(".git").lower()
-        ):
+        if actual is not None and actual == _repository_identity(expected_repository, allow_slug=True):
             return
         raise DesktopRuntimeError(
-            f"Paketbau-Gate ({component}): Remote-URL '{remote_url}' für '{remote_name}' "
-            f"stimmt nicht mit dem Allowlist-Repository '{expected_repository}' überein."
+            f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' stimmt nicht mit dem Allowlist-Repository überein."
         )
-    allowed_slugs = EXPECTED_ORIGIN_REPOS[component]
-    if actual_slug not in allowed_slugs:
-        expected_list = ", ".join(sorted(allowed_slugs))
+    if not actual or actual[0] != "github.com" or actual[1] not in EXPECTED_ORIGIN_REPOS[component]:
         raise DesktopRuntimeError(
-            f"Paketbau-Gate ({component}): Remote-URL '{remote_url}' für '{remote_name}' "
-            f"entspricht keinem erwarteten Repository ({expected_list})."
+            f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' entspricht keinem erwarteten Repository."
         )
 
 
@@ -318,6 +331,8 @@ def _verify_source_ancestry(
     repo_origin = "external_reference" if uses_external_reference else "packaged"
 
     if check_repo is None:
+        if allowlist_entry is not None and "repository" in allowlist_entry:
+            raise DesktopRuntimeError(f"Für das Allowlist-Repository ist --{component}-reference-repo erforderlich.")
         if allowlist_entry is not None:
             return _allowlist_provenance(
                 commit=commit,
@@ -331,30 +346,34 @@ def _verify_source_ancestry(
             "oder verwende einen expliziten Eintrag in der privaten Pin-Allowlist."
         )
 
-    remote_url = _read_remote_url(git, check_repo, remote_name)
-    ref_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{main_ref}^{{commit}}")
+    tail = main_ref.removeprefix("refs/remotes/")
+    # Exact lookup only. Preserve the caller's spelling in provenance and diagnostics.
+    ref_probe = _run_git_probe(git, check_repo, "show-ref", "--verify", "--hash", f"refs/remotes/{tail}")
     main_commit = ref_probe.stdout.strip()
-    if ref_probe.returncode != 0 or not _COMMIT_RE.fullmatch(main_commit):
-        if allowlist_entry is not None:
-            if "repository" in allowlist_entry:
-                _verify_remote_url(
-                    component=component,
-                    remote_name=remote_name,
-                    remote_url=remote_url,
-                    expected_repository=allowlist_entry["repository"],
-                )
-            return _allowlist_provenance(
-                commit=commit,
-                main_ref=main_ref,
-                allowlist_entry=allowlist_entry,
-                repo_origin=repo_origin,
-                main_ref_present=False,
-                remote_name=remote_name,
-                remote_url=remote_url,
-            )
+    missing_ref = ref_probe.returncode != 0 or not _COMMIT_RE.fullmatch(main_commit)
+    if missing_ref and allowlist_entry is None:
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Referenz '{main_ref}' fehlt im Git-Repository ({commit}); "
             f"gib --{component}-reference-repo an oder verwende einen expliziten Eintrag in der privaten Pin-Allowlist."
+        )
+
+    remote_url = _read_remote_url(git, check_repo, remote_name, component=component, ref=tail)
+    if missing_ref and allowlist_entry is not None:
+        if "repository" in allowlist_entry:
+            _verify_remote_url(
+                component=component,
+                remote_name=remote_name,
+                remote_url=remote_url,
+                expected_repository=allowlist_entry["repository"],
+            )
+        return _allowlist_provenance(
+            commit=commit,
+            main_ref=main_ref,
+            allowlist_entry=allowlist_entry,
+            repo_origin=repo_origin,
+            main_ref_present=False,
+            remote_name=remote_name,
+            remote_url=remote_url,
         )
 
     if allowlist_entry is None:
