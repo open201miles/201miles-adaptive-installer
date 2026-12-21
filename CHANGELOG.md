@@ -2,7 +2,7 @@
 
 ## Unreleased — 2026-12-19
 
-- `ocean plan`, `up` and `module install|remove` require a catalog digest in the public `marker` source contract, verify it before using the catalog, and report the catalog path and reason when reading fails.
+- `ocean plan`, `up` and `module install|remove` require the public `marker` source contract to match the copy shipped with the installer and verify its catalog digest before using the catalog. For missing, non-regular or unreadable catalogs, they report the selected path and the reason in German.
 
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
 

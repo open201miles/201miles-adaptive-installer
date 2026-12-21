@@ -133,8 +133,9 @@ def test_capture_rejects_non_regular_or_changed_catalog(tmp_path: Path, monkeypa
     monkeypatch.setattr("tools.bach_catalog_handoff.os.fstat", lambda _fd: type("S", (), {
         "st_dev": 1, "st_ino": 1, "st_size": 0, "st_mtime_ns": 0, "st_mode": 0,
     })())
-    with pytest.raises(CatalogHandoffError, match="regular file|changed"):
+    with pytest.raises(CatalogHandoffError, match="beim Öffnen keine reguläre Datei mehr") as error:
         capture_selected_catalog(source)
+    assert str(source) in str(error.value)
 
 
 def test_changed_catalog_file_does_not_change_transaction_snapshot(tmp_path: Path, monkeypatch):

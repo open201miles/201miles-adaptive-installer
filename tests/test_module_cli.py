@@ -16,6 +16,7 @@ import tools.module_cli as module_cli
 import tools.ocean_lifecycle as lifecycle
 from tools.ocean_dev import main as ocean_dev_main
 from tools.resolve_bundles import canonical_hash
+from tools.source_pins import MARKER_SOURCE_PINS
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -249,8 +250,33 @@ def test_public_contract_requires_catalog_pin(fixture, capsys, monkeypatch, comm
     assert list(Path(fixture["workspace"]).iterdir()) == []
 
 
+@pytest.mark.parametrize("command", ["plan", "up", "install"])
+def test_public_contract_with_recomputed_hash_is_rejected(fixture, capsys, monkeypatch, command):
+    contract = json.loads(MARKER_SOURCE_PINS.read_text(encoding="utf-8"))
+    catalog = Path(fixture["catalog"])
+    contract["recipe"]["modules_catalog"]["sha256"] = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    contract["content_hash"] = canonical_hash(contract)
+    Path(fixture["source_pins"]).write_text(json.dumps(contract), encoding="utf-8")
+
+    if command == "install":
+        code, report = _invoke_json(fixture, capsys)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert "weicht vom mit diesem Installer mitgelieferten Vertrag" in message
+    assert "Aktualisiere den Installer" in message
+    assert "--repin ... --write" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
 @pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
-def test_unreadable_catalog_reports_path_and_reason(fixture, capsys, monkeypatch, command):
+@pytest.mark.parametrize("reason", ["fehlt", "ist keine reguläre Datei", "konnte nicht gelesen werden"])
+def test_catalog_read_failure_reports_path_and_reason(fixture, capsys, monkeypatch, command, reason):
+    _pin_catalog(fixture)
     catalog = Path(fixture["catalog"])
     open_path = Path.open
 
@@ -259,20 +285,27 @@ def test_unreadable_catalog_reports_path_and_reason(fixture, capsys, monkeypatch
             raise PermissionError("Zugriff verweigert")
         return open_path(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", deny_catalog)
+    if reason == "fehlt":
+        catalog.unlink()
+    elif reason == "ist keine reguläre Datei":
+        catalog.unlink()
+        catalog.mkdir()
+    else:
+        monkeypatch.setattr(Path, "open", deny_catalog)
     if command in {"install", "remove"}:
         code, report = _invoke_json(fixture, capsys, command)
         message = report["message"]
-    elif command == "plan":
+    elif command == "plan" and reason == "konnte nicht gelesen werden":
         # The plan transaction normally runs in a child process.
         code = ocean_dev_main([*_composition_args(fixture), "--json"])
         message = capsys.readouterr().err
     else:
         monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
-        code = ocean.main(["up", *_composition_args(fixture), "--apply", "--json"])
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
         message = capsys.readouterr().err
     assert code == 3
-    assert f"Modulkatalog {catalog} konnte nicht gelesen werden: Zugriff verweigert" in message
+    assert f"Modulkatalog {catalog} {reason}" in message
     assert list(Path(fixture["workspace"]).iterdir()) == []
 
 

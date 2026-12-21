@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from tools.bach_catalog_handoff import parse_catalog
+from tools.bach_catalog_handoff import CatalogHandoffError, parse_catalog, read_catalog_bytes
 from tools.fetch_place import (
     FetchError,
     _run_git_workspace_proof,
@@ -542,11 +542,9 @@ def _catalog_entry(catalog: dict[str, Any], module_id: str) -> dict[str, Any]:
 
 def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], ResolvedComponent, str, str]:
     try:
-        catalog_bytes = args.modules_catalog.read_bytes()
-    except OSError as exc:
-        raise ModuleCommandError(
-            f"Modulkatalog {args.modules_catalog} konnte nicht gelesen werden: {exc}", exit_code=3,
-        ) from exc
+        catalog_bytes = read_catalog_bytes(args.modules_catalog)
+    except CatalogHandoffError as exc:
+        raise ModuleCommandError(str(exc), exit_code=3) from exc
     try:
         load_system_manifest(args.system_manifest)
         source_verification = verify_source_pins(

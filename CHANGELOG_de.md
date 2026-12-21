@@ -2,7 +2,7 @@
 
 ## Unreleased — 2026-12-19
 
-- `ocean plan`, `up` und `module install|remove` verlangen im öffentlichen Quellenvertrag für `marker` einen SHA-256-Pin und prüfen ihn vor der Verwendung des Modulkatalogs. Bei Lesefehlern nennen sie Pfad und Grund.
+- `ocean plan`, `up` und `module install|remove` gleichen den öffentlichen Quellenvertrag für `marker` mit der mitgelieferten Fassung ab und prüfen den SHA-256-Pin vor der Verwendung des Modulkatalogs. Bei fehlenden, nicht regulären oder unlesbaren Katalogdateien nennen sie den ausgewählten Pfad und den Grund auf Deutsch.
 
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.
 

@@ -64,7 +64,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bach_catalog_handoff import CatalogHandoffError, parse_catalog  # noqa: E402
+from bach_catalog_handoff import CatalogHandoffError, parse_catalog, read_catalog_bytes  # noqa: E402
 from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
@@ -770,19 +770,18 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             catalog_bytes = sys.stdin.buffer.read()
         elif args.source_pins is not None:
             try:
-                catalog_bytes = args.modules_catalog.read_bytes()
-            except FileNotFoundError:
+                catalog_bytes = read_catalog_bytes(args.modules_catalog)
+            except CatalogHandoffError as exc:
                 # Legacy unpinned plans can still report unresolved modules.
-                pass
-            except OSError as exc:
-                emitter(f"Modulkatalog {args.modules_catalog} konnte nicht gelesen werden: {exc}", file=sys.stderr)
-                return 3
+                if not isinstance(exc.__cause__, FileNotFoundError):
+                    raise
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
                 args.bundles_root,
                 args.skills_registry,
                 catalog_bytes=catalog_bytes,
+                catalog_path=args.modules_catalog,
             )
             source_pin_receipt = source_pin_verification.receipt
             verified_skills_registry = source_pin_verification.skills_registry

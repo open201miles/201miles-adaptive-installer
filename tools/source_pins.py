@@ -29,6 +29,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised by the package path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_PINS = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
+MARKER_SOURCE_PINS = REPO_ROOT / "architecture" / "marker.source-pins.v1.json"
 UNPINNED_CATALOG_WARNING = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
 _LEGACY_SKILLS_URI_PREFIX = "repo://ellmos-ai/skills@"
 _SKILLS_URI_PREFIX = "repo://open201miles/skills@"
@@ -154,6 +155,10 @@ def _normalized_repository(value: str) -> str:
     return normalized.casefold()
 
 
+def _is_public_recipe(repository: str) -> bool:
+    return _normalized_repository(repository) == "https://github.com/open201miles/201miles-bundles"
+
+
 def _recipe_relative_path(relative: str, label: str) -> PurePosixPath:
     if "\\" in relative:
         raise ResolveError(f"{label} must use portable forward slashes")
@@ -202,10 +207,17 @@ def _load_contract(path: Path) -> dict[str, Any]:
 
     recipe = _object(contract.get("recipe"), "source-pin recipe")
     repository = _string(recipe.get("repository"), "recipe repository")
-    if _normalized_repository(repository) == "https://github.com/open201miles/201miles-bundles":
+    if _is_public_recipe(repository):
         catalog = recipe.get("modules_catalog")
         if not isinstance(catalog, dict) or "sha256" not in catalog:
             raise ResolveError("Im Quellenvertrag für marker fehlt der Modulkatalog-Pin (modules_catalog.sha256).")
+        shipped, _ = _read_json_bytes(MARKER_SOURCE_PINS, "mitgelieferter Quellenvertrag für marker")
+        if contract != shipped:
+            raise ResolveError(
+                f"Der öffentliche Quellenvertrag {path} weicht vom mit diesem Installer "
+                f"mitgelieferten Vertrag {MARKER_SOURCE_PINS} ab. Aktualisiere den Installer "
+                "oder pinne den mitgelieferten Vertrag mit --repin ... --write neu."
+            )
     expected_recipe_keys = {"repository", "commit", "component_bindings", "skills_crosswalk"}
     if "modules_catalog" in recipe:
         expected_recipe_keys.add("modules_catalog")
@@ -241,6 +253,7 @@ def verify_source_pins(
     skills_registry_path: Path,
     *,
     catalog_bytes: bytes | None = None,
+    catalog_path: Path | None = None,
 ) -> SourcePinVerification:
     """Verify all pinned source inputs and return a compact receipt.
 
@@ -258,8 +271,9 @@ def verify_source_pins(
     catalog_pin = recipe_pin.get("modules_catalog")
     if catalog_pin is not None:
         if catalog_bytes is None:
+            missing_path = catalog_path if catalog_path is not None else catalog_pin["path"]
             raise ResolveError(
-                f"Modulkatalog für SHA-256 {catalog_pin['sha256']} fehlt. "
+                f"Modulkatalog {missing_path} fehlt. "
                 f"Verwende mit --modules-catalog die Datei {catalog_pin['path']} "
                 f"aus Rezept-Commit {recipe_pin['commit']}."
             )
@@ -529,6 +543,12 @@ def repin_source_pins(
         report["previous"]["modules_catalog"] = dict(recipe_pin["modules_catalog"])
         report["current"]["modules_catalog"] = dict(updated["recipe"]["modules_catalog"])
     if changed and write:
+        if _is_public_recipe(recipe_pin["repository"]):
+            if source_pins_path.resolve() != MARKER_SOURCE_PINS.resolve():
+                raise ResolveError(
+                    f"Verwende --repin ... --write mit dem mitgelieferten Quellenvertrag {MARKER_SOURCE_PINS}."
+                )
+            source_pins_path = MARKER_SOURCE_PINS
         payload = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         tmp = source_pins_path.with_name(source_pins_path.name + ".tmp")
         tmp.write_bytes(payload)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tools import source_pins
 from tools.resolve_bundles import canonical_hash
 from tools.source_pins import REPO_ROOT, SourcePinError, _load_contract, repin_source_pins, verify_source_pins
 
@@ -212,9 +213,12 @@ def test_skills_registry_from_a_windows_checkout_matches_its_pin(tmp_path: Path)
     assert report["status"] == "unchanged"
 
 
-def test_marker_quickstart_names_the_pinned_sources():
+def test_marker_quickstart_names_the_pinned_sources(tmp_path: Path):
     """The public quickstart must keep matching the contract it tells people to use."""
     contract = _load_contract(REPO_ROOT / "architecture" / "marker.source-pins.v1.json")
+    copy = tmp_path / "source-pins.json"
+    copy.write_text(json.dumps(contract), encoding="utf-8")
+    assert _load_contract(copy) == contract
     assert contract["recipe"]["repository"] == "https://github.com/open201miles/201miles-bundles"
     catalog_path = contract["recipe"]["modules_catalog"]["path"]
     assert catalog_path == "marker/modules.catalog.json"
@@ -328,11 +332,17 @@ def test_repin_write_rewrites_the_contract_and_the_gate_accepts_it(tmp_path: Pat
     assert again["status"] == "unchanged"
 
 
-def test_repin_reads_catalog_from_the_new_recipe_commit(tmp_path: Path):
+@pytest.mark.parametrize("public", [False, True])
+def test_repin_reads_catalog_from_the_new_recipe_commit(tmp_path: Path, monkeypatch, public):
     fixture = _fixture(tmp_path)
     recipe = fixture["recipe"]
     contract = fixture["contract"]
     path = fixture["contract_path"]
+    if public:
+        repository = "https://github.com/open201miles/201miles-bundles"
+        _git(recipe, "remote", "set-url", "origin", repository)
+        contract["recipe"]["repository"] = repository
+        monkeypatch.setattr(source_pins, "MARKER_SOURCE_PINS", path)
     catalog = recipe / "marker" / "modules.catalog.json"
     catalog.parent.mkdir()
     original = b'{"modules": []}\n'

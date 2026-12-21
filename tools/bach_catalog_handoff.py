@@ -33,20 +33,22 @@ def read_catalog_bytes(path: Path) -> bytes:
     try:
         before = path.lstat()
         if not stat.S_ISREG(before.st_mode):
-            raise CatalogHandoffError("selected modules catalog is not a regular file")
+            raise CatalogHandoffError(f"Modulkatalog {path} ist keine reguläre Datei.")
         with path.open("rb") as stream:
             opened = os.fstat(stream.fileno())
             if not stat.S_ISREG(opened.st_mode):
-                raise CatalogHandoffError("selected modules catalog changed file type while opening")
+                raise CatalogHandoffError(f"Modulkatalog {path} ist beim Öffnen keine reguläre Datei mehr.")
             raw = stream.read()
             after = os.fstat(stream.fileno())
+    except FileNotFoundError as exc:
+        raise CatalogHandoffError(f"Modulkatalog {path} fehlt.") from exc
     except OSError as exc:
         raise CatalogHandoffError(f"Modulkatalog {path} konnte nicht gelesen werden: {exc}") from exc
     def identity(info: os.stat_result) -> tuple[int, int, int, int]:
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
     if identity(before) != identity(opened) or identity(opened) != identity(after) or len(raw) != after.st_size:
-        raise CatalogHandoffError("selected modules catalog changed while being captured")
+        raise CatalogHandoffError(f"Modulkatalog {path} hat sich beim Lesen geändert.")
     return raw
 
 
