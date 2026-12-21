@@ -600,7 +600,10 @@ def plan_and_fetch(
         catalog = catalog_path
     else:
         catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else {}
-    modules_by_id = {m["id"]: m for m in catalog.get("modules", [])}
+    # A malformed row must not block the other modules.
+    modules_by_id = {
+        m["id"]: m for m in catalog.get("modules", []) if isinstance(m, dict) and isinstance(m.get("id"), str)
+    }
 
     outcomes: list[FetchOutcome] = []
     dest_root = workspace / "modules"

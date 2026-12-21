@@ -419,7 +419,10 @@ def resolve_module(
             component.detail = {"reason": f"modules.catalog.json not found at {catalog_path}"}
             return
         catalog = read_json(catalog_path)
-    modules = {m["id"]: m for m in catalog.get("modules", [])}
+    # A malformed row must not block the other modules.
+    modules = {
+        m["id"]: m for m in catalog.get("modules", []) if isinstance(m, dict) and isinstance(m.get("id"), str)
+    }
     match = modules.get(module_id)
     if match is None and binding is None:
         ci_matches = [m for mid, m in modules.items() if mid.casefold() == module_id.casefold()]
