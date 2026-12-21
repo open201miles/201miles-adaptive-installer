@@ -24,7 +24,7 @@ _PUBLIC_STRING_LIST_FIELDS = ("provides", "requires", "optional", "repo_aliases"
 def capture_selected_catalog(path: Path) -> tuple[bytes, dict[str, Any], str]:
     """Read one stable regular-file snapshot and validate Ocean's module catalog shape."""
     raw = read_catalog_bytes(path)
-    return raw, parse_catalog(raw), hashlib.sha256(raw).hexdigest()
+    return raw, parse_catalog(raw, path), hashlib.sha256(raw).hexdigest()
 
 
 def read_catalog_bytes(path: Path) -> bytes:
@@ -52,13 +52,17 @@ def read_catalog_bytes(path: Path) -> bytes:
     return raw
 
 
-def parse_catalog(raw: bytes) -> dict[str, Any]:
+def parse_catalog(raw: bytes, path: Path | str) -> dict[str, Any]:
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise CatalogHandoffError("selected modules catalog is not valid UTF-8 JSON") from exc
+    except UnicodeDecodeError as exc:
+        raise CatalogHandoffError(f"Modulkatalog {path} enthält ungültiges UTF-8.") from exc
+    except json.JSONDecodeError as exc:
+        raise CatalogHandoffError(
+            f"Modulkatalog {path} enthält ungültiges JSON (Zeile {exc.lineno}, Spalte {exc.colno})."
+        ) from exc
     if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
-        raise CatalogHandoffError("selected modules catalog has no modules array")
+        raise CatalogHandoffError(f"Modulkatalog {path} enthält keine Liste im Feld modules.")
     for entry in data["modules"]:
         if not isinstance(entry, dict):
             continue
@@ -66,7 +70,7 @@ def parse_catalog(raw: bytes) -> dict[str, Any]:
         if source is None or source == "":
             continue
         if not isinstance(source, str):
-            raise CatalogHandoffError("module resolved_source must be a path string")
+            raise CatalogHandoffError(f"Modulkatalog {path} enthält einen ungültigen Pfadwert in resolved_source.")
     return data
 
 

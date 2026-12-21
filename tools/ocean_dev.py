@@ -769,12 +769,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         if args.catalog_stdin:
             catalog_bytes = sys.stdin.buffer.read()
         elif args.source_pins is not None:
-            try:
-                catalog_bytes = read_catalog_bytes(args.modules_catalog)
-            except CatalogHandoffError as exc:
-                # Legacy unpinned plans can still report unresolved modules.
-                if not isinstance(exc.__cause__, FileNotFoundError):
-                    raise
+            catalog_bytes = read_catalog_bytes(args.modules_catalog)
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
@@ -788,7 +783,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             if args.apply and "modules_catalog" not in source_pin_receipt["recipe"]:
                 emitter(UNPINNED_CATALOG_WARNING, file=sys.stderr)
         if catalog_bytes is not None:
-            catalog = parse_catalog(catalog_bytes)
+            catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         (
             verifications,
             components,

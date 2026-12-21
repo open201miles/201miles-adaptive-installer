@@ -37,6 +37,30 @@ def _write_json(path: Path, value: dict) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
+@pytest.mark.parametrize("repository", [
+    "git@github.com:open201miles/201miles-bundles.git",
+    "git@github.com:open201miles/201miles-bundles/",
+    "GIT@GITHUB.COM:Open201Miles/201miles-Bundles.GIT/",
+    "ssh://git@github.com/open201miles/201miles-bundles",
+    "SSH://GIT@GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
+    "HTTPS://GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
+])
+def test_public_repository_url_variants_require_the_shipped_contract(tmp_path: Path, repository: str):
+    contract = json.loads(source_pins.MARKER_SOURCE_PINS.read_text(encoding="utf-8"))
+    contract["recipe"]["repository"] = repository
+    contract_path = tmp_path / "source-pins.json"
+    contract["content_hash"] = canonical_hash(contract)
+    _write_json(contract_path, contract)
+    with pytest.raises(SourcePinError, match="weicht vom mit diesem Installer mitgelieferten Vertrag"):
+        _load_contract(contract_path)
+
+    del contract["recipe"]["modules_catalog"]
+    contract["content_hash"] = canonical_hash(contract)
+    _write_json(contract_path, contract)
+    with pytest.raises(SourcePinError, match=r"fehlt der Modulkatalog-Pin \(modules_catalog\.sha256\)"):
+        _load_contract(contract_path)
+
+
 def _fixture(root: Path, *, registry_repo: str = "open201miles/skills") -> dict[str, Path | dict]:
     recipe = root / "recipe"
     recipe.mkdir()

@@ -273,6 +273,15 @@ def test_public_contract_with_recomputed_hash_is_rejected(fixture, capsys, monke
     assert list(Path(fixture["workspace"]).iterdir()) == []
 
 
+def test_plan_with_unpinned_missing_catalog_reports_path(fixture, capsys):
+    catalog = Path(fixture["catalog"])
+    catalog.unlink()
+
+    assert ocean.main(["plan", *_composition_args(fixture), "--json"]) == 3
+    assert f"Modulkatalog {catalog} fehlt." in capsys.readouterr().err
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
 @pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
 @pytest.mark.parametrize("reason", ["fehlt", "ist keine reguläre Datei", "konnte nicht gelesen werden"])
 def test_catalog_read_failure_reports_path_and_reason(fixture, capsys, monkeypatch, command, reason):

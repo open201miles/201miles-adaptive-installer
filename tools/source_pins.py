@@ -148,11 +148,12 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _normalized_repository(value: str) -> str:
-    normalized = value.strip().replace("\\", "/").rstrip("/")
+    normalized = value.strip().replace("\\", "/").rstrip("/").casefold()
     if normalized.startswith("git@github.com:"):
         normalized = "https://github.com/" + normalized.removeprefix("git@github.com:")
-    normalized = normalized.removesuffix(".git")
-    return normalized.casefold()
+    elif normalized.startswith("ssh://git@github.com/"):
+        normalized = "https://github.com/" + normalized.removeprefix("ssh://git@github.com/")
+    return normalized.removesuffix(".git")
 
 
 def _is_public_recipe(repository: str) -> bool:
@@ -427,7 +428,7 @@ def _committed_catalog_bytes(repo: Path, commit: str, path: str) -> bytes:
             cwd=repo, capture_output=True, check=True,
             env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
         )
-        parse_catalog(result.stdout)
+        parse_catalog(result.stdout, path)
     except (OSError, subprocess.CalledProcessError, CatalogHandoffError) as exc:
         raise ResolveError(f"Modulkatalog {spec} konnte nicht aus dem Rezept-Commit gelesen werden: {exc}") from exc
     return result.stdout

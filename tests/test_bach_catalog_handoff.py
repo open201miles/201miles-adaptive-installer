@@ -138,6 +138,27 @@ def test_capture_rejects_non_regular_or_changed_catalog(tmp_path: Path, monkeypa
     assert str(source) in str(error.value)
 
 
+@pytest.mark.parametrize(("payload", "reason"), [
+    (b"\xff", "enthält ungültiges UTF-8"),
+    (b'{"modules": [}', "enthält ungültiges JSON"),
+    (b'{"modules": {}}', "enthält keine Liste im Feld modules"),
+    (b'{"modules": [{"resolved_source": 42}]}', "enthält einen ungültigen Pfadwert in resolved_source"),
+])
+def test_malformed_catalog_reports_selected_path_and_reason(tmp_path: Path, monkeypatch, payload, reason):
+    source = tmp_path / "modules.catalog.json"
+    source.write_bytes(payload)
+
+    with pytest.raises(CatalogHandoffError) as error:
+        capture_selected_catalog(source)
+    assert f"Modulkatalog {source} {reason}" in str(error.value)
+
+    monkeypatch.setattr(ocean_lifecycle, "run_transaction", lambda **kwargs: {})
+    with pytest.raises(ocean_lifecycle.LifecycleError) as error:
+        ocean_lifecycle._run_transaction_with_catalog_capture(modules_catalog=source, transaction_options={})
+    assert error.value.exit_code == 3
+    assert f"Modulkatalog {source} {reason}" in str(error.value)
+
+
 def test_changed_catalog_file_does_not_change_transaction_snapshot(tmp_path: Path, monkeypatch):
     selected = tmp_path / "modules.catalog.json"
     original = json.dumps({"modules": [_row("bach")]}).encode("utf-8")

@@ -1471,7 +1471,7 @@ def _run_transaction_with_catalog_capture(
         transaction = run_transaction(
             **transaction_options, modules_catalog=selected_path, catalog_bytes=raw,
         )
-        return transaction, parse_catalog(raw), sha256(raw).hexdigest()
+        return transaction, parse_catalog(raw, selected_path), sha256(raw).hexdigest()
     except CatalogHandoffError as exc:
         raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}", exit_code=3) from exc
     except OSError as exc:

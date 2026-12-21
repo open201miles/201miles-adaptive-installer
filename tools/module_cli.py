@@ -552,7 +552,7 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], ResolvedC
         )
         if "modules_catalog" not in source_verification.receipt["recipe"]:
             print(UNPINNED_CATALOG_WARNING, file=sys.stderr)
-        catalog = parse_catalog(catalog_bytes)
+        catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         bindings = load_component_bindings(args.component_bindings)
     except Exception as exc:
         raise ModuleCommandError(f"Quellen oder Pins sind ungültig: {exc}", exit_code=3) from exc
