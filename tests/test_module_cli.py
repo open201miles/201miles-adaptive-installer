@@ -460,14 +460,36 @@ def test_up_transaction_preserves_checkout_at_wrong_commit(fixture, capsys, appl
     args = [*_composition_args(fixture), "--json"]
     if apply:
         args.append("--apply")
-    assert ocean_dev_main(args) == 0
+    assert ocean_dev_main(args) == (4 if apply else 0)
     report = json.loads(capsys.readouterr().out)
+    assert report["preflight"]["state"] == "blocked"
     assert report["components"][0]["status"] == "unresolved"
     outcome = report["fetch"][0]
     assert outcome["action"] == "skipped-present-in-workspace"
     assert "HEAD does not match the catalog commit pin" in outcome["detail"]["reason"]
     assert not (workspace / "ocean-dev.activation-log.json").exists()
     assert _git(installed, "rev-parse", "HEAD") == wrong_head
+
+
+def test_update_candidate_stops_on_required_fetch_failure(fixture, tmp_path):
+    from tools import mile201_update
+
+    # Real update staging, subprocess and file:// Git remote, with a syntactically
+    # correct pin that is absent from the source repository.
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    original = fixture["workspace"] / "existing"
+    original.write_bytes(b"old")
+    catalog = fixture["catalog"]
+    catalog.write_bytes(catalog.read_bytes().replace(fixture["module_pin"].encode(), b"a" * 40))
+    options = dict(bundles_root=fixture["recipe"], system_manifest=fixture["system"],
+                   skills_registry=fixture["skills_registry"], source_pins=fixture["source_pins"],
+                   component_bindings=fixture["bindings"], gui_archive=None)
+    with pytest.raises(lifecycle.LifecycleError, match="module:fixture-module.*git fetch") as stopped:
+        mile201_update._stage(stage, modules_catalog=catalog, options=options, launch={}, previous_bridge={})
+    assert stopped.value.exit_code == 4
+    assert not (stage / "workspace").exists()
+    assert original.read_bytes() == b"old"
 
 
 def _bind_fixture_to_provider(fixture):

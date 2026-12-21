@@ -42,6 +42,8 @@ Deliberately NOT this module's job:
 """
 from __future__ import annotations
 
+import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -49,6 +51,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,6 +69,10 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 class FetchError(RuntimeError):
     """A git operation failed after a valid SHA pin was already accepted."""
+
+
+class SourceUnavailable(FetchError):
+    """Only the explicit fetch command failed. Checkout and verification are mandatory."""
 
 
 def is_git_sha(value: Any) -> TypeGuard[str]:
@@ -250,8 +257,11 @@ def resolve_pin_for_module(catalog_entry: dict[str, Any]) -> tuple[str | None, A
 
 
 def _run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    env = None if args[:1] == ["fetch"] else {
+        **os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_OPTIONAL_LOCKS": "0",
+    }
     return subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        ["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
     )
 
 
@@ -261,8 +271,8 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_OPTIONAL_LOCKS"] = "0"
-    if os.environ.get("GIT_NO_LAZY_FETCH"):  # module list stays offline through this proof too
-        env["GIT_NO_LAZY_FETCH"] = os.environ["GIT_NO_LAZY_FETCH"]
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_ALLOW_PROTOCOL"] = ""  # also deny promisor transport on older Git versions
     if args and args[0] == "status" and "--no-optional-locks" not in args:
         args = ["--no-optional-locks", *args]
     # A deterministic platform normalization keeps a checkout created with
@@ -458,7 +468,8 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
         for step in steps:
             proc = _run_git(step, cwd=dest)
             if proc.returncode != 0:
-                raise FetchError(
+                error = SourceUnavailable if step[0] == "fetch" else FetchError
+                raise error(
                     f"git {' '.join(step)} failed (exit {proc.returncode}) for {repository_url}@{sha}: "
                     f"{proc.stderr.strip()}"
                 )
@@ -526,6 +537,35 @@ def _remove_failed_workspace_fetch(
     force_rmtree(dest)
 
 
+def _publish_exclusive(source: Path, dest: Path) -> None:
+    """Atomically publish a directory without replacing even an empty racing directory."""
+    if os.name == "nt":
+        os.rename(source, dest)  # Windows rejects existing destinations.
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    old, new = os.fsencode(source), os.fsencode(dest)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rc = libc.renamex_np(old, new, 0x4)  # RENAME_EXCL
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rc = libc.renameat2(-100, old, -100, new, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    else:
+        raise OSError(errno.ENOTSUP, "exclusive directory rename is unavailable", str(dest))
+    if rc:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(dest))
+
+
+def _copy_exclusive(source: Path, dest: Path, *, checkout: bool) -> tuple[int, int]:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _unredirected_directory_identity(dest.parent)
+    with tempfile.TemporaryDirectory(prefix=".place-", dir=dest.parent) as stage:
+        candidate = Path(stage) / "module"
+        shutil.copytree(source, candidate, symlinks=checkout, ignore=None if checkout else _PLACE_IGNORE)
+        identity = _unredirected_directory_identity(candidate)
+        _publish_exclusive(candidate, dest)
+        return identity
+
+
 def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchOutcome:
     """A `module` component Resolve found already present on disk with no exact
     binding -- typically via the shared modules catalog's `resolved_source`,
@@ -563,12 +603,8 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
                 comp.ref, "failed", {"reason": f"resolved source vanished before Place: {source}"},
             )
         try:
-            shutil.copytree(source, dest, ignore=_PLACE_IGNORE)
-        except OSError as exc:
-            try:
-                force_rmtree(dest)
-            except OSError:
-                pass
+            _copy_exclusive(source, dest, checkout=False)
+        except (FetchError, OSError) as exc:
             return FetchOutcome(comp.ref, "failed", {"error": str(exc)})
     else:
         # T-20260903-113508213 Blocker 3: a pre-existing destination used to
@@ -606,12 +642,11 @@ def _place_checkout(
         raise FetchError("source differs from the verified fetch plan")
     source = Path(checkout.detail["dest"])
     try:
-        # copytree creates dest exclusively, including across filesystems.
-        shutil.copytree(source, dest, symlinks=True)
+        identity = _copy_exclusive(source, dest, checkout=True)
     except OSError as exc:
         raise FetchError(f"cannot place staged checkout: {exc}") from exc
     return FetchOutcome(ref, "fetched", {"repository": repository, "sha": sha, "dest": str(dest), "head": sha},
-                        created_identity=_unredirected_directory_identity(dest))
+                        created_identity=identity)
 
 
 def plan_and_fetch(
@@ -738,7 +773,8 @@ def plan_and_fetch(
                     comp.ref, repository_url, sha, dest, apply=apply, prepared=prepared
                 )
             except FetchError as exc:
-                outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": "fetch" if prepared is None else "place"}))
+                phase = "fetch" if isinstance(exc, SourceUnavailable) else "verification-or-placement"
+                outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": phase}))
                 continue
             outcome.ref = comp.ref
             outcome.detail.update({
@@ -841,7 +877,8 @@ def plan_and_fetch(
         try:
             outcome = _place_checkout(comp.ref, catalog_repository, sha, dest, apply=apply, prepared=prepared)
         except FetchError as exc:
-            outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": "fetch" if prepared is None else "place"}))
+            phase = "fetch" if isinstance(exc, SourceUnavailable) else "verification-or-placement"
+            outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": phase}))
             continue
         outcome.ref = comp.ref
         outcome.detail.update({"catalog_id": catalog_id, "pin_source": "module-catalog"})

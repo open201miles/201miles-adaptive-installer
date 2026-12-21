@@ -137,6 +137,7 @@ def _git(repo: Path, *args: str) -> str:
     try:
         proc = subprocess.run(
             ["git", *args],
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
             cwd=repo,
             capture_output=True,
             text=True,
@@ -494,7 +495,7 @@ def _committed_catalog_bytes(repo: Path, commit: str, path: str) -> bytes:
         result = subprocess.run(
             ["git", "--no-replace-objects", "cat-file", "blob", spec],
             cwd=repo, capture_output=True, check=True,
-            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
         )
         parse_catalog(result.stdout, path)
     except (OSError, subprocess.CalledProcessError, CatalogHandoffError) as exc:

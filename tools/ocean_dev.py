@@ -248,7 +248,7 @@ def required_component_preflight(
     activate_by_ref = {outcome.get("ref"): outcome.get("action") for outcome in activate_outcomes}
     blockers: list[dict[str, str]] = []
     allowed_module_actions = {
-        "planned", "present", "present-in-workspace", "present-pinned-provider", "skipped-present-in-workspace", "placed",
+        "planned", "present", "present-in-workspace", "present-pinned-provider", "placed",
     }
     allowed_skill_actions = {"planned", "skipped-already-present", "activated", "skipped-exists"}
 
@@ -981,6 +981,13 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
         apply=args.apply, prepared=prepared,
     )
     fetch_outcomes.extend(unavailable.values())
+    # A target may have appeared since preflight. Skipping an unverified
+    # required checkout must not authorize the GUI, skills or package step.
+    required_refs = {c.ref for c in required_components if c.requirement == "required"}
+    for outcome in fetch_outcomes:
+        if args.apply and outcome.ref in required_refs and outcome.action == "skipped-present-in-workspace":
+            outcome.action = "failed"
+            outcome.detail["error"] = outcome.detail.get("reason", "unverified required checkout")
     placement_failed = any(o.action == "failed" for o in fetch_outcomes)
     if gui_release and not placement_failed:
         try:
