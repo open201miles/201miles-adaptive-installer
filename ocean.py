@@ -25,6 +25,7 @@ from tools.ocean_lifecycle import (
     status_for_workspace,
     up_from_paths,
     user_add_for_workspace,
+    workspace_checkout_diagnostics,
 )
 from tools.ocean_inspect import (
     DEFAULT_PROVIDER_VERSION,
@@ -700,6 +701,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Pflichtkomponenten, die 'ocean up --apply' herunterlädt: {len(missing & planned)}")
             if missing - planned:
                 print(f"Fehlende Pflichtkomponenten: {', '.join(sorted(missing - planned))}")
+            for diagnostic in workspace_checkout_diagnostics(report["transaction"]):
+                print(diagnostic)
         return 0
     if args.command == "up":
         if not args.apply:

@@ -58,6 +58,7 @@ import hashlib
 import json
 import os
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -238,7 +239,7 @@ def required_component_preflight(
     activate_by_ref = {outcome.get("ref"): outcome.get("action") for outcome in activate_outcomes}
     blockers: list[dict[str, str]] = []
     allowed_module_actions = {
-        "planned", "present", "present-pinned-provider", "skipped-present-in-workspace", "placed",
+        "planned", "present", "present-in-workspace", "present-pinned-provider", "skipped-present-in-workspace", "placed",
     }
     allowed_skill_actions = {"planned", "skipped-already-present", "activated", "skipped-exists"}
 
@@ -381,6 +382,7 @@ def write_activation_log(path: Path, module_outcomes: list[Any], skill_outcomes:
         # be rollback-able the same way, or `--rollback` silently leaves
         # those directories behind despite promising to undo every write
         # this ran (T-20260903-113508213 Blocker 2).
+        # "present-in-workspace" is verified without taking rollback ownership.
         module_actions=frozenset({"fetched", "placed"}),
         skill_actions=frozenset({"activated"}),
     )
@@ -600,7 +602,8 @@ def render_text(report: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Fetch+Place ({len(report['fetch'])} module component(s)):")
     for o in report["fetch"]:
-        lines.append(f"  [{o['action']:>26}] {o['ref']}")
+        reason = o["detail"].get("reason") if o["action"] == "skipped-present-in-workspace" else None
+        lines.append(f"  [{o['action']:>26}] {o['ref']}" + (f" — {reason}" if reason else ""))
     lines.append("")
     lines.append(f"Activate ({len(report['activate'])} skill component(s)), host={report['host']}, target={report['skills_dir']}:")
     for o in report["activate"]:
@@ -838,8 +841,10 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
     skills_source_root = _skills_source_root(args.skills_registry)
     log_path = args.activation_log or (args.workspace / "ocean-dev.activation-log.json")
     if args.apply:
+        # Fetch/Place resolves verified existing checkouts even during preflight.
+        # Apply must verify them again from the original Resolve state.
         prospective_fetch = plan_and_fetch(
-            components, args.modules_catalog, args.workspace, apply=False
+            deepcopy(components), args.modules_catalog, args.workspace, apply=False
         )
         if gui_release:
             prospective_fetch.append(place_gui_release(gui_release, args.workspace, apply=False))
