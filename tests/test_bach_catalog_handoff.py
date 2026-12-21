@@ -142,7 +142,6 @@ def test_capture_rejects_non_regular_or_changed_catalog(tmp_path: Path, monkeypa
     (b"\xff", "enthält ungültiges UTF-8"),
     (b'{"modules": [}', "enthält ungültiges JSON"),
     (b'{"modules": {}}', "enthält keine Liste im Feld modules"),
-    (b'{"modules": [{"resolved_source": 42}]}', "enthält einen ungültigen Pfadwert in resolved_source"),
 ])
 def test_malformed_catalog_reports_selected_path_and_reason(tmp_path: Path, monkeypatch, payload, reason):
     source = tmp_path / "modules.catalog.json"

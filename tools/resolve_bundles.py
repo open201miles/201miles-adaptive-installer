@@ -445,6 +445,10 @@ def resolve_module(
         return
     sot = match.get("source_of_truth", {})
     resolved_source = match.get("resolved_source")
+    if resolved_source is not None and not isinstance(resolved_source, str):
+        component.status = "unresolved"
+        component.detail = {"reason": f"invalid path value in resolved_source of {module_id} in {catalog_path}"}
+        return
     local_path = (catalog_path.parent / resolved_source) if resolved_source else None
     present_locally = bool(local_path and local_path.is_dir())
     repository = sot.get("repository")
