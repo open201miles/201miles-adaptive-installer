@@ -58,6 +58,8 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
+from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -70,7 +72,7 @@ from bach_catalog_handoff import (  # noqa: E402
     parse_catalog,
     read_catalog_bytes,
 )
-from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
+from fetch_place import FetchError, FetchOutcome, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
 from repository_renames import canonical_provider_url  # noqa: E402
@@ -618,7 +620,35 @@ def render_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _stage_sources(
+    stack: ExitStack, components: list[ResolvedComponent], catalog: Path | dict[str, Any],
+    prospective: list[FetchOutcome],
+) -> dict[str, FetchOutcome]:
+    """Fetch once into a disposable workspace. Never give it activation or rollback ownership."""
+    pending = {item.ref: item for item in prospective if item.action == "planned" and "sha" in item.detail}
+    if not pending:
+        return {}
+    stage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ocean-fetch-"))).resolve()
+    selected = [deepcopy(c) for c in components if c.ref in pending]
+    optional = {c.ref for c in selected if c.requirement == "optional"}
+    staged = {item.ref: item for item in plan_and_fetch(selected, catalog, stage, apply=True)}
+    for ref, plan in pending.items():
+        result = staged[ref]
+        if result.action != "fetched":
+            # Only a missing optional fetch may be skipped. A failed
+            # identity check or an unsafe destination still aborts the transaction.
+            skip = ref in optional and result.detail.get("phase") == "fetch"
+            plan.action = "optional-unavailable" if skip else "failed"
+            plan.detail["error"] = "optional-source-unavailable" if skip else result.detail.get("error") or result.action
+    return staged
+
+
 def _main(argv: list[str] | None = None, *, emitter=print) -> int:
+    with ExitStack() as stack:
+        return _transaction(argv, emitter=emitter, stack=stack)
+
+
+def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bundles-root", type=Path,
                         help="bundle export checkout or private recipe projection (required unless --rollback)")
@@ -862,6 +892,8 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             components = [comp for comp in components if comp.ref != gui_component.ref]
     skills_source_root = _skills_source_root(args.skills_registry)
     log_path = args.activation_log or (args.workspace / "ocean-dev.activation-log.json")
+    prepared = None
+    unavailable: dict[str, FetchOutcome] = {}
     if args.apply:
         # Fetch/Place resolves verified existing checkouts even during preflight.
         # Apply must verify them again from the original Resolve state.
@@ -877,12 +909,29 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             required_components, prospective_fetch, prospective_activate,
             package_refs=set(package_plan["component_refs"]) if package_plan is not None else set(),
         )
+        if not blockers:
+            try:
+                preflight_activation_log(log_path, prospective_fetch, prospective_activate)
+                if package_plan is not None:
+                    existing = _read_activation_log_entries(log_path)
+                    if any(entry["type"] == "python-packages" for entry in existing):
+                        raise ActivationLogError("existing package transaction requires verify/rollback, never repeat apply")
+                    if any(entry["ref"] not in observed_components for entry in existing):
+                        raise ActivationLogError("prior journal exceeds exact approved component scope")
+            except ActivationLogError as exc:
+                emitter(f"ERROR: {exc}", file=sys.stderr)
+                return 4
+            prepared = _stage_sources(stack, components, fetch_catalog, prospective_fetch)
+            unavailable = {o.ref: o for o in prospective_fetch if o.action == "optional-unavailable"}
+            blockers = [{"ref": o.ref, "kind": "module", "reason": "fetch-failed"}
+                        for o in prospective_fetch if o.action == "failed"]
         if blockers:
             preflight_report = {
                 "schema": "ellmos.open-ocean-up-report.v1",
                 "ring": selection,
                 "apply": True,
                 "host": adapter.name,
+                "skills_dir": str(skills_dir),
                 "verify": {
                     "bundles_checked": len(verifications), "all_ok": all(v.ok for v in verifications),
                     "results": [v.as_dict() for v in verifications],
@@ -923,23 +972,17 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             emitter(bounded_json(preflight_report, limit=16 * 1024 * 1024).decode()
                     if args.json else render_text(preflight_report))
             return 4
-        try:
-            preflight_activation_log(log_path, prospective_fetch, prospective_activate)
-            if package_plan is not None:
-                existing = _read_activation_log_entries(log_path)
-                if any(entry["type"] == "python-packages" for entry in existing):
-                    raise ActivationLogError("existing package transaction requires verify/rollback, never repeat apply")
-                if any(entry["ref"] not in observed_components for entry in existing):
-                    raise ActivationLogError("prior journal exceeds exact approved component scope")
-        except ActivationLogError as exc:
-            emitter(f"ERROR: {exc}", file=sys.stderr)
-            return 4
 
     if args.python_package_request and package_plan is not None:
         package_write_artifact(args.python_package_plan_output, package_plan)
 
-    fetch_outcomes = plan_and_fetch(components, fetch_catalog, args.workspace, apply=args.apply)
-    if gui_release:
+    fetch_outcomes = plan_and_fetch(
+        [c for c in components if c.ref not in unavailable], fetch_catalog, args.workspace,
+        apply=args.apply, prepared=prepared,
+    )
+    fetch_outcomes.extend(unavailable.values())
+    placement_failed = any(o.action == "failed" for o in fetch_outcomes)
+    if gui_release and not placement_failed:
         try:
             outcome = place_gui_release(gui_release, args.workspace, apply=args.apply)
             fetch_outcomes.append(outcome)
@@ -956,7 +999,9 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
                 write_activation_log(log_path, fetch_outcomes, [])
             emitter(f"ERROR: {exc}", file=sys.stderr)
             return 4
-    activate_outcomes = activate_skills(components, adapter, skills_source_root, apply=args.apply)
+    activate_outcomes = [] if placement_failed else activate_skills(
+        components, adapter, skills_source_root, apply=args.apply,
+    )
 
     if args.apply:
         try:
@@ -1005,6 +1050,19 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         "fetch": [o.as_dict() for o in fetch_outcomes],
         "activate": activate_outcomes,
     }
+    if not args.apply:
+        missing = required_component_preflight(
+            required_components, fetch_outcomes, activate_outcomes,
+            package_refs=set(package_plan["component_refs"]) if package_plan is not None else set(),
+        )
+        report["preflight"] = {"state": "blocked" if missing else "planned",
+                               "blocking_required_components": missing, "remote_availability": "unchecked"}
+    optional = {c.ref for c in components if c.requirement == "optional"}
+    missing_optional = sorted(o.ref for o in fetch_outcomes if o.ref in optional and o.action in {
+        "optional-unavailable", "no-catalog-entry", "unfetchable-source-type", "unpinnable",
+    })
+    if missing_optional:
+        report["optional_unavailable"] = missing_optional
     if composition_metadata is not None:
         report["composition"] = composition_metadata
     if expected_components is not None:

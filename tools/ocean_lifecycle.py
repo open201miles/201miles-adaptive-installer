@@ -167,6 +167,8 @@ def run_transaction(
         raise LifecycleError(f"Installer-Transaktion lieferte kein gültiges JSON: {exc}") from exc
     if not isinstance(report, dict):
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
+    if report.get("optional_unavailable"):
+        print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
     return report
 
 

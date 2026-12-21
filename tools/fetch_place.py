@@ -176,6 +176,7 @@ _ACTIONS = {
     "unpinnable": "neither the catalog's commit_sha field nor its version field is a full 40-hex commit SHA "
                   "-- refusing to fetch rather than silently falling back to a branch (the bug this module "
                   "exists to not repeat)",
+    "optional-unavailable": "the optional Git source could not be fetched during staging",
     "planned": "dry-run: this is what --apply would do (no git command has been run)",
     "fetched": "git fetch+checkout at the pinned SHA succeeded",
     "present-in-workspace": "an existing workspace checkout matches the exact catalog pin",
@@ -591,8 +592,31 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
     return FetchOutcome(comp.ref, "placed", {"source": raw_local_path, "dest": comp.detail["local_path"]})
 
 
+def _place_checkout(
+    ref: str, repository: str, sha: str, dest: Path, *, apply: bool,
+    prepared: dict[str, FetchOutcome] | None,
+) -> FetchOutcome:
+    if prepared is None:
+        return fetch_module_at_sha(repository, sha, dest, dry_run=not apply)
+    # The transaction has finished all network I/O. Never refetch on a late
+    # change of pin, catalog or target. Both callers reverify the final copy.
+    checkout = prepared.get(ref)
+    if (not apply or checkout is None or checkout.action != "fetched"
+            or checkout.detail["sha"] != sha or checkout.detail["repository"] != repository):
+        raise FetchError("source differs from the verified fetch plan")
+    source = Path(checkout.detail["dest"])
+    try:
+        # copytree creates dest exclusively, including across filesystems.
+        shutil.copytree(source, dest, symlinks=True)
+    except OSError as exc:
+        raise FetchError(f"cannot place staged checkout: {exc}") from exc
+    return FetchOutcome(ref, "fetched", {"repository": repository, "sha": sha, "dest": str(dest), "head": sha},
+                        created_identity=_unredirected_directory_identity(dest))
+
+
 def plan_and_fetch(
     components: list[Any], catalog_path: Path | dict[str, Any], workspace: Path, *, apply: bool,
+    prepared: dict[str, FetchOutcome] | None = None,
 ) -> list[FetchOutcome]:
     """For every kind == "module" ResolvedComponent: decide + (if apply) do.
     Use a captured catalog when provided, or load the path for legacy callers.
@@ -710,11 +734,11 @@ def plan_and_fetch(
                 ))
                 continue
             try:
-                outcome = fetch_module_at_sha(
-                    repository_url, sha, dest, dry_run=not apply
+                outcome = _place_checkout(
+                    comp.ref, repository_url, sha, dest, apply=apply, prepared=prepared
                 )
             except FetchError as exc:
-                outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc)}))
+                outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": "fetch" if prepared is None else "place"}))
                 continue
             outcome.ref = comp.ref
             outcome.detail.update({
@@ -815,9 +839,9 @@ def plan_and_fetch(
             }))
             continue
         try:
-            outcome = fetch_module_at_sha(catalog_repository, sha, dest, dry_run=not apply)
+            outcome = _place_checkout(comp.ref, catalog_repository, sha, dest, apply=apply, prepared=prepared)
         except FetchError as exc:
-            outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc)}))
+            outcomes.append(FetchOutcome(comp.ref, "failed", {"error": str(exc), "phase": "fetch" if prepared is None else "place"}))
             continue
         outcome.ref = comp.ref
         outcome.detail.update({"catalog_id": catalog_id, "pin_source": "module-catalog"})

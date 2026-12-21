@@ -196,6 +196,31 @@ def _assert_old_state(workspace: Path, data: dict[str, bytes]) -> None:
     assert not (workspace / promotion.MILE201_PROFILE / promotion.JOURNAL_NAME).exists()
 
 
+def test_update_candidate_stops_on_required_fetch_failure(tmp_path, monkeypatch):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text('{"modules":[]}', encoding="utf-8")
+    failure = {
+        "preflight": {"blocking_required_components": [{"ref": "module:example", "reason": "fetch-failed"}]},
+        "fetch": [{"ref": "module:example", "action": "failed", "detail": {"error": "offline"}}],
+        "activate": [],
+    }
+
+    def transaction(command, **_kwargs):
+        assert "--apply" in command
+        assert command[command.index("--workspace") + 1] == str(stage / "workspace")
+        return subprocess.CompletedProcess(command, 4, json.dumps(failure).encode(), b"")
+
+    monkeypatch.setattr(lifecycle.subprocess, "run", transaction)
+    options = dict(bundles_root=tmp_path, system_manifest=tmp_path / "system.json",
+                   skills_registry=tmp_path / "skills.json", source_pins=tmp_path / "pins.json")
+    with pytest.raises(lifecycle.LifecycleError, match="module:example.*offline") as stopped:
+        update._stage(stage, modules_catalog=catalog, options=options, launch={}, previous_bridge={})
+    assert stopped.value.exit_code == 4
+    assert not (stage / "workspace").exists()
+
+
 def test_update_switches_the_recipe_and_keeps_data_port_and_chat(installed):
     workspace, events = installed
     data = _user_data(workspace)

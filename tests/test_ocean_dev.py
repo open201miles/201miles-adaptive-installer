@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tools.ocean_dev import ActivationLogError, main, write_activation_log
+import fetch_place  # Same module as the direct transaction CLI.
 from tools.resolve_bundles import canonical_hash
 
 
@@ -167,6 +168,7 @@ class OceanDevIntegrationTests(unittest.TestCase):
         self.assertEqual(dry_code, 0)
         dry_report = json.loads(dry_run_output[-1])
         self.assertEqual(dry_report["fetch"][0]["action"], "no-catalog-entry")
+        self.assertEqual(dry_report["preflight"]["blocking_required_components"][0]["ref"], "module:present-module")
         self.assertFalse(self.workspace.exists())
 
         apply_output = []
@@ -191,6 +193,52 @@ class OceanDevIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(safe_report_path.read_text(encoding="utf-8"))["diagnostic_report"]["state"],
                          "written")
         self.assertFalse(self.workspace.exists())
+
+    def _add_remote(self, requirement):
+        catalog = json.loads(self.catalog_path.read_text(encoding="utf-8"))
+        catalog["modules"].append({
+            "id": "remote", "commit_sha": "a" * 40, "visibility": "public",
+            "source_of_truth": {"type": "git-repository", "repository": "https://example.invalid/remote"},
+        })
+        self.catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        manifest = _bundle("b1", [_component("module", "present-module", "required"),
+                                  _component("module", "remote", requirement), _component("skill", "decide")])
+        path = self.bundles_root / "manifests/bundles/b1/bundle.v1.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        skeleton = json.loads(self.skeleton.read_text(encoding="utf-8"))
+        skeleton["bundle_refs"][0]["content_hash"] = manifest["content_hash"]
+        self.skeleton.write_text(json.dumps(skeleton), encoding="utf-8")
+
+    def _run_report(self, apply=True):
+        output = []
+        code = main(self._common_args(apply=apply), emitter=output.append)
+        return code, json.loads(output[-1])
+
+    def test_missing_pin_is_offline_in_plan_and_blocks_before_any_placement(self):
+        self._add_remote("required")
+        with mock.patch.object(fetch_place, "_run_git", side_effect=fetch_place.FetchError("offline")) as git:
+            code, plan = self._run_report(apply=False)
+            self.assertEqual(code, 0)
+            self.assertEqual(plan["preflight"]["remote_availability"], "unchecked")
+            git.assert_not_called()
+            code, result = self._run_report()
+        self.assertEqual(code, 4)
+        self.assertEqual(result["preflight"]["blocking_required_components"], [
+            {"ref": "module:remote", "kind": "module", "reason": "fetch-failed"}])
+        self.assertFalse(self.workspace.exists())
+        self.assertNotIn("activated", [item["action"] for item in result["activate"]])
+
+    def test_unavailable_optional_source_has_no_receipt_and_does_not_block_install(self):
+        self._add_remote("optional")
+        with mock.patch.object(fetch_place, "_run_git", side_effect=fetch_place.FetchError("offline")):
+            code, result = self._run_report()
+        self.assertEqual(code, 0)
+        self.assertEqual(result["optional_unavailable"], ["module:remote"])
+        self.assertIn("optional-unavailable", [item["action"] for item in result["fetch"]])
+        self.assertFalse((self.workspace / "modules/remote").exists())
+        self.assertTrue((self.workspace / "skills/decide/SKILL.md").is_file())
+        entries = json.loads((self.workspace / "ocean-dev.activation-log.json").read_text())["entries"]
+        self.assertEqual({e["ref"] for e in entries}, {"module:present-module", "skill:decide"})
 
     def test_apply_stops_before_writes_for_unresolved_required_skill(self):
         manifest_path = self.bundles_root / "manifests" / "bundles" / "b1" / "bundle.v1.json"
@@ -534,6 +582,34 @@ class OceanDevRealGitFetchIntegrationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_previous_target_survives_failure_then_retry_uses_the_staged_pin_once(self):
+        args = [
+            "--bundles-root", str(self.bundles_root), "--ring", "1", "--skeleton", str(self.skeleton),
+            "--modules-catalog", str(self.catalog_path), "--skills-registry", str(self.registry_path),
+            "--workspace", str(self.workspace), "--json", "--apply",
+        ]
+        self.workspace.mkdir()
+        original = self.workspace / "keep"
+        original.write_bytes(b"old")
+        catalog = self.catalog_path.read_bytes()
+        self.catalog_path.write_bytes(catalog.replace(self.sha.encode(), b"a" * 40))
+        output = []
+        self.assertEqual(main(args, emitter=output.append), 4)
+        self.assertEqual(list(self.workspace.iterdir()), [original])
+        self.catalog_path.write_bytes(catalog)
+        with mock.patch.object(fetch_place, "_run_git", wraps=fetch_place._run_git) as git:
+            self.assertEqual(main(args, emitter=output.append), 0)
+            self.assertEqual(main(args, emitter=output.append), 0)
+        fetches = [call for call in git.call_args_list if call.args[0][0] == "fetch"]
+        self.assertEqual(len(fetches), 1)
+        self.assertFalse(fetches[0].kwargs["cwd"].is_relative_to(self.workspace))
+        placed = json.loads(output[-2])["fetch"][0]
+        dest = self.workspace / "modules/fetchable-module"
+        self.assertEqual(Path(placed["detail"]["verification"]["workspace_path"]), dest.resolve())
+        self.assertEqual(json.loads(output[-1])["fetch"][0]["action"], "present-in-workspace")
+        self.assertEqual((dest / "marker.txt").read_text(), "x")
+        self.assertEqual(original.read_bytes(), b"old")
 
     def test_one_apply_fetches_and_activates_then_one_rollback_removes_both(self):
         code = main([

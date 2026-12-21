@@ -474,6 +474,9 @@ python ocean.py plan --bundles-root ../bundles \
 ```
 
 Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
+`plan --json` nennt bekannte Lücken unter `transaction.preflight.blocking_required_components`.
+Der Plan kontaktiert keine Git-Server. `planned` bezeichnet einen hinterlegten Pin mit ungeprüfter Erreichbarkeit.
+Beim Anwenden ruft der Installer neue Git-Quellen zunächst in einem temporären Ordner ab. Scheitert ein Pflichtabruf, stoppt er vor Platzierung und Aktivierung. Fehlende optionale Quellen meldet er getrennt (`optional_unavailable` im Transaktionsbericht).
 
 Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Auf einem neuen Rechner endet `up --apply` mit Exit-Code 4: Die Module sind eingerichtet, mile201 kann aber noch nicht starten, weil seine Python-Pakete (FastAPI und andere) fehlen. Die Meldung nennt `ocean env` als nächsten Schritt. Lege die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts an und starte die Laufzeit:
 
