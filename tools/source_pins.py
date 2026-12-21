@@ -22,17 +22,16 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 try:  # Script execution adds tools/ directly; package imports use tools.*.
-    from bach_catalog_handoff import CatalogHandoffError, parse_catalog
+    from bach_catalog_handoff import UNPINNED_CATALOG_WARNING, CatalogHandoffError, parse_catalog
     from resolve_bundles import canonical_hash
 except ModuleNotFoundError:  # pragma: no cover - exercised by the package path
-    from tools.bach_catalog_handoff import CatalogHandoffError, parse_catalog
+    from tools.bach_catalog_handoff import UNPINNED_CATALOG_WARNING, CatalogHandoffError, parse_catalog
     from tools.resolve_bundles import canonical_hash
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_PINS = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
 MARKER_SOURCE_PINS = REPO_ROOT / "architecture" / "marker.source-pins.v1.json"
-UNPINNED_CATALOG_WARNING = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
 _LEGACY_SKILLS_URI_PREFIX = "repo://ellmos-ai/skills@"
 _SKILLS_URI_PREFIX = "repo://open201miles/skills@"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")

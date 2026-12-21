@@ -45,12 +45,12 @@ from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
+    UNPINNED_CATALOG_WARNING,
     CatalogHandoffError,
     parse_catalog,
     public_catalog_snapshot,
     read_catalog_bytes,
 )
-from tools.source_pins import UNPINNED_CATALOG_WARNING
 
 
 TOOLS_DIR = Path(__file__).resolve().parent

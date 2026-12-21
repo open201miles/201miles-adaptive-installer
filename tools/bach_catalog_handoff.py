@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+# Here, not in source_pins, so the packaged desktop backend can match it without loading source_pins.
+UNPINNED_CATALOG_WARNING = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
+
 
 class CatalogHandoffError(ValueError):
     """The selected catalog cannot be safely captured for BACH."""
