@@ -42,6 +42,9 @@ _PUBLIC_REPOSITORY_VARIANTS = [
     "git@github.com:open201miles/201miles-bundles/",
     "GIT@GITHUB.COM:Open201Miles/201miles-Bundles.GIT/",
     "ssh://git@github.com/open201miles/201miles-bundles",
+    "ssh://git@ssh.github.com:443/open201miles/201miles-bundles.git",
+    "ssh://git@ssh.github.com:443/open201miles/201miles-bundles",
+    "git@ssh.github.com:open201miles/201miles-bundles",
     "SSH://GIT@GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
     "HTTPS://GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
     "https://github.com:443/open201miles/201miles-bundles",
@@ -76,6 +79,8 @@ def test_public_repository_url_variants_require_the_shipped_contract(tmp_path: P
     ("https://github.com/open201miles/other", ("github.com", "open201miles", "other")),
     ("https://github.com:8443/open201miles/201miles-bundles", ("github.com:8443", "open201miles", "201miles-bundles")),
     ("ssh://git@github.com:443/open201miles/201miles-bundles", ("github.com:443", "open201miles", "201miles-bundles")),
+    ("ssh://git@ssh.github.com:22/open201miles/201miles-bundles", ("ssh.github.com:22", "open201miles", "201miles-bundles")),
+    ("https://ssh.github.com/open201miles/201miles-bundles", ("ssh.github.com", "open201miles", "201miles-bundles")),
     ("ssh://git@OTHER.invalid:22/Owner/Repo.git/", ("other.invalid", "Owner", "Repo")),
     ("https://github.com/open201miles/201miles-bundles/../x", None),
     ("git@github.com:open201miles/../201miles-bundles", None),
@@ -300,6 +305,34 @@ def test_origin_verification_uses_the_canonical_repository_key(tmp_path: Path, o
     else:
         with pytest.raises(SourcePinError, match="recipe origin mismatch"):
             verify_source_pins(*args)
+
+
+def test_local_path_never_matches_the_public_recipe(tmp_path: Path):
+    local_repo = tmp_path / "github.com" / "open201miles" / "201miles-bundles"
+    expected = os.path.normcase(str(local_repo.resolve()))
+    for origin in (str(local_repo), local_repo.as_uri()):
+        assert source_pins._normalized_repository(origin) == expected
+        assert not source_pins._is_public_recipe(origin)
+
+
+@pytest.mark.parametrize("origin_form", ["absolute", "relative", "file"])
+def test_custom_recipe_accepts_matching_local_origin(tmp_path: Path, origin_form: str):
+    fixture = _fixture(tmp_path)
+    recipe = fixture["recipe"]
+    contract = fixture["contract"]
+    local_repo = tmp_path / "local recipe.git"
+    _git(tmp_path, "clone", "--bare", str(recipe), str(local_repo))
+    origin = {
+        "absolute": str(local_repo),
+        "relative": "../local recipe.git",
+        "file": local_repo.as_uri(),
+    }[origin_form]
+    _git(recipe, "remote", "set-url", "origin", origin)
+    contract["recipe"]["repository"] = str(local_repo) if origin_form == "file" else local_repo.as_uri()
+    _rewrite_contract(fixture)
+
+    verification = verify_source_pins(fixture["contract_path"], recipe, fixture["registry"])
+    assert verification.receipt["status"] == "verified"
 
 
 def test_dirty_or_wrong_recipe_checkout_fails_closed(tmp_path: Path):

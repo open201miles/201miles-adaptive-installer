@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 try:  # Script execution adds tools/ directly; package imports use tools.*.
     from bach_catalog_handoff import CatalogHandoffError, parse_catalog
@@ -151,10 +152,38 @@ def _git(repo: Path, *args: str) -> str:
     return proc.stdout.strip()
 
 
-def _normalized_repository(value: str) -> tuple[str, str, str] | None:
-    """Return a transport-independent host, namespace, and repository key."""
+def _normalized_local_repository(value: str, base: Path | None) -> str | None:
+    try:
+        if value.lower().startswith("file://"):
+            url = urlsplit(value)
+            if not url.path or url.query or url.fragment:
+                return None
+            if url.netloc and url.netloc.lower() != "localhost":
+                if os.name != "nt":
+                    return None
+                value = url2pathname(f"//{url.netloc}{url.path}")
+            else:
+                value = url2pathname(url.path)
+        path = Path(value)
+        if base is not None:
+            path = base / path
+        return os.path.normcase(str(path.resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _normalized_repository(
+    value: str, *, base: Path | None = None,
+) -> tuple[str, str, str] | str | None:
+    """Return a network repository key or a resolved local filesystem path."""
     value = value.strip()
+    if not value:
+        return None
+    if value.lower().startswith("file://") or os.path.splitdrive(value)[0]:
+        return _normalized_local_repository(value, base)
     scp = _SCP_REPOSITORY_RE.fullmatch(value) if "://" not in value else None
+    if scp is None and "://" not in value:
+        return _normalized_local_repository(value, base)
     if scp:
         authority, path = scp.groups()
         value = f"ssh://{authority}/{path.removeprefix('/')}"
@@ -168,6 +197,11 @@ def _normalized_repository(value: str) -> tuple[str, str, str] | None:
     if host is None or scheme not in _DEFAULT_REPOSITORY_PORTS:
         return None
     host = host.lower()
+    default_port = _DEFAULT_REPOSITORY_PORTS[scheme]
+    if scheme == "ssh" and host == "ssh.github.com":
+        default_port = 443
+        if port is None or port == default_port:
+            host = "github.com"
     parts = url.path.removeprefix("/").rstrip("/").split("/")
     if not scp:
         parts = [unquote(part) for part in parts]
@@ -178,7 +212,7 @@ def _normalized_repository(value: str) -> tuple[str, str, str] | None:
     parts[-1] = parts[-1].removesuffix(".git")
     if any(part in {"", ".", ".."} or "/" in part or "\\" in part for part in parts):
         return None
-    if port is not None and port != _DEFAULT_REPOSITORY_PORTS[scheme]:
+    if port is not None and port != default_port:
         host = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
     return host, "/".join(parts[:-1]), parts[-1]
 
@@ -337,7 +371,10 @@ def verify_source_pins(
             f"recipe commit mismatch: expected {recipe_pin['commit']}, observed {observed_commit}"
         )
     observed_repository = _git(recipe_root, "remote", "get-url", "origin")
-    if _normalized_repository(observed_repository) != _normalized_repository(recipe_pin["repository"]):
+    observed_key = _normalized_repository(observed_repository, base=recipe_root)
+    if observed_key is None or observed_key != _normalized_repository(
+        recipe_pin["repository"], base=recipe_root
+    ):
         raise ResolveError(
             "recipe origin mismatch: "
             f"expected {recipe_pin['repository']!r}, observed {observed_repository!r}"
@@ -502,7 +539,10 @@ def repin_source_pins(
         raise ResolveError(f"recipe checkout is not clean (first change: {first})")
     commit = _git(recipe_root, "rev-parse", "HEAD")
     observed_repository = _git(recipe_root, "remote", "get-url", "origin")
-    if _normalized_repository(observed_repository) != _normalized_repository(recipe_pin["repository"]):
+    observed_key = _normalized_repository(observed_repository, base=recipe_root)
+    if observed_key is None or observed_key != _normalized_repository(
+        recipe_pin["repository"], base=recipe_root
+    ):
         raise ResolveError(
             "recipe origin mismatch: "
             f"expected {recipe_pin['repository']!r}, observed {observed_repository!r}"
