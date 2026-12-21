@@ -13,10 +13,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tools.module_cli import CLI_SCHEMA, execute_module_command, module_input_defaults
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
     down_for_workspace,
+    pair_device_for_workspace,
     plan_from_paths,
     start_installed_runtime,
     status_for_workspace,
@@ -31,8 +33,6 @@ from tools.ocean_inspect import (
 )
 from tools.ocean_pyenv import PyenvError, ensure_env
 from tools.resolve_bundles import DEFAULT_COMPONENT_BINDINGS
-from tools.source_pins import DEFAULT_SOURCE_PINS
-from tools.module_cli import CLI_SCHEMA, execute_module_command, module_input_defaults
 
 
 DEFAULT_OCEAN_PORT = 8810
@@ -138,14 +138,13 @@ def _add_composition_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--component-bindings",
         type=Path,
-        default=DEFAULT_COMPONENT_BINDINGS,
-        help="exaktes mile201-Integrations-Overlay für deklarierte Komponenten",
+        help="exaktes mile201-Integrations-Overlay für deklarierte Komponenten; ohne Angabe wird keines benutzt",
     )
     parser.add_argument(
         "--source-pins",
         type=Path,
-        default=DEFAULT_SOURCE_PINS,
-        help="selbst gehashter Quellenvertrag; wird vor Resolve und Fetch geprüft",
+        required=True,
+        help="selbst gehashter Quellenvertrag, für das öffentliche Rezept architecture/marker.source-pins.v1.json",
     )
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--gui-archive", type=Path, help="versioniertes gemeinsames GUI-Release")
@@ -193,6 +192,16 @@ def build_parser() -> argparse.ArgumentParser:
             "ein belasteter Host kann laenger brauchen, ohne dass der Start wirklich haengt)"
         ),
     )
+    update = commands.add_parser(
+        "update", help="vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen)",
+    )
+    _add_composition_arguments(update)
+    update.add_argument("--lock", type=Path, help="Lock-Datei des neuen Rezepts; Pflicht, wenn 'ocean env' benutzt wurde")
+    update.add_argument("--lock-sha256", help="erwarteter SHA-256 der Lock-Datei")
+    update.add_argument("--python", type=Path, help="Interpreter für die neue Umgebung (Standard: der bisherige)")
+    update.add_argument("--wheelhouse", type=Path, help="Wheels nur aus diesem Ordner installieren, ohne Netzwerk")
+    update.add_argument("--health-timeout", type=float, default=DEFAULT_HEALTH_TIMEOUT, help="siehe 'ocean up --health-timeout'")
+    update.add_argument("--apply", action="store_true", help="laden, prüfen, Host kurz stoppen, austauschen und starten")
     module = commands.add_parser("module", help="einzelne Katalogmodule sicher installieren oder entfernen")
     module_actions = module.add_subparsers(
         dest="module_action", metavar="ACTION", required=True, parser_class=_ModuleCommandArgumentParser,
@@ -237,6 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="siehe 'ocean up --health-timeout'",
     )
     start.add_argument("--json", action="store_true")
+    start.add_argument("--chat-model", help="lokales Modell für den Chat der Oberfläche; bleibt im Workspace gespeichert")
+    start.add_argument("--chat-base-url",
+                       help="lokaler Modelldienst mit OpenAI-kompatibler /v1-Schnittstelle (Standard: Ollama)")
     start.add_argument("--manifest", action="append", default=[], help="roles[]-Modulmanifest; wiederholbar")
     start.add_argument("--provider", help="Anbieter für den Rollenstart")
     start.add_argument("--model", default="", help="optionales Modell nur für diesen Rollenstart")
@@ -316,6 +328,8 @@ def build_parser() -> argparse.ArgumentParser:
     down = commands.add_parser("down", help="Nur die zugehörige mile201-Laufzeit kontrolliert beenden")
     down.add_argument("--workspace", type=Path, required=True)
     down.add_argument("--json", action="store_true")
+    pair = commands.add_parser("pair", help="Einmalcode anzeigen, um einen Browser bei mile201 anzumelden")
+    pair.add_argument("--workspace", type=Path, required=True)
     user = commands.add_parser("user", help="Benutzer der aktiven mile201-Laufzeit verwalten")
     user_add = user.add_subparsers(dest="user_command", metavar="COMMAND").add_parser(
         "add", help="Benutzer mit verdeckter Passworteingabe anlegen"
@@ -626,10 +640,23 @@ def _start_role(args: argparse.Namespace, *, run=None) -> int:
     return int(completed.returncode)
 
 
+def _print_started(report: dict, args: argparse.Namespace) -> None:
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return
+    print(report["runtime"]["url"])
+    if report["runtime"]["id"] == "mile201":
+        # stderr, so that scripts still read only the address from stdout
+        print(f'Neuen Browser anmelden: ocean pair --workspace "{args.workspace}"', file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "workspace", None) is not None:
+        # The supervisor runs in another folder. Links stay unresolved, the checks below look for them.
+        args.workspace = Path(os.path.abspath(args.workspace))
     if args.command is None:
         parser.print_help()
         return 0
@@ -652,14 +679,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
-            missing = report["readiness"]["required_components_missing"]
+            missing = set(report["readiness"]["required_components_missing"])
+            planned = {
+                item["ref"] for item in report["transaction"].get("fetch") or [] if item.get("action") == "planned"
+            }
             print(f"mile201-Plan: Runtime {report['runtime']['id']} ist verfügbar.")
-            print(f"Fehlende Pflichtkomponenten: {len(missing)}")
+            print(f"Pflichtkomponenten, die 'ocean up --apply' herunterlädt: {len(missing & planned)}")
+            if missing - planned:
+                print(f"Fehlende Pflichtkomponenten: {', '.join(sorted(missing - planned))}")
         return 0
     if args.command == "up":
         if not args.apply:
             print("'ocean up' benötigt --apply; für den rein lesenden Vorlauf nutze 'ocean plan'.", file=sys.stderr)
             return 3
+        print("Module werden geladen und geprüft. Das dauert beim ersten Mal mehrere Minuten.", file=sys.stderr)
         try:
             report = up_from_paths(
                 bundles_root=args.bundles_root,
@@ -679,7 +712,28 @@ def main(argv: list[str] | None = None) -> int:
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        _print_started(report, args)
+        return 0
+    if args.command == "update":
+        from tools.mile201_update import update_from_paths
+
+        try:
+            report = update_from_paths(**{
+                name: value for name, value in vars(args).items() if name not in {"command", "json"}
+            })
+        except LifecycleError as exc:
+            print(str(exc), file=sys.stderr)
+            return exc.exit_code
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        elif report["status"] == "planned":
+            print(f"Update geplant, geänderte Module: {', '.join(report['changed']) or 'keine'}. Zum Ausführen: --apply.")
+        elif report["status"] == "updated":
+            print(f"mile201 ist aktualisiert und läuft: {report['runtime']['url']}")
+        if report["status"] == "rolled-back":
+            print(f"Update fehlgeschlagen: {report['update_error']}", file=sys.stderr)
+            print(f"Der bisherige Stand läuft wieder: {report['runtime']['url']}", file=sys.stderr)
+            return 4
         return 0
     if args.command == "module":
         report, exit_code = execute_module_command(args)
@@ -693,6 +747,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("Python-Pakete fehlen oder sind nicht belegt; nächster Schritt: ocean env --apply")
         return exit_code
     if args.command == "env":
+        if args.apply:
+            print("Python-Pakete werden geladen und geprüft. Das kann einige Minuten dauern.", file=sys.stderr)
         try:
             report = ensure_env(
                 args.workspace, args.lock, args.lock_sha256, python=args.python,
@@ -769,17 +825,20 @@ def main(argv: list[str] | None = None) -> int:
             print("[FEHLER] 'ocean start' ohne Rolle benötigt --workspace.", file=sys.stderr)
             return 2
         _attach_stderr_log(args.workspace)
+        print("Module werden geprüft, dann startet mile201. Das kann eine Minute dauern.", file=sys.stderr, flush=True)
         try:
             report = start_installed_runtime(
                 args.workspace,
                 host=args.host,
                 port=args.port,
                 health_timeout=args.health_timeout,
+                chat_model=args.chat_model,
+                chat_base_url=args.chat_base_url,
             )
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else report["runtime"]["url"])
+        _print_started(report, args)
         return 0
     if args.command == "gui":
         from tools.gui_consumer import DEFAULT_PIN, InspectionError
@@ -825,6 +884,14 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
         print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else "mile201 wurde beendet.")
+        return 0
+    if args.command == "pair":
+        try:
+            page = pair_device_for_workspace(args.workspace)
+        except LifecycleError as exc:
+            print(str(exc), file=sys.stderr)
+            return exc.exit_code
+        print(f"Diese Seite im Browser öffnen und dort den Code eingeben: {page}")
         return 0
     if args.command == "user" and args.user_command == "add":
         if args.password_stdin:

@@ -1,5 +1,78 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-19
+
+### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
+
+- Die Quellbindung und beide READMEs nennen den Rezept-Commit `9ed3417` mit seinem neuen Python-Lock und Version 0.2.45 der gemeinsamen GUI. Ein neuer `marker`-Arbeitsordner bekommt damit die Notizseite, die Rollen seiner Module, Agenten, die Aufgaben bearbeiten und sich Merksätze notieren, und Zeitpläne, die diese Agenten starten.
+- Einen bestehenden Arbeitsordner bringt `ocean update` auf diesen Stand.
+
+### Geändert: `ocean update` lädt die Python-Pakete, bevor es den Host beendet
+
+- Die Pakete des neuen Locks werden geladen und geprüft, während die alte Version weiterläuft. Schlägt das fehl, wird die alte Version gar nicht erst beendet.
+
+### Behoben: Ein langsamer erster Start sieht nicht mehr nach einer kaputten Installation aus
+
+- `ocean start` sagt zu Beginn, dass die Module geprüft werden und das eine Minute dauern kann.
+- Auf einem neuen Rechner nennt `ocean up --apply` das fehlende Python-Paket und den nächsten Schritt, statt eine Fehlerspur auszugeben. Der Exit-Code bleibt 4, weil mile201 noch nicht läuft.
+- Vor jedem Start werden die Python-Pakete des Hosts einmal geladen. Dafür sind jetzt 120 statt 15 Sekunden Zeit, und die Meldung nennt einen ausgelasteten Rechner als wahrscheinliche Ursache.
+
+### Behoben: Ein relativer `--workspace` funktioniert aus jedem Ordner
+
+- Ein relativer `--workspace` gilt jetzt ab dem Ordner, in dem der Befehl aufgerufen wurde. `ocean start` aus einem anderen Ordner wartet nicht mehr 90 Sekunden und scheitert dann.
+
+### Neu: Die Desktop-Laufzeit startet aus zwei geprüften öffentlichen Archiven
+
+- Die Laufzeit der Windows-App entpackt Host und GUI aus Archiven, die per SHA-256 gebunden sind. Git braucht sie nicht. Ein Store-Paket gibt es noch nicht.
+
+### Geändert: Die Store-Dateien beschreiben mile201
+
+- Manifest und Store-Texte nennen mile201 statt des früheren Produkts, vorerst nur auf Deutsch. Die Texte sagen, welches Programm die App braucht und dass ein KI-Modell die Antworten schreibt.
+- `store-listing.json` meldet keine Altersfreigabe, Bildschirmfotos und Datenschutzseite mehr, die es nicht gibt. Die Prüfung nennt, was noch fehlt, und verlangt keine Signatur mehr, weil der Store das Paket selbst signiert.
+- Entwürfe für Datenschutz und Hilfe liegen unter `docs/store/`.
+
+### Neu: `ocean update`
+
+- `ocean update` bringt einen bestehenden mile201-Arbeitsordner auf ein anderes Rezept. Bisher endeten `plan` und `up` dabei mit Code 4, ein neues Rezept ging nur mit einem neuen Arbeitsordner.
+- Die neue Version wird neben dem Arbeitsordner geladen und geprüft, während der alte Host läuft. Danach stoppt der Host, die Module werden ausgetauscht, die Python-Umgebung wird aus dem neuen Lock gebaut und der neue Host startet auf demselben Port. Datenbank, gekoppelte Geräte, Aufgaben und `mile201.chat.json` bleiben erhalten.
+- Scheitert ein Schritt, werden die alte Version und ihre Daten wiederhergestellt und gestartet (Code 4). Nach einer Unterbrechung schließt der nächste Aufruf von `start`, `up` oder `update --apply` das Update ab, wenn die neue Version schon gestartet war und weiterhin startet, sonst stellt er die alte wieder her. Daten einer zurückgenommenen Version bleiben in `<workspace>/.mile201-updates`.
+- Veränderter oder fremder Inhalt in `modules/` wird abgelehnt, nie überschrieben. Die ersetzte Version bleibt in `<workspace>/.mile201-updates/.previous-generations`.
+- `plan` und `up` mit einem anderen Rezept auf einem bestehenden Arbeitsordner nennen jetzt die Lage und den Befehl, danach nur die gescheiterten Komponenten statt des ganzen Plans.
+
+### Behoben: Ein Update der Desktop-App blockiert den nächsten Start nicht mehr
+
+- Lässt sich die ersetzte Version nicht archivieren, etwa weil ihre Pfade für Windows zu lang sind, startet die neue trotzdem. Die Archivnamen sind kürzer, und schon blockierte Arbeitsordner starten wieder.
+- Der Rückweg zur alten Version scheiterte unter Windows, wenn die neuen Module schreibgeschützte Git-Dateien enthielten. Er funktioniert jetzt, und die Daten der neuen Version bleiben neben dem Arbeitsordner erhalten.
+
+### Neu: `ocean pair`, einen Browser anmelden
+
+- `ocean pair --workspace <ordner>` zeigt einen Einmalcode des laufenden mile201-Hosts und die Seite, auf der er eingegeben wird. Bisher war dafür ein langer Aufruf über das Python des Hosts nötig. Der Code erscheint nur in einem interaktiven Terminal, der Installer fängt ihn nicht ab und protokolliert ihn nicht.
+- `ocean up` und `ocean start` nennen den Befehl nach der Adresse. Der Hinweis geht nach stderr, stdout enthält weiterhin nur die Adresse.
+- `ocean up` und `ocean env --apply` sagen zu Beginn, dass sie mehrere Minuten dauern.
+- `ocean plan` trennt Komponenten, die `up` herunterlädt, von wirklich fehlenden.
+
+### Geändert: `plan`, `up` und `update` brauchen `--source-pins`
+
+- Ohne die Angabe galt der Quellenvertrag eines privaten Rezepts, und die Befehle endeten mit `recipe commit mismatch`. Jetzt nennen sie die fehlende Angabe. Für das öffentliche Rezept ist es `architecture/marker.source-pins.v1.json`.
+- Ohne `--component-bindings` werden keine Bindungen benutzt. Bisher griff ohne Hinweis eine alte Entwicklungsdatei.
+
+### Behoben: Der öffentliche Schnellstart funktioniert wie beschrieben
+
+- Neuer Quellenvertrag `architecture/marker.source-pins.v1.json` für das öffentliche Rezept `marker`. Der Standardvertrag nennt ein privates Rezept-Repository, deshalb endete `ocean plan` für alle anderen mit `recipe commit mismatch`.
+- Ein Skill-Register, das Git für Windows mit CRLF auscheckt, wird angenommen, wenn es mit LF-Zeilenenden zu seiner Prüfsumme passt. Jede andere Abweichung stoppt `plan` und `up` weiterhin.
+- `ocean up` nimmt einen relativen `--workspace` an, ebenso einen hinter einer Verknüpfung. Bisher endete der Befehl nach dem vollständigen Download mit `benötigt einen verifizierten v2-Provider-Pin`.
+- Die README nennt die vollständigen Befehle samt den nötigen Commits und dem GUI-Archiv.
+
+### Neu: Chat-Modell beim Start wählen
+
+- `ocean start --chat-model <name>` übergibt dem mile201-Host das lokale Modell für den Chat der Oberfläche, wahlweise mit `--chat-base-url` (Standard: Ollama auf `http://127.0.0.1:11434/v1`). Bisher gab es dafür keinen Weg, der Chat blieb nach der Installation „nicht eingerichtet“.
+- Die Wahl steht in `<workspace>/mile201.chat.json` und gilt für jeden späteren Start. Erlaubt sind nur lokale Adressen; ein laufender Host behält seine Einstellung.
+
+### Neu: Reservierungsverlauf einer Aufgabe
+
+- `GET /api/tasks/{task_id}/lease-events` reicht die Übernahme-Einträge einer Aufgabe aus einem verbundenen mile200-Anbieter an die Oberfläche weiter (Schema `bach.task-lease-events.v1`, höchstens 50 Einträge, `Cache-Control: no-store`).
+- Die Antwort wird Feld für Feld geprüft. Unbekannte Felder, Einträge einer anderen Aufgabe oder eine fehlende Quelle führen zu 503, nie zu einer unvollständigen Liste; Abfrageparameter werden mit 422 abgelehnt.
+
 ## Unreleased — 2026-12-12
 
 ### Neu: `ocean env`, eine gehashte Python-Umgebung für den Host

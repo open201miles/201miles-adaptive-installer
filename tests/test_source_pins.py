@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tools.resolve_bundles import canonical_hash
-from tools.source_pins import SourcePinError, repin_source_pins, verify_source_pins
+from tools.source_pins import REPO_ROOT, SourcePinError, _load_contract, repin_source_pins, verify_source_pins
 
 
 def _sha256(payload: bytes) -> str:
@@ -198,6 +198,29 @@ def test_changed_skills_registry_fails_closed(tmp_path: Path):
 
     with pytest.raises(SourcePinError, match="Skills Registry SHA-256 mismatch"):
         verify_source_pins(fixture["contract_path"], fixture["recipe"], registry)
+
+
+def test_skills_registry_from_a_windows_checkout_matches_its_pin(tmp_path: Path):
+    fixture = _fixture(tmp_path)
+    registry = fixture["registry"]
+    assert isinstance(registry, Path)
+    registry.write_bytes(registry.read_bytes().replace(b"\n", b"\r\n"))
+
+    verified = verify_source_pins(fixture["contract_path"], fixture["recipe"], registry)
+    assert verified.receipt["skills_registry"]["sha256"] == fixture["contract"]["skills_registry"]["sha256"]
+    report = repin_source_pins(fixture["contract_path"], fixture["recipe"], registry)
+    assert report["status"] == "unchanged"
+
+
+def test_marker_quickstart_names_the_pinned_sources():
+    """The public quickstart must keep matching the contract it tells people to use."""
+    contract = _load_contract(REPO_ROOT / "architecture" / "marker.source-pins.v1.json")
+    assert contract["recipe"]["repository"] == "https://github.com/open201miles/201miles-bundles"
+    skills_commit = contract["skills_registry"]["uri"].split("@")[1].split("/")[0]
+    for name in ("README.md", "README_de.md"):
+        text = (REPO_ROOT / name).read_text(encoding="utf-8")
+        for expected in (contract["recipe"]["commit"], skills_commit, "architecture/marker.source-pins.v1.json"):
+            assert expected in text, f"{name} does not name {expected}"
 
 
 def test_dirty_or_wrong_recipe_checkout_fails_closed(tmp_path: Path):

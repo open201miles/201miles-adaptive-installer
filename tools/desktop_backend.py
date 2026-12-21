@@ -12,18 +12,27 @@ import hashlib
 import json
 import os
 import re
-import socket
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import stat
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 SCHEMA = "ellmos.ocean-desktop-runtime.v1"
+DEVICE_CODE_REQUEST = b"P"
+PUBLIC_MARKER = "mile201.desktop-artifacts.json"
+PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
+UPDATE_BACKUP = "mile201.desktop-update-backup.json"
+REPLACED_STATE = "state.old-"  # short, because Windows may stop at 260 characters
 RESOURCE_SCHEMA = "ellmos.ocean-desktop-resources.v1"
 INPUT_FILES = (
     "bindings.template.json",
@@ -34,6 +43,8 @@ INPUT_FILES = (
     "system.json",
 )
 HEALTH_TIMEOUT = 120.0
+WATCH_INTERVAL = 0.5
+SHUTDOWN_LIMIT = 60.0
 ERROR_INSUFFICIENT_BUFFER = 122
 APPMODEL_ERROR_NO_PACKAGE = 15700
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -43,32 +54,42 @@ class DesktopRuntimeError(RuntimeError):
     """An installed desktop runtime could not be safely started or stopped."""
 
 
-def _read_current_package_path(get_package_path: Callable[..., int]) -> Path | None:
+def _read_package_value(get_value: Callable[..., int]) -> str | None:
     """Read the OS package identity for this process; never infer it from a path."""
     length = ctypes.c_uint32(0)
-    status = int(get_package_path(ctypes.byref(length), None))
+    status = int(get_value(ctypes.byref(length), None))
     if status == APPMODEL_ERROR_NO_PACKAGE:
         return None
     if status != ERROR_INSUFFICIENT_BUFFER or length.value < 2:
-        raise DesktopRuntimeError("Der Windows-App-Paketpfad konnte nicht sicher gelesen werden.")
+        raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht sicher gelesen werden.")
     value = ctypes.create_unicode_buffer(length.value)
-    status = int(get_package_path(ctypes.byref(length), value))
+    status = int(get_value(ctypes.byref(length), value))
     if status != 0 or not value.value:
-        raise DesktopRuntimeError("Der Windows-App-Paketpfad konnte nicht sicher gelesen werden.")
-    return Path(value.value)
+        raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht sicher gelesen werden.")
+    return value.value
 
 
-def _current_package_root() -> Path | None:
-    """Return the package root only when Windows identifies this process as packaged."""
+def _current_package(function: str) -> str | None:
+    """Return a value only when Windows identifies this process as packaged."""
     if os.name != "nt":
         return None
     try:
-        get_package_path = ctypes.WinDLL("kernel32", use_last_error=True).GetCurrentPackagePath
-        get_package_path.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p]
-        get_package_path.restype = ctypes.c_long
+        get_value = getattr(ctypes.WinDLL("kernel32", use_last_error=True), function)
+        get_value.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p]
+        get_value.restype = ctypes.c_long
     except (AttributeError, OSError) as exc:
         raise DesktopRuntimeError("Die Windows-App-Paketidentität konnte nicht geprüft werden.") from exc
-    return _read_current_package_path(get_package_path)
+    return _read_package_value(get_value)
+
+
+def _current_package_root() -> Path | None:
+    root = _current_package("GetCurrentPackagePath")
+    return None if root is None else Path(root)
+
+
+def _current_package_version() -> str | None:
+    full_name = _current_package("GetCurrentPackageFullName")  # Name_Version_Architecture_Resource_Publisher
+    return None if full_name is None else full_name.split("_")[1]
 
 
 def _desktop_package_identity(index: dict[str, Any], package_root: Path | None) -> dict[str, str]:
@@ -212,15 +233,17 @@ def _package_path(root: Path, relative_path: str) -> Path:
     return path
 
 
-def _configure_environment(resources: Path, state: Path) -> Path:
-    """Give child processes only the package Git and per-user scratch configuration."""
-    git = _package_path(resources, "git/cmd/git.exe")
+def _configure_environment(resources: Path, state: Path, *, public_artifacts: bool = False) -> Path | None:
+    """Give child processes the package's platform tools and per-user configuration."""
+    git = None if public_artifacts else _package_path(resources, "git/cmd/git.exe")
     windows = Path(os.environ["SYSTEMROOT"])
     environment = {
         key: os.environ[key]
         for key in ("SYSTEMROOT", "WINDIR", "USERNAME", "USERDOMAIN", "COMSPEC")
         if key in os.environ
     }
+    if os.name == "nt" and "USERNAME" not in environment:
+        environment["USERNAME"] = os.getlogin()  # the app passes no user name, but protecting the state files needs it
     folders = {
         "HOME": state / "profile",
         "USERPROFILE": state / "profile",
@@ -230,19 +253,27 @@ def _configure_environment(resources: Path, state: Path) -> Path:
         "TMP": state / "temp",
     }
     config = state / "package.gitconfig"
-    for path in (*folders.values(), config):
+    protected_paths = list(folders.values())
+    if git is not None:
+        protected_paths.append(config)
+    for path in protected_paths:
         if path.resolve(strict=False) != path:
             raise DesktopRuntimeError("Lokaler mile201-Datenpfad darf nicht umgeleitet sein.")
     for path in set(folders.values()):
         path.mkdir(parents=True, exist_ok=True)
     environment.update({key: str(path) for key, path in folders.items()})
+    command_paths = [windows / "System32", windows]
+    if git is not None:
+        command_paths.insert(0, git.parent)
+        environment.update({
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_TERMINAL_PROMPT": "0",
+        })
     environment.update({
-        "PATH": os.pathsep.join(map(str, (git.parent, windows / "System32", windows))),
+        "PATH": os.pathsep.join(map(str, command_paths)),
         "PATHEXT": ".EXE;.COM;.CMD;.BAT",
-        "GIT_CONFIG_GLOBAL": str(config),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_ALLOW_PROTOCOL": "file",
-        "GIT_TERMINAL_PROMPT": "0",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUTF8": "1",
     })
@@ -435,8 +466,8 @@ def _stop_owned_runtime(workspace: Path, instance_id: str) -> None:
             raise DesktopRuntimeError("Die eigene mile201-Instanz konnte nicht bestätigt beendet werden.")
 
 
-def _parent_has_exited() -> bool:
-    """Check the desktop-owned Windows pipe without reading from Git's stdin."""
+def _waiting_bytes() -> int | None:
+    """Bytes waiting in the desktop-owned Windows pipe, or None once the app is gone. Never blocks or reads."""
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -447,7 +478,7 @@ def _parent_has_exited() -> bool:
     file_type.argtypes = [wintypes.HANDLE]
     file_type.restype = wintypes.DWORD
     if file_type(pipe) != 3:  # FILE_TYPE_PIPE
-        return True
+        return None
 
     peek = kernel.PeekNamedPipe
     peek.argtypes = [
@@ -455,15 +486,282 @@ def _parent_has_exited() -> bool:
         wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPDWORD,
     ]
     peek.restype = wintypes.BOOL
-    if peek(pipe, None, 0, None, None, None):
-        return False
+    waiting = wintypes.DWORD()
+    if peek(pipe, None, 0, None, ctypes.byref(waiting), None):
+        return waiting.value
     error = ctypes.get_last_error()
     if error in {109, 232, 233}:  # broken pipe, no data, or pipe disconnected
-        return True
+        return None
     raise ctypes.WinError(error)
 
 
-def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) -> None:
+def _parent_has_exited() -> bool:
+    return _waiting_bytes() is None
+
+
+def _end_descendants_with_this_process() -> None:
+    """Whatever ends this process, even a crash, also ends the runtime it started.
+
+    An orphaned runtime would keep the workspace busy and block every later start of the app.
+    """
+    from tools import windows_job
+
+    job = windows_job.create_kill_on_close_job()  # the handle stays open until this process ends
+    windows_job.assign_and_resume(job, types.SimpleNamespace(_handle=-1), resume=False)  # -1: this process
+
+
+def _ready_origin(origin: str, *, status: str, health: str) -> str:
+    parsed = urlsplit(origin)
+    if (
+        status != "running" or health != "ok"
+        or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
+        or not parsed.port or parsed.path or parsed.query or parsed.fragment
+    ):
+        raise DesktopRuntimeError("mile201 hat keine eigene erreichbare Loopback-Instanz gemeldet.")
+    return origin
+
+
+def _device_code_console(source: str, workspace: str, instance_id: str) -> int:
+    """Run the host's own ``devices pair`` in the console that _open_device_code_console created."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        return 1
+    from tools import ocean_lifecycle as lifecycle
+
+    result = 1
+    try:
+        if input("Einmalcode für den Zugang zu diesem mile201 anzeigen? [ja/N] ").strip().casefold() != "ja":
+            return result
+        root = Path(workspace)
+        runtime = lifecycle._read_json(_package_child(root, lifecycle.RUNTIME_STATE))
+        if (runtime.get("instance_id") != instance_id
+                or lifecycle._control_request(runtime, "status", timeout=1.0).get("status") != "running"):
+            raise DesktopRuntimeError("mile201 läuft nicht mehr.")
+        sys.path.insert(0, source)
+        from mile201.cli import main as mile201
+
+        result = mile201(["devices", "pair", "--db", str(_package_child(root, "state/mile201.db"))])
+    except (EOFError, KeyboardInterrupt):
+        return result
+    except (RuntimeError, OSError, ValueError, ImportError):
+        print("Der Einmalcode konnte nicht erzeugt werden. Läuft mile201 noch?", file=sys.stderr)
+    with contextlib.suppress(EOFError, KeyboardInterrupt):
+        input("Eingabetaste drücken, um dieses Fenster zu schließen. ")
+    return result
+
+
+def _open_device_code_console(source: Path, workspace: Path, instance_id: str) -> subprocess.Popen:
+    # The new console owns input and output: the code never enters the app's pipes or a log.
+    return subprocess.Popen(
+        [sys.executable, "-I", "-B", "-X", "utf8", "-c",
+         "import sys; from tools.desktop_backend import _device_code_console as run; raise SystemExit(run(*sys.argv[1:]))",
+         str(source), str(workspace), instance_id],
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+    )
+
+
+def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool],
+                    open_console: Callable[[], subprocess.Popen] | None = None,
+                    runtime_alive: Callable[[], bool] = lambda: True) -> None:
+    if parent_closed():
+        return
+    print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
+    console = None
+    try:
+        # Wait after startup, so the parent pipe cannot overlap
+        # with launching a Git or runtime subprocess.
+        while (waiting := _waiting_bytes()) is not None:
+            if not runtime_alive():
+                raise DesktopRuntimeError("mile201 wurde unerwartet beendet.")
+            request = os.read(sys.stdin.fileno(), waiting) if waiting else b""
+            if not request:
+                time.sleep(WATCH_INTERVAL)
+            elif (open_console is not None and DEVICE_CODE_REQUEST in request
+                    and (console is None or console.poll() is not None)):
+                try:
+                    console = open_console()
+                except OSError:
+                    print("Das Fenster für den Einmalcode konnte nicht geöffnet werden.", file=sys.stderr)
+    finally:
+        if console is not None and console.poll() is None:
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                console.terminate()
+                console.wait(timeout=3)
+
+
+def _public_artifacts(resources: Path, expected_sha256: str | None):
+    from tools import desktop_artifacts
+
+    if not Path(desktop_artifacts.__file__).resolve(strict=True).is_relative_to(resources):
+        raise DesktopRuntimeError("Der öffentliche mile201-Desktop benötigt seine mitgelieferten Laufzeitwerkzeuge.")
+    package_root = _current_package_root()
+    if package_root is None:
+        if expected_sha256 is None:
+            raise DesktopRuntimeError("Der öffentliche Desktop-Index benötigt eine externe SHA-256-Prüfsumme.")
+    elif _package_child(package_root, "ocean-runtime") != resources:
+        raise DesktopRuntimeError("Öffentliche mile201-Ressourcen liegen außerhalb des zugehörigen MSIX-Pakets.")
+    return desktop_artifacts.verify(
+        _package_child(resources, desktop_artifacts.INDEX),
+        _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
+        _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        _package_child(resources, desktop_artifacts.ROLE_LIBRARY),
+        index_sha256=expected_sha256,
+    )
+
+
+def _is_package_update(known: dict[str, Any], identity: dict[str, Any]) -> bool:
+    """Whether a newer version of the app opens the workspace. Only Windows knows the version of a package."""
+    if known == identity:
+        return False
+    old, new = known.get("package_version"), identity["package_version"]
+    if known.get("schema") != PUBLIC_WORKSPACE or old is None or new is None or old == new:
+        raise DesktopRuntimeError("Der Workspace ist an ein anderes öffentliches Desktop-Paket gebunden.")
+    if [int(part) for part in new.split(".")] < [int(part) for part in old.split(".")]:
+        raise DesktopRuntimeError(f"Die Daten gehören zur neueren Version {old} von mile201. Installiert ist {new}.")
+    return True
+
+
+def _copy_to_disk(source: str, target: str) -> None:
+    shutil.copyfile(source, target)
+    with open(target, "rb+") as stream:
+        os.fsync(stream.fileno())  # the new version changes the original next
+    shutil.copystat(source, target)
+
+
+def _back_up_state(workspace: Path, known: dict[str, Any]) -> None:
+    """Keep the data as the old version left it until the new one has answered."""
+    from tools import desktop_update
+
+    state, copy = workspace / "state", workspace / f"{REPLACED_STATE}{secrets.token_hex(4)}"
+    try:
+        if state.exists():
+            desktop_update._safe_tree(state)
+            shutil.copytree(state, copy, copy_function=_copy_to_disk)
+        else:
+            copy.mkdir()
+        desktop_update._write_json_atomic(workspace / UPDATE_BACKUP, {"marker": known, "folder": copy.name})
+    except (OSError, desktop_update.DesktopUpdateError) as exc:
+        desktop_update.discard(copy)
+        raise DesktopRuntimeError(
+            f"Vor dem Update ließ sich keine Sicherung anlegen. Die Daten sind unverändert. ({exc})"
+        ) from exc
+
+
+def _undo_unfinished_update(workspace: Path, known: dict[str, Any]) -> None:
+    """A backup of the version in the marker means that the next version never answered. Take it back.
+
+    Can be interrupted and repeated: once the backup has become the state again, its record names nothing.
+    """
+    from tools import desktop_update, ocean_lifecycle as lifecycle
+
+    record = lifecycle._read_json(workspace / UPDATE_BACKUP, missing={})
+    folder, state = str(record.get("folder")), workspace / "state"
+    if (record.get("marker") == known and re.fullmatch(re.escape(REPLACED_STATE) + "[0-9a-f]{8}", folder)
+            and (workspace / folder).is_dir()):
+        backup = _package_child(workspace, folder)
+        if state.exists():
+            desktop_update._when_free(os.replace, state, workspace / f"{REPLACED_STATE}{secrets.token_hex(4)}")
+        desktop_update._when_free(os.replace, backup, state)
+    _discard_backups(workspace)
+
+
+def _discard_backups(workspace: Path) -> None:
+    from tools import desktop_update
+
+    for leftover in [workspace / UPDATE_BACKUP, *workspace.glob(f"{REPLACED_STATE}*")]:
+        if os.path.lexists(leftover):
+            desktop_update.discard(leftover)
+
+
+def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: Callable[[], bool],
+                  expected_sha256: str | None) -> None:
+    artifacts = _public_artifacts(resources, expected_sha256)
+    if parent_closed():
+        return
+    if state == resources or state.is_relative_to(resources):
+        raise DesktopRuntimeError("Der öffentliche Desktop-Zustand gehört außerhalb des Pakets.")
+    marker = workspace / PUBLIC_MARKER
+    identity = {"schema": PUBLIC_WORKSPACE, "package_version": _current_package_version(),
+                "index_sha256": artifacts.index_sha256, "host_commit": artifacts.host_commit}
+    if state.exists() and not state.is_dir():
+        raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
+    _configure_environment(resources, state, public_artifacts=True)
+    from tools import desktop_artifacts, desktop_update, ocean_lifecycle as lifecycle, windows_job
+
+    _end_descendants_with_this_process()
+
+    reply_stream = sys.stdout
+    instance_id = None
+    with lifecycle._start_lock(state):
+        if any(os.path.lexists(workspace / name) for name in (lifecycle.INSTALL_STATE, ".git")):
+            raise DesktopRuntimeError("Dieser Workspace gehört zu einer anderen Installationsart.")
+        known, updating = None, False
+        if os.path.lexists(marker):
+            if _package_child(workspace, marker.name) != marker:
+                raise DesktopRuntimeError("Die Kennung des Workspace darf nicht umgeleitet sein.")
+            known = lifecycle._read_json(marker)
+            updating = _is_package_update(known, identity)
+        elif workspace.exists() and (not workspace.is_dir() or any(
+            # What a first start leaves behind when it fails before the marker is written.
+            path.name != lifecycle.START_LOCK and not path.match(f".{marker.name}.*.tmp") for path in workspace.iterdir()
+        )):
+            raise DesktopRuntimeError("Das öffentliche Desktop-Paket benötigt einen eigenen freien Workspace.")
+        for name in (lifecycle.START_LOCK, lifecycle.RUNTIME_STATE, lifecycle.RUNTIME_SPEC,
+                     "logs", "logs/runtime.log", "logs/supervisor.log"):
+            if os.path.lexists(workspace / name):
+                _package_child(workspace, name)
+        if parent_closed():
+            return
+        workspace.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="verified-runtime-", dir=state))
+        try:
+            with lifecycle._start_lock(workspace), contextlib.redirect_stdout(sys.stderr):
+                lifecycle.assert_mile201_update_clear(workspace)
+                with socket.socket() as reservation:
+                    reservation.bind(("127.0.0.1", 0))
+                    port = reservation.getsockname()[1]
+                lifecycle._assert_runtime_start_available(workspace, host="127.0.0.1", port=port)
+                for leftover in state.glob("verified-runtime-*"):  # nothing runs here, so a crash left it behind
+                    if leftover != staging:
+                        shutil.rmtree(leftover, ignore_errors=True)
+                if known is not None:
+                    _undo_unfinished_update(workspace, known)
+                if updating:
+                    _back_up_state(workspace, known)
+                else:
+                    lifecycle._write_json_private(marker, identity)
+                source, gui, manifest_sha256 = artifacts.materialize(staging)
+                launch = lifecycle._mile201_source_runtime_spec(
+                    source, workspace, "mile201", "127.0.0.1", port,
+                    ["--gui-dist", str(gui), "--gui-manifest-sha256", manifest_sha256,
+                     "--role-library", str(_package_child(resources, desktop_artifacts.ROLE_LIBRARY)),
+                     "--role-library-sha256", artifacts.role_library_sha256],
+                    executable=Path(sys.executable).absolute(), components=[],
+                )
+                runtime = lifecycle._start_runtime_launch_locked(
+                    launch, workspace, host="127.0.0.1", port=port, startup_timeout=HEALTH_TIMEOUT,
+                )
+                instance_id = runtime["instance_id"]
+                origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
+                if updating:
+                    # From here on the data belongs to this version. Nobody could use the app before.
+                    desktop_update._write_json_atomic(marker, identity)
+                    _discard_backups(workspace)
+            _reply_and_wait(reply_stream, origin, parent_closed,
+                            lambda: _open_device_code_console(source, workspace, instance_id),
+                            lambda: windows_job.process_is_alive(runtime["supervisor_pid"]))
+        finally:
+            if instance_id is not None:
+                # A stop that hangs must not keep the app from starting again.
+                limit = threading.Timer(SHUTDOWN_LIMIT, os._exit, (1,))
+                limit.daemon = True
+                limit.start()
+                with contextlib.redirect_stdout(sys.stderr):
+                    _stop_owned_runtime(workspace, instance_id)
+            shutil.rmtree(staging, ignore_errors=True)  # the next start removes what is still in use
+
+
+def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
+           *, public_runtime_sha256: str | None = None) -> None:
     if parent_closed():
         return
     if resources != Path(__file__).resolve().parent:
@@ -472,10 +770,17 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
         raise DesktopRuntimeError("mile201 benötigt seinen mitgelieferten Python-Interpreter.")
     if workspace == resources or workspace.is_relative_to(resources):
         raise DesktopRuntimeError("mile201 benötigt einen eigenen lokalen Benutzerdatenordner.")
-    workspace.parent.mkdir(parents=True, exist_ok=True)
     state = workspace.with_name(workspace.name + "-desktop")
     if state.resolve(strict=False) != state:
         raise DesktopRuntimeError("Der lokale mile201-Desktop-Datenpfad darf nicht umgeleitet sein.")
+    from tools import desktop_artifacts
+
+    if public_runtime_sha256 is not None or any(
+        os.path.lexists(resources / name) for name in (desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE)
+    ):
+        _serve_public(workspace, resources, state, parent_closed, public_runtime_sha256)
+        return
+    workspace.parent.mkdir(parents=True, exist_ok=True)
     # Ocean computes legacy home-based defaults during import. Give it the
     # package profile before any of those defaults are evaluated.
     git = _configure_environment(resources, state)
@@ -559,10 +864,8 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                         )
                     finally:
                         _configure_environment(resources, state)
-                        if update_root.exists() and not (state / desktop_update.JOURNAL_NAME).exists():
-                            if update_root.is_symlink() or update_root.parent.resolve(strict=True) != workspace.parent:
-                                raise DesktopRuntimeError("mile201-Update-Stagingpfad ist umgeleitet.")
-                            shutil.rmtree(update_root)
+                        if not (state / desktop_update.JOURNAL_NAME).exists():
+                            desktop_update.discard(update_root)
                 else:
                     options = _prepare_package(resources, state, git)
                     if parent_closed():
@@ -576,21 +879,8 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool]) 
                     )
                 runtime = result["runtime"]
                 instance_id = runtime["instance_id"]
-                origin = runtime["url"]
-                parsed = urlsplit(origin)
-                if (
-                    runtime.get("status") != "running" or runtime.get("health") != "ok"
-                    or parsed.scheme != "http" or parsed.netloc != f"127.0.0.1:{parsed.port}"
-                    or not parsed.port or parsed.path or parsed.query or parsed.fragment
-                ):
-                    raise DesktopRuntimeError("mile201 hat keine eigene erreichbare Loopback-Instanz gemeldet.")
-            if not parent_closed():
-                print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}),
-                      file=reply_stream, flush=True)
-                # Wait after startup, so the parent pipe cannot overlap
-                # with launching a Git or runtime subprocess.
-                while os.read(sys.stdin.fileno(), 4096):
-                    pass
+                origin = _ready_origin(runtime["url"], status=runtime["status"], health=runtime["health"])
+            _reply_and_wait(reply_stream, origin, parent_closed)
         finally:
             if instance_id is not None:
                 with contextlib.redirect_stdout(sys.stderr):
@@ -604,6 +894,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Startet die lokale Laufzeit der mile201-Desktop-App.")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--resources", type=Path, required=True)
+    parser.add_argument("--public-runtime-sha256", help="Externer SHA-256-Pin für ein portables öffentliches Paket")
     args = parser.parse_args()
     try:
         if not args.workspace.is_absolute() or not args.resources.is_absolute():
@@ -611,7 +902,14 @@ def main() -> int:
         workspace = args.workspace.resolve(strict=False)
         if workspace != args.workspace:
             raise DesktopRuntimeError("Der mile201-Workspace darf nicht umgeleitet sein.")
-        _serve(workspace, args.resources.resolve(strict=True), _parent_has_exited)
+        resources = args.resources.resolve(strict=True)
+        from tools import desktop_artifacts
+
+        if args.public_runtime_sha256 is None and not any(os.path.lexists(resources / name) for name in (
+            desktop_artifacts.INDEX, desktop_artifacts.HOST_ARCHIVE, "composition/desktop-runtime.json",
+        )):
+            raise DesktopRuntimeError("Das mile201-Paket enthält keinen Desktop-Ressourcenindex.")
+        _serve(workspace, resources, _parent_has_exited, public_runtime_sha256=args.public_runtime_sha256)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"mile201-Desktop-Laufzeit: {error}", file=sys.stderr)
         return 1

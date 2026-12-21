@@ -492,6 +492,7 @@ class GuiBridge:
             ("GET", "/api/system/core-agents/timeline", "read"),
             ("POST", "/api/system/core-agents/{slot_id}/toggle", "action"),
             ("GET", "/api/tasks/{task_id}", "read"),
+            ("GET", "/api/tasks/{task_id}/lease-events", "read"),
             ("POST", "/api/tasks/{task_id}/lease", "action"),
         ):
             endpoints.append({"method": method, "path": path, "kind": kind, "available": native_bound,
@@ -989,6 +990,21 @@ def mount_gui_bridge(app: Any, bridge: GuiBridge, require_auth: Callable, requir
                                  "runtime_verified": False}, status_code=503,
                                 headers={"Cache-Control": "no-store"})
 
+    async def task_lease_events_route(request: Request):
+        headers = {"Cache-Control": "no-store"}
+        raw = request.path_params.get("task_id", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", raw) or request.query_params:
+            return JSONResponse({"detail": "invalid_lease_events_request"}, status_code=422, headers=headers)
+        provider = bridge.providers["native_agents"]
+        if provider is not None:
+            try:
+                result = await provider.task_lease_events(request, int(raw))
+                return JSONResponse(result.body, status_code=result.status_code, headers=headers)
+            except BridgeUnavailable:
+                pass
+        return JSONResponse({"available": False, "reason": "native_lease_events_unavailable"},
+                            status_code=503, headers=headers)
+
     async def acquire_task_lease_route(request: Request):
         provider = bridge.providers["native_agents"]
         if provider is None:
@@ -1020,6 +1036,7 @@ def mount_gui_bridge(app: Any, bridge: GuiBridge, require_auth: Callable, requir
     add_guarded_async("/api/agents/native/slots", {"GET"}, native_slots_route)
     add_guarded_async("/api/agents/native/tasks", {"GET", "POST"}, native_tasks_route)
     add_guarded_async("/api/tasks/{task_id}/lease", {"POST"}, acquire_task_lease_route)
+    add_guarded_async("/api/tasks/{task_id}/lease-events", {"GET"}, task_lease_events_route)
     app.add_api_route("/api/tasks", make_route("unconfigured-native"), methods=["POST"])
 
 

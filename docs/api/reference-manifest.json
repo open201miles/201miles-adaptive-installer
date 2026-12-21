@@ -1,7 +1,7 @@
 {
   "schema": "ellmos.api-cli-reference.v1",
   "product": "open-ocean",
-  "cli_command_count": 18,
+  "cli_command_count": 20,
   "cli_subcommand_count": 18,
   "http_route_count": 3,
   "module_binding_count": 11,
@@ -117,6 +117,14 @@
       "options": []
     },
     {
+      "command": "pair",
+      "prog": "ocean pair",
+      "help": "Einmalcode anzeigen, um einen Browser bei mile201 anzumelden",
+      "options": [
+        "--workspace"
+      ]
+    },
+    {
       "command": "plan",
       "prog": "ocean plan",
       "help": "Komposition und Laufzeit rein lesend prüfen",
@@ -158,6 +166,8 @@
         "--port",
         "--health-timeout",
         "--json",
+        "--chat-model",
+        "--chat-base-url",
         "--manifest",
         "--provider",
         "--model",
@@ -211,6 +221,30 @@
         "--policy-registry",
         "--lock-cache",
         "--health-timeout"
+      ]
+    },
+    {
+      "command": "update",
+      "prog": "ocean update",
+      "help": "vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen)",
+      "options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--skills-registry",
+        "--component-bindings",
+        "--source-pins",
+        "--workspace",
+        "--gui-archive",
+        "--gui-source-commit",
+        "--gui-archive-sha256",
+        "--json",
+        "--lock",
+        "--lock-sha256",
+        "--python",
+        "--wheelhouse",
+        "--health-timeout",
+        "--apply"
       ]
     },
     {
@@ -613,5 +647,5 @@
       "bound": true
     }
   ],
-  "sha256": "2b7851993d51a46a3227bbd0c72cbda2a49d04b538a2544b017cef7120b15418"
+  "sha256": "c5bdf9798d14ee0ecfb843bb058ca26d74d812174bdef058afe0b6d56e28d884"
 }

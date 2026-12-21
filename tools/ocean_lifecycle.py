@@ -43,7 +43,6 @@ from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
 from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
 from tools.runtime_supervisor import _child_environment
-from tools.source_pins import DEFAULT_SOURCE_PINS
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     CatalogHandoffError,
@@ -68,6 +67,8 @@ OCEAN_OPERATOR_CONFIG = "unified-gui.config.json"
 JSON_READ_ATTEMPTS = 20
 JSON_READ_RETRY_SECONDS = 0.05
 MILE201_REPOSITORY = "https://github.com/open201miles/mile201"
+MILE201_CHAT_CONFIG = "mile201.chat.json"
+DEFAULT_CHAT_BASE_URL = "http://127.0.0.1:11434/v1"  # Ollama
 
 
 class LifecycleError(RuntimeError):
@@ -106,7 +107,7 @@ def run_transaction(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     apply: bool = False,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
@@ -124,7 +125,9 @@ def run_transaction(
         "--source-pins", str(source_pins),
         "--json",
     ]
-    if component_bindings is not None:
+    if component_bindings is None:
+        command.append("--no-component-bindings")
+    else:
         command.extend(["--component-bindings", str(component_bindings)])
     if any((gui_archive, gui_source_commit, gui_archive_sha256)):
         if not all((gui_archive, gui_source_commit, gui_archive_sha256)):
@@ -142,9 +145,10 @@ def run_transaction(
         errors="replace",
     )
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+        hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
         raise LifecycleError(
-            f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {detail}",
+            (hint + "\n" if hint else "")
+            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {_transaction_failure(proc)}",
             exit_code=proc.returncode,
         )
     try:
@@ -154,6 +158,43 @@ def run_transaction(
     if not isinstance(report, dict):
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
     return report
+
+
+def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
+    """Only the failed entries of a transaction report, never the whole plan."""
+    try:
+        report = json.loads(proc.stdout)
+        blocked = (report.get("preflight") or {}).get("blocking_required_components") or []
+        reasons = {item["ref"]: item["reason"] for item in blocked}
+        for item in [*report["fetch"], *report["activate"]]:
+            if item.get("action") == "failed":
+                reasons[item.get("ref")] = (item.get("detail") or {}).get("error") or "failed"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        reasons = {}
+    if reasons:
+        return "".join(f"\n- {ref}: {reason}" for ref, reason in reasons.items())
+    return proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+
+
+def _other_recipe_hint(workspace: Path, source_pins: Path, gui_archive_sha256: str | None) -> str | None:
+    """Name the updating command when this workspace holds a mile201 installed from another recipe."""
+    try:
+        install = json.loads((workspace / INSTALL_STATE).read_text(encoding="utf-8"))
+        if install.get("desktop_package") is not None or install["plan"]["runtime"]["id"] != "mile201":
+            return None
+        transaction = install["plan"]["transaction"]
+        installed_gui = {(item.get("detail") or {}).get("archive_sha256") for item in transaction["components"]}
+        # run_transaction resolves relative inputs from the project root, too.
+        requested = json.loads((TOOLS_DIR.parent / source_pins).read_text(encoding="utf-8"))["content_hash"]
+        same_recipe = transaction["source_pins"]["content_hash"] == requested
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if same_recipe and (gui_archive_sha256 is None or gui_archive_sha256 in installed_gui):
+        return None
+    return (
+        f"In {workspace} ist mile201 aus einem anderen Rezept installiert; 'plan' und 'up' ändern es nicht, "
+        "'ocean update' mit denselben Angaben und --apply aktualisiert es."
+    )
 
 
 def select_runtime_provider(components: list[dict[str, Any]]) -> RuntimeProvider:
@@ -322,7 +363,10 @@ def _planned_bound_runtime(transaction_report: dict[str, Any], workspace: Path) 
             and (detail.get("package") != "mile201" or not _is_mile201_repository(binding.get("repository")))
         )
     ):
-        raise LifecycleError(f"Der geplante {label}-Provider besitzt keine vollständige exakte Workspace-Bindung.")
+        raise LifecycleError(
+            f"Der geplante {label}-Provider besitzt keine vollständige exakte Workspace-Bindung."
+            + ("" if isinstance(binding, dict) else " Sie kommt aus der Datei für --component-bindings.")
+        )
 
     fetches = transaction_report.get("fetch")
     if not isinstance(fetches, list):
@@ -375,7 +419,7 @@ def plan_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     gui_archive: Path | None = None,
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
@@ -1431,6 +1475,10 @@ def _run_transaction_with_catalog_capture(
     return transaction, parsed, source_digest
 
 
+# The first import after an installation reads every package from disk, often through a virus scanner.
+DEPENDENCY_CHECK_TIMEOUT = 120.0
+
+
 def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtime_env: dict[str, str]) -> None:
     """Fail before launch if the isolated BACH interpreter lacks its web-server dependencies."""
     try:
@@ -1442,9 +1490,14 @@ def _validate_bach_dependencies(python_executable: Path, workspace: Path, runtim
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=DEPENDENCY_CHECK_TIMEOUT,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise LifecycleError(
+            f"Die Python-Pakete von mile200 ließen sich nicht innerhalb von {DEPENDENCY_CHECK_TIMEOUT:g} Sekunden laden. "
+            "Der Rechner ist vermutlich stark ausgelastet; bitte erneut starten."
+        ) from exc
+    except OSError as exc:
         raise LifecycleError("Der isolierte mile200-Python-Interpreter ist nicht ausführbar.") from exc
     if proc.returncode != 0:
         diagnostic = (proc.stderr.strip() or proc.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
@@ -1558,16 +1611,23 @@ def _validate_mile201_dependencies(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=DEPENDENCY_CHECK_TIMEOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise LifecycleError(
+            f"Die Python-Pakete von mile201 ließen sich nicht innerhalb von {DEPENDENCY_CHECK_TIMEOUT:g} Sekunden laden. "
+            "Der Rechner ist vermutlich stark ausgelastet; bitte erneut starten."
+        ) from exc
+    except OSError as exc:
         raise LifecycleError("Der isolierte mile201-Python-Interpreter ist nicht ausführbar.") from exc
     if checked.returncode != 0:
-        diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen")[:1000]
+        # The last line names the cause; the traceback above it looks like a crash to the user.
+        # Neutral wording: up, start, update (with rollback) and the desktop start all end here.
+        diagnostic = (checked.stderr.strip() or checked.stdout.strip() or "Importprüfung fehlgeschlagen").splitlines()[-1][:300]
         raise LifecycleError(
-            f"mile201 benötigt installierte FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten ({diagnostic}). "
-            f"Python-Umgebung des Workspace anlegen: {env_command(workspace)}"
+            f"mile201 kann nicht starten, weil sich seine Python-Pakete nicht laden lassen ({diagnostic}). "
+            f"Python-Umgebung des Arbeitsordners anlegen: {env_command(workspace)}"
         )
     profile = _mile201_profile_id(components or [])
     if profile is not None:
@@ -1592,6 +1652,36 @@ def _validate_mile201_dependencies(
 def _host_python(workspace: Path) -> Path:
     """The workspace environment made by `ocean env` when its receipt is valid, else this interpreter."""
     return workspace_python(workspace) or Path(sys.executable).absolute()
+
+
+def _chat_settings(base_url: Any, model: Any) -> dict[str, str]:
+    """Apply the host's own rules early, so a typo is not reported as a failed start."""
+    try:
+        url = urlsplit(base_url)
+        valid = (
+            url.scheme == "http" and url.hostname in ("127.0.0.1", "::1") and bool(url.port)
+            and url.path == "/v1" and url.username is None and url.password is None
+            and not (url.query or url.fragment)
+            and not any(char.isspace() for char in base_url)
+        )
+    except (AttributeError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise LifecycleError(
+            f"Die Chat-Adresse muss ein lokaler Modelldienst sein, zum Beispiel {DEFAULT_CHAT_BASE_URL}.", exit_code=2
+        )
+    if not isinstance(model, str) or model != model.strip() or not 0 < len(model) <= 200 or not model.isprintable():
+        raise LifecycleError("Das Chat-Modell braucht einen Namen mit 1 bis 200 Zeichen.", exit_code=2)
+    return {"base_url": base_url, "model": model}
+
+
+def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
+    path = workspace / MILE201_CHAT_CONFIG
+    saved = _read_json(path, missing={})
+    if not saved:
+        return None
+    _workspace_owned_path(workspace, path.parent.resolve() / path.name, "mile201-Chat-Einstellung")
+    return _chat_settings(saved.get("base_url"), saved.get("model"))
 
 
 def _mile201_runtime_spec(
@@ -1631,10 +1721,28 @@ def _mile201_runtime_spec(
         raise LifecycleError("Der mile201-Provider stimmt nicht mit seinem gespeicherten Verifikationsbeleg überein.")
 
     source_root = _workspace_owned_path(workspace_root, module_root / "src", "mile201-Quellcode")
-    entrypoint = _workspace_owned_path(workspace_root, source_root / "mile201" / "__main__.py", "mile201-Einstieg")
+    gui_args = _mile201_gui_arguments(components, workspace_root)
+    return _mile201_source_runtime_spec(
+        source_root, workspace_root, provider.id, host, port, gui_args,
+        executable=_host_python(workspace_root), components=components,
+    )
+
+
+def _mile201_source_runtime_spec(
+    source_root: Path, workspace_root: Path, runtime_id: str, host: str, port: int, gui_args: list[str],
+    *, executable: Path, components: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the same launch for a verified workspace checkout or Desktop projection.
+
+    The Desktop projection has no composed components and passes its bundled interpreter.
+    """
+    if host != "127.0.0.1":
+        raise LifecycleError("Der mile201-Adapter bindet ausschließlich an 127.0.0.1.")
+    entrypoint = _workspace_owned_path(source_root, source_root / "mile201" / "__main__.py", "mile201-Einstieg")
     if not entrypoint.is_file():
         raise LifecycleError("Im gebundenen mile201-Quellbaum fehlt der Python-Modul-Einstieg.")
-    gui_args = _mile201_gui_arguments(components, workspace_root)
+    if chat := _saved_chat_settings(workspace_root):
+        gui_args = [*gui_args, f"--gui-chat-base-url={chat['base_url']}", f"--gui-chat-model={chat['model']}"]
 
     state = workspace_root / "state"
     database = state / "mile201.db"
@@ -1664,7 +1772,6 @@ def _mile201_runtime_spec(
 
     # Keep POSIX venv launchers intact. Isolated mode excludes the working
     # directory, host user-site packages and PYTHONPATH from the module search.
-    executable = _host_python(workspace_root)
     if not executable.is_file():
         raise LifecycleError("Der deklarierte mile201-Python-Interpreter ist keine erreichbare Datei.")
     python = [str(executable), "-I", "-B", "-X", "utf8"]
@@ -1686,7 +1793,7 @@ def _mile201_runtime_spec(
     ]
     base_url = f"http://{host}:{port}"
     return {
-        "runtime_id": provider.id,
+        "runtime_id": runtime_id,
         "inherit_env": False,
         "command": command,
         "cwd": str(workspace_root),
@@ -1886,7 +1993,7 @@ def _start_lock(workspace: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise LifecycleError(
-                "In dieser Sandbox läuft bereits ein mile201-Start; kein zweiter Prozess wird gestartet."
+                "In dieser Sandbox läuft bereits ein mile201-Start oder ein Update; kein zweiter Prozess wird gestartet."
             ) from exc
         yield
     finally:
@@ -1903,6 +2010,16 @@ def _start_lock(workspace: Path):
         except OSError:
             pass  # closing the handle releases the lock anyway
         handle.close()
+
+
+def assert_mile201_update_clear(workspace: Path) -> None:
+    profile = workspace / ".mile201-updates"
+    journal = profile / ".desktop-update-transaction.json"
+    if (
+        profile.is_symlink() or (profile.exists() and profile.resolve() != workspace.resolve() / profile.name)
+        or journal.exists() or journal.is_symlink()
+    ):
+        raise LifecycleError("Eine unterbrochene mile201-Aktualisierung muss vor dem Start wiederhergestellt werden.", exit_code=4)
 
 
 DEFAULT_HEALTH_TIMEOUT = 60.0
@@ -2002,11 +2119,20 @@ def _start_runtime_locked(
     fetch_receipts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     _assert_runtime_start_available(workspace, host=host, port=port)
-    state_path = workspace / RUNTIME_STATE
-
     launch = _runtime_spec_for_provider(
         provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
     )
+    return _start_runtime_launch_locked(
+        launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
+    )
+
+
+def _start_runtime_launch_locked(
+    launch: dict[str, Any], workspace: Path, *, host: str, port: int, startup_timeout: float,
+    install_binding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Start an already admitted runtime spec under the caller's workspace lock."""
+    state_path = workspace / RUNTIME_STATE
     token = secrets.token_urlsafe(32)
     spec = {
         "schema": "ellmos.open-ocean-runtime-spec.v1",
@@ -2181,7 +2307,7 @@ def up_from_paths(
     skills_registry: Path,
     workspace: Path,
     component_bindings: Path | None = None,
-    source_pins: Path = DEFAULT_SOURCE_PINS,
+    source_pins: Path,
     host: str,
     port: int,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
@@ -2195,7 +2321,16 @@ def up_from_paths(
     lock_cache = _validated_host_lock_cache(lock_cache)
     if lock_cache is not None and gui_archive is None:
         raise LifecycleError("Lock-Cache-Bindung benötigt ein gemeinsames GUI-Release.", exit_code=3)
-    _assert_runtime_start_available(workspace, host=host, port=port)
+    # Placements and their proofs are compared by path, so both need the same spelling.
+    workspace = workspace.resolve(strict=False)
+    finish_interrupted_update(workspace)
+    try:
+        _assert_runtime_start_available(workspace, host=host, port=port)
+    except LifecycleError as exc:
+        hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
+        if hint is None:
+            raise
+        raise LifecycleError(f"{hint}\n{exc}", exit_code=exc.exit_code) from exc
     transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
         modules_catalog=modules_catalog,
         transaction_options={
@@ -2277,15 +2412,33 @@ def up_from_paths(
     }
 
 
+def finish_interrupted_update(workspace: Path) -> None:
+    """Complete or take back an ``ocean update`` that was killed, before anything uses the workspace."""
+    from tools import desktop_update
+
+    if not (workspace / desktop_update.MILE201_PROFILE / desktop_update.JOURNAL_NAME).exists():
+        return
+    try:
+        desktop_update.recover_interrupted_update(workspace, mile201=True)
+    except (desktop_update.DesktopUpdateError, OSError, ValueError, KeyError, TypeError) as exc:
+        raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
+
+
 def start_installed_runtime(
     workspace: Path,
     *,
     host: str | None = None,
     port: int | None = None,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
+    chat_model: str | None = None,
+    chat_base_url: str | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
-    return _start_installed_runtime_impl(workspace, host=host, port=port, health_timeout=health_timeout)
+    finish_interrupted_update(workspace)
+    return _start_installed_runtime_impl(
+        workspace, host=host, port=port, health_timeout=health_timeout,
+        chat_model=chat_model, chat_base_url=chat_base_url,
+    )
 
 
 def _start_installed_runtime_locked(
@@ -2307,6 +2460,8 @@ def _start_installed_runtime_impl(
     host: str | None = None,
     port: int | None = None,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
+    chat_model: str | None = None,
+    chat_base_url: str | None = None,
     _lock_owned: bool = False,
 ) -> dict[str, Any]:
     """Shared start logic; update transactions may already hold the workspace lock."""
@@ -2345,7 +2500,23 @@ def _start_installed_runtime_impl(
     if not 1 <= selected_port <= 65535:
         raise LifecycleError(f"Ungültiger mile201-Port: {selected_port}", exit_code=2)
 
+    new_chat = None
+    if chat_model is not None or chat_base_url is not None:
+        if select_runtime_provider(components).id != "mile201":
+            raise LifecycleError("Die Chat-Einstellung gibt es nur für den mile201-Host.", exit_code=2)
+        saved = _saved_chat_settings(workspace) or {}
+        new_chat = _chat_settings(
+            chat_base_url if chat_base_url is not None else saved.get("base_url", DEFAULT_CHAT_BASE_URL),
+            chat_model if chat_model is not None else saved.get("model"),
+        )
+        if new_chat == saved:
+            new_chat = None
+
     live = status_for_workspace(workspace)
+    if new_chat is not None:
+        if live["runtime"]["control"] == "running":
+            raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
+        _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
         current_url = str(live["runtime"].get("url") or "")
         expected_base = f"http://{selected_host}:{selected_port}"
@@ -2458,6 +2629,36 @@ def down_for_workspace(workspace: Path) -> dict[str, Any]:
             "runtime_id": runtime.get("runtime_id"),
         }
     raise LifecycleError(f"Runtime meldete Stop, Statusdatei blieb aber aktiv: {result}")
+
+
+def pair_device_for_workspace(workspace: Path) -> str:
+    """Let the running mile201 host print a one-time device code; return the page that takes it.
+
+    The code goes straight from the host to the terminal. It is never captured,
+    logged or returned here.
+    """
+    if not sys.stdout.isatty():
+        raise LifecycleError("Der Gerätecode wird nur in einem interaktiven Terminal angezeigt.", exit_code=2)
+    live = status_for_workspace(workspace)["runtime"]
+    if live["id"] not in (None, "mile201"):
+        raise LifecycleError("Die Geräteanmeldung gibt es nur für den mile201-Host.", exit_code=2)
+    if live["control"] != "running" or live["health"] != "ok":
+        raise LifecycleError("mile201 läuft nicht; zuerst 'ocean start' ausführen.")
+    spec = _read_json(workspace / RUNTIME_SPEC)
+    try:
+        # Same interpreter, sources and database as the running host.
+        command = [str(part) for part in spec["command"]]
+        launcher = command[:command.index("serve")]
+        database = command[command.index("--db") + 1]
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        raise LifecycleError("Die Runtime-Spezifikation enthält keinen nutzbaren Startbefehl.", exit_code=3) from exc
+    env = os.environ.copy()
+    env.update({str(key): str(value) for key, value in (spec.get("env") or {}).items()})
+    sys.stdout.flush()
+    code = subprocess.run([*launcher, "devices", "pair", "--db", database], cwd=str(workspace), env=env).returncode
+    if code != 0:
+        raise LifecycleError("mile201 konnte keinen Gerätecode ausgeben.", exit_code=code)
+    return f"{live['url']}/token-dashboard"
 
 
 def user_add_for_workspace(

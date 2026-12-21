@@ -7,6 +7,7 @@ Ocean capability. A separate, device-authorized backend adapter is required.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from dataclasses import dataclass, replace
 import io
@@ -189,7 +190,9 @@ def _verify_installed_payload(root: Path, payload: dict[str, bytes], *, extra: s
         raise InspectionError("install_path_escape", 2)
     if {path.relative_to(root).as_posix() for path in paths if path.is_file()} != set(payload) | (extra or set()):
         raise InspectionError("install_file_set_mismatch", 2)
-    for name, expected in payload.items():
+
+    def read_back(entry: tuple[str, bytes]) -> None:
+        name, expected = entry
         path = root / name
         if not path.resolve(strict=True).is_relative_to(root):
             raise InspectionError("install_path_escape", 2)
@@ -197,6 +200,11 @@ def _verify_installed_payload(root: Path, payload: dict[str, bytes], *, extra: s
             data = stream.read(MAX_MEMBER_BYTES + 1)
         if data != expected:
             raise InspectionError("install_file_hash_mismatch", 2)
+
+    # On Windows the first read of a new file is slow. One by one that adds up to half a minute.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for _ in pool.map(read_back, payload.items()):
+            pass
     return len(payload)
 
 

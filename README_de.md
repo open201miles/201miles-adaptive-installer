@@ -432,15 +432,75 @@ von `ocean inspect` braucht zusätzlich `cryptography>=41`.
 
 Das öffentliche `marker`-Bundle aus [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) ist der verfügbare öffentliche Weg. Die fünf in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) als Ring-1-Mitglieder aufgeführten Bundles bleiben blockiert: Ihre Manifeste sind hier als privat und im Entwurfsstatus beschrieben, und ihre Prüfsummen weichen von den Pins ab. `marker` ist in diesem Skeleton nicht als Ring-1-Mitglied aufgeführt.
 
-Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Kann der Interpreter, den `up --apply` prüft, die Host-Abhängigkeiten von mile201 nicht importieren (FastAPI, Pydantic, Uvicorn oder `mile201.cli`), endet `up --apply` mit Exit-Code 4 und gibt einen `ocean env`-Hinweis aus. Beim öffentlichen Kaltstart war der Grund das fehlende FastAPI. Danach die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts anlegen und die Laufzeit starten:
+Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner dieses Repositorys aus. Hole zuerst das Rezept und das Skill-Register daneben, und zwar genau mit den Commits aus [`architecture/marker.source-pins.v1.json`](architecture/marker.source-pins.v1.json):
 
 ```bash
-python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
-  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
-python ocean.py start --workspace <workspace>
+git clone https://github.com/open201miles/201miles-bundles.git ../bundles
+git -C ../bundles checkout 9ed341716abd3aa2d8f12cc2b82a649b2efdaae0
+git clone https://github.com/open201miles/skills.git ../skills
+git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-`plan` und `up` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
+Lade das [GUI-Archiv v0.2.45](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.45/ellmos-system-gui-0.2.45-bf29149bf161.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
+
+```bash
+python ocean.py plan --bundles-root ../bundles \
+  --system-manifest ../bundles/marker/system.v1.json \
+  --modules-catalog ../bundles/marker/modules.catalog.json \
+  --component-bindings ../bundles/marker/component-bindings.json \
+  --skills-registry ../skills/registry/components.json \
+  --source-pins architecture/marker.source-pins.v1.json \
+  --gui-archive ../ellmos-system-gui-0.2.45-bf29149bf161.zip \
+  --gui-source-commit bf29149bf161addf3c7ee4bd0d3b1199e9ece26c \
+  --gui-archive-sha256 10b3e9ef5ec6e52695b728799ec5b4555d60b0f1648f17e950cbf20600ab78c9 \
+  --workspace ../mile201-workspace
+```
+
+Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
+
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Auf einem neuen Rechner endet `up --apply` mit Exit-Code 4: Die Module sind eingerichtet, mile201 kann aber noch nicht starten, weil seine Python-Pakete (FastAPI und andere) fehlen. Die Meldung nennt `ocean env` als nächsten Schritt. Lege die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts an und starte die Laufzeit:
+
+```bash
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
+  --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --apply
+python ocean.py start --workspace ../mile201-workspace
+```
+
+`start` gibt die Adresse der Oberfläche aus. Einen neuen Browser meldest du einmal an: Führe den folgenden Befehl in einem Terminal aus, öffne die genannte Seite und gib dort den Code ein. Er gilt 10 Minuten:
+
+```bash
+python ocean.py pair --workspace ../mile201-workspace
+```
+
+Der Chat der Oberfläche braucht ein lokales Modell. Gib es beim Start einmal an; die Wahl bleibt im Workspace gespeichert
+und gilt für jeden späteren Start. Ohne `--chat-base-url` wird Ollama auf `http://127.0.0.1:11434/v1` verwendet, erlaubt sind
+nur lokale Adressen. Läuft mile201 schon, beende es vor einer neuen Wahl mit `ocean down`:
+
+```bash
+python ocean.py start --workspace <workspace> --chat-model <modellname>
+```
+
+Einen bestehenden Arbeitsordner bringst du mit `ocean update` auf ein anderes Rezept. Checke das neue Rezept aus und rufe
+den Befehl mit den Optionen von `plan` und demselben `--workspace` auf, dazu mit dem neuen Lock, wenn du die Umgebung mit
+`ocean env` angelegt hast:
+
+```bash
+python ocean.py update <Optionen von plan, mit dem neuen Rezept> \
+  --lock ../bundles/marker/python-lock.txt --lock-sha256 <sha256 des neuen Locks>
+```
+
+Ohne `--apply` nennt der Befehl nur die Module, die sich ändern würden. Mit `--apply` lädt und prüft er die neue Version,
+während die alte weiterläuft, stoppt dann den Host, tauscht aus, baut die Python-Umgebung neu und startet die neue Version
+auf demselben Port. Datenbank, gekoppelte Geräte, Aufgaben und `mile201.chat.json` bleiben erhalten. Scheitert ein Schritt,
+läuft die alte Version mit ihren Daten wieder und der Befehl endet mit Code 4. Nach einem unterbrochenen Update schließt der
+nächste Aufruf von `ocean start`, `ocean up` oder `ocean update --apply` es ab, wenn die neue Version schon gestartet war und
+weiterhin startet; sonst stellt er die alte Version wieder her. Veränderter oder fremder Inhalt in `modules/` stoppt das
+Update, bevor sich etwas ändert.
+
+Alles, was das Update ersetzt, bleibt in `<workspace>/.mile201-updates`, und du kannst es löschen: die alte Version samt einer
+Kopie der Datenbank in `.previous-generations`, Daten einer wieder zurückgenommenen neuen Version in `discarded-state-…`.
+
+`plan`, `up` und `update` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
@@ -485,8 +545,7 @@ und erhält Dateien und Daten. Der separate Befehl `tools/ocean_dev.py --rollbac
 protokollierte Änderungen anhand des Aktivierungsbelegs rückgängig. Einen allgemeinen
 Deinstallationsbefehl oder eine geführte Einrichtung bietet die öffentliche CLI derzeit nicht.
 
-Native mile201-Updates wurden in isolierten Entwicklungsumgebungen erprobt. Die öffentliche
-Integration des Updatepfads steht noch aus. Die [CLI-Referenz](docs/api/cli-reference.md)
+`update` bringt einen bestehenden mile201-Arbeitsordner auf ein anderes Rezept und behält seine Daten. Die [CLI-Referenz](docs/api/cli-reference.md)
 führt die Befehle des öffentlichen Quellcodes auf.
 
 Alle Argumente zeigt `python ocean.py --help` samt Unterbefehls-Hilfe. Passwörter werden ohne
@@ -497,7 +556,7 @@ Echo abgefragt und nie als Prozessargument übergeben (`--password-stdin` für A
 ## Was im Repository liegt
 
 ```
-ocean.py                        Lebenszyklus-CLI (18 Befehle: plan/env/up/module/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        Lebenszyklus-CLI (20 Befehle: plan/env/up/update/module/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/pair/user/down)
 tools/
   ocean_dev.py                  ein Einstiegspunkt: Resolve -> Verify -> Fetch/Place -> Activate,
                                 standardmäßig Probelauf, --apply für echte Schreibzugriffe, --rollback

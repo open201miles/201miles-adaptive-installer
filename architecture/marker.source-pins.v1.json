@@ -1,0 +1,26 @@
+{
+  "schema": "ellmos.open-ocean-source-pins.v1",
+  "id": "marker-public-source-pins",
+  "version": "1.0.0",
+  "authority": {
+    "kind": "integration-pin",
+    "runtime_authority": false
+  },
+  "recipe": {
+    "repository": "https://github.com/open201miles/201miles-bundles",
+    "commit": "9ed341716abd3aa2d8f12cc2b82a649b2efdaae0",
+    "component_bindings": {
+      "path": "marker/registry-bindings.json",
+      "content_hash": "422c701e33805729a191399b248df8e5f62d4a76a3e4edc84501e1ce10cd5217"
+    },
+    "skills_crosswalk": {
+      "path": "marker/skills-crosswalk.json",
+      "sha256": "5875bafd3c61f4bbdbd0dbd8f7ce1e26870e1d03289ada235f6aeaf7f8b6265e"
+    }
+  },
+  "skills_registry": {
+    "uri": "repo://open201miles/skills@dccfdd8a8f82979ee730ac968438f4f2b1bd1209/registry/components.json",
+    "sha256": "6500daebb9b546f102509c1e7188d0e3b23334ee8a8af5fbef4bc56457431910"
+  },
+  "content_hash": "df99ebfbf4265487a1cb1457fcfa824f0756a79c2c43d21e81009f2fdc5ed9b4"
+}

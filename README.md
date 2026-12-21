@@ -430,15 +430,73 @@ requires `cryptography>=41`.
 
 The public `marker` bundle from [`open201miles/201miles-bundles`](https://github.com/open201miles/201miles-bundles) is the available public route. The five bundles listed as Ring 1 members in [`architecture/open-ocean.skeleton.v1.json`](architecture/open-ocean.skeleton.v1.json) remain blocked: their manifests are described here as private drafts, and their hashes differ from the pins. `marker` is not listed as a Ring 1 member in that skeleton.
 
-Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. If the interpreter that `up --apply` checks cannot import the mile201 host dependencies (FastAPI, Pydantic, Uvicorn or `mile201.cli`), `up --apply` exits with code 4 and prints an `ocean env` hint. On the public cold start this happened because FastAPI was not installed. Then build the workspace environment from the marker recipe lock and start the runtime:
+Python 3.12 and Git are required for this route. Run all commands in the directory of this repository. First get the recipe and the skills registry next to it, at exactly the commits named in [`architecture/marker.source-pins.v1.json`](architecture/marker.source-pins.v1.json):
 
 ```bash
-python ocean.py env --workspace <workspace> --lock <bundles>/marker/python-lock.txt \
-  --lock-sha256 54d9ababd81f405df62db3afd1d2e5fbdda99b4b3efe9cf27c55ab55c442ab79 --apply
-python ocean.py start --workspace <workspace>
+git clone https://github.com/open201miles/201miles-bundles.git ../bundles
+git -C ../bundles checkout 9ed341716abd3aa2d8f12cc2b82a649b2efdaae0
+git clone https://github.com/open201miles/skills.git ../skills
+git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-`plan` and `up` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry` and `--workspace`. `plan` also accepts `--component-bindings`, `--source-pins`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
+Download the [GUI archive v0.2.45](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.45/ellmos-system-gui-0.2.45-bf29149bf161.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
+
+```bash
+python ocean.py plan --bundles-root ../bundles \
+  --system-manifest ../bundles/marker/system.v1.json \
+  --modules-catalog ../bundles/marker/modules.catalog.json \
+  --component-bindings ../bundles/marker/component-bindings.json \
+  --skills-registry ../skills/registry/components.json \
+  --source-pins architecture/marker.source-pins.v1.json \
+  --gui-archive ../ellmos-system-gui-0.2.45-bf29149bf161.zip \
+  --gui-source-commit bf29149bf161addf3c7ee4bd0d3b1199e9ece26c \
+  --gui-archive-sha256 10b3e9ef5ec6e52695b728799ec5b4555d60b0f1648f17e950cbf20600ab78c9 \
+  --workspace ../mile201-workspace
+```
+
+The plan also says how many required components `up` still has to download.
+
+Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. On a new computer, `up --apply` ends with exit code 4: the modules are in place, but mile201 cannot start yet because its Python packages (FastAPI and others) are missing. The message names `ocean env` as the next step. Build the workspace environment from the marker recipe lock and start the runtime:
+
+```bash
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
+  --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --apply
+python ocean.py start --workspace ../mile201-workspace
+```
+
+`start` prints the address of the GUI. A new browser has to be signed in once. Run this in a terminal, open the page it names and enter the code there. The code is valid for 10 minutes:
+
+```bash
+python ocean.py pair --workspace ../mile201-workspace
+```
+
+The chat in the GUI needs a local model. Name it once when you start; the choice is saved in the workspace and applies to
+every later start. Without `--chat-base-url`, Ollama at `http://127.0.0.1:11434/v1` is used; only local addresses are accepted.
+If mile201 is already running, stop it with `ocean down` before you choose another model:
+
+```bash
+python ocean.py start --workspace <workspace> --chat-model <model-name>
+```
+
+To move an existing workspace to another recipe, use `ocean update`. Check out the new recipe, then run it with the
+options of `plan`, the same `--workspace`, and the new lock if you created the environment with `ocean env`:
+
+```bash
+python ocean.py update <options of plan, with the new recipe> \
+  --lock ../bundles/marker/python-lock.txt --lock-sha256 <sha256 of the new lock>
+```
+
+Without `--apply` it only lists the modules that would change. With `--apply` it downloads and checks the new version while
+the old one keeps running, stops the host, switches, rebuilds the Python environment and starts the new version on the same
+port. The database, paired devices, tasks and `mile201.chat.json` stay. If a step fails, the old version with its data runs
+again and the command exits with code 4. After an interrupted update, the next `ocean start`, `ocean up` or
+`ocean update --apply` completes it if the new version had been started and still starts; otherwise it restores the old
+version. Changed or foreign content in `modules/` stops the update before anything changes.
+
+Everything the update replaces stays in `<workspace>/.mile201-updates`, and you can delete it: the old version with a copy of
+the database in `.previous-generations`, and data written by a new version that was taken back in `discarded-state-…`.
+
+`plan`, `up` and `update` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` and `--workspace`. `plan` also accepts `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.
@@ -478,8 +536,7 @@ of the recorded placements. `start`, `status` and `down` manage that workspace's
 The separate `tools/ocean_dev.py --rollback LOG` operation uses an activation receipt to reverse
 recorded changes. The public CLI has no general uninstall or guided onboarding command.
 
-Native mile201 updates have been tested in isolated development workspaces. That update path
-is pending public integration. See the [CLI reference](docs/api/cli-reference.md) for the
+`update` moves an existing mile201 workspace to another recipe and keeps its data. See the [CLI reference](docs/api/cli-reference.md) for the
 commands in the public source.
 
 
@@ -496,7 +553,7 @@ without echo and never passed as process arguments (`--password-stdin` for autom
 ## What is in the repository
 
 ```
-ocean.py                        user-facing lifecycle CLI (17 commands: plan/env/up/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/user/down)
+ocean.py                        user-facing lifecycle CLI (20 commands: plan/env/up/update/module/start/status/stack-status/inspect/gui/authority/task/tasks/agents/sessions/chat/console/pair/user/down)
 tools/
   ocean_dev.py                  single entry point: Resolve -> Verify -> Fetch/Place -> Activate,
                                 dry-run by default, --apply for real writes, --rollback

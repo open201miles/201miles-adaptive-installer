@@ -140,6 +140,155 @@ def test_mile201_runtime_uses_workspace_paths_and_no_inherited_gui_or_credential
     assert "must-not-be-inherited" not in env.values()
 
 
+@pytest.fixture
+def running(runtime, monkeypatch):
+    """A running host; records the command instead of starting it."""
+    workspace, _component = runtime
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    spec = build_spec(runtime)
+    (workspace / lifecycle.RUNTIME_SPEC).write_text(json.dumps(spec), encoding="utf-8")
+    live = {"id": "mile201", "control": "running", "health": "ok", "url": "http://127.0.0.1:8765"}
+    calls = []
+
+    def run(command, **options):
+        calls.append((command, options))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
+    monkeypatch.setattr(lifecycle.subprocess, "run", run)
+    monkeypatch.setattr(lifecycle.sys.stdout, "isatty", lambda: True, raising=False)
+    return workspace, spec, live, calls
+
+
+def test_pair_uses_the_interpreter_sources_and_database_of_the_running_host(running):
+    workspace, spec, _live, calls = running
+    assert lifecycle.pair_device_for_workspace(workspace) == "http://127.0.0.1:8765/token-dashboard"
+    [(command, options)] = calls
+    serve = spec["command"].index("serve")
+    assert command == [
+        *spec["command"][:serve], "devices", "pair", "--db", str(workspace / "state" / "mile201.db"),
+    ]
+    assert options["env"]["HOME"] == spec["env"]["HOME"]
+    # The one-time code must reach the terminal only, never this process.
+    assert not {"capture_output", "stdout", "stderr"} & set(options)
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"control": "stopped", "health": "unavailable"}, "ocean start"),
+    ({"id": "bach"}, "nur für den mile201-Host"),
+])
+def test_pair_needs_a_running_mile201_host(running, change, message):
+    workspace, _spec, live, calls = running
+    live.update(change)
+    with pytest.raises(lifecycle.LifecycleError, match=message):
+        lifecycle.pair_device_for_workspace(workspace)
+    assert not calls
+
+
+def test_pair_shows_no_code_outside_a_terminal(running, monkeypatch):
+    workspace, _spec, _live, calls = running
+    monkeypatch.setattr(lifecycle.sys.stdout, "isatty", lambda: False, raising=False)
+    with pytest.raises(lifecycle.LifecycleError, match="interaktiven Terminal"):
+        lifecycle.pair_device_for_workspace(workspace)
+    assert not calls
+
+
+@pytest.mark.parametrize("product,check", [
+    ("mile201", lambda folder: lifecycle._validate_mile201_dependencies([sys.executable], folder, folder, {})),
+    ("mile200", lambda folder: lifecycle._validate_bach_dependencies(lifecycle.Path(sys.executable), folder, {})),
+])
+def test_a_slow_package_check_is_not_reported_as_a_broken_interpreter(tmp_path, monkeypatch, product, check):
+    assert lifecycle.DEPENDENCY_CHECK_TIMEOUT >= 60  # 15 seconds were too short for a cold first start
+    monkeypatch.setattr(lifecycle, "DEPENDENCY_CHECK_TIMEOUT", 0.001)
+    with pytest.raises(lifecycle.LifecycleError, match=f"{product} ließen sich nicht innerhalb von 0.001 Sekunden laden"):
+        check(tmp_path)
+
+
+def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monkeypatch):
+    """A relative path used to fail after the whole download: proof and placement differed."""
+    seen = []
+
+    def stop(*, transaction_options, **_options):
+        seen.append(transaction_options["workspace"])
+        raise lifecycle.LifecycleError("stop here")
+
+    monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", stop)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda workspace, **_options: seen.append(workspace))
+    monkeypatch.chdir(tmp_path)
+    unused = tmp_path / "unused.json"
+    with pytest.raises(lifecycle.LifecycleError, match="stop here"):
+        lifecycle.up_from_paths(
+            bundles_root=tmp_path, system_manifest=unused, modules_catalog=unused, skills_registry=unused,
+            source_pins=unused, workspace=lifecycle.Path("new") / ".." / "workspace", host="127.0.0.1", port=8871,
+        )
+    assert seen == [(tmp_path / "workspace").resolve()] * 2
+
+
+@pytest.fixture
+def installed(runtime, monkeypatch):
+    """An installed, stopped workspace whose start only records the built launch command."""
+    workspace, component = runtime
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    (workspace / "sovereign.manifest.json").write_text("{}", encoding="utf-8")
+    (workspace / lifecycle.INSTALL_STATE).write_text(json.dumps({
+        "schema": "ellmos.open-ocean-install-state.v1", "plan": {"transaction": {"components": [component]}},
+    }), encoding="utf-8")
+    (workspace / lifecycle.RUNTIME_SPEC).write_text(
+        json.dumps({"bind": {"host": "127.0.0.1", "port": 8765}}), encoding="utf-8")
+    live = {"control": "stopped", "health": "unavailable", "id": "mile201", "url": "http://127.0.0.1:8765"}
+    commands = []
+
+    def fake_start(_provider, _components, _workspace, _manifest, **_options):
+        commands.append(build_spec(runtime)["command"])
+        return {"status": "running", "runtime_url": live["url"], "instance_id": "test"}
+
+    monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
+    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    return workspace, live, commands
+
+
+def test_start_saves_the_chat_model_for_every_later_start(installed):
+    workspace, _live, commands = installed
+    lifecycle.start_installed_runtime(workspace)
+    assert not any(arg.startswith("--gui-chat") for arg in commands[-1])
+    lifecycle.start_installed_runtime(workspace, chat_model="qwen3.8:27b")
+    expected = ["--gui-chat-base-url=http://127.0.0.1:11434/v1", "--gui-chat-model=qwen3.8:27b"]
+    assert [arg for arg in commands[-1] if arg.startswith("--gui-chat")] == expected
+    lifecycle.start_installed_runtime(workspace)
+    assert [arg for arg in commands[-1] if arg.startswith("--gui-chat")] == expected
+    lifecycle.start_installed_runtime(workspace, chat_base_url="http://127.0.0.1:1234/v1")
+    assert commands[-1][-2:] == ["--gui-chat-base-url=http://127.0.0.1:1234/v1", "--gui-chat-model=qwen3.8:27b"]
+
+
+def test_a_running_host_keeps_its_chat_settings(installed):
+    workspace, live, _commands = installed
+    lifecycle.start_installed_runtime(workspace, chat_model="one")
+    live.update(control="running", health="ok")
+    assert lifecycle.start_installed_runtime(workspace, chat_model="one")["reused"] is True
+    with pytest.raises(lifecycle.LifecycleError, match="ocean down"):
+        lifecycle.start_installed_runtime(workspace, chat_model="two")
+    assert json.loads((workspace / lifecycle.MILE201_CHAT_CONFIG).read_text(encoding="utf-8"))["model"] == "one"
+
+
+@pytest.mark.parametrize("settings", [
+    {"chat_model": "m", "chat_base_url": "https://api.example.com/v1"},
+    {"chat_model": "m", "chat_base_url": "http://127.0.0.1:11434"},
+    {"chat_model": "m", "chat_base_url": "http://user:pw@127.0.0.1:11434/v1"},
+    {"chat_model": "m", "chat_base_url": "http://127.0.0.1:99999/v1"},
+    {"chat_model": "m", "chat_base_url": "http://localhost:11434/v1"},
+    {"chat_model": "m", "chat_base_url": "http://@127.0.0.1:11434/v1"},
+    {"chat_model": " "},
+    {"chat_model": "a\nb"},
+    {"chat_base_url": "http://127.0.0.1:11434/v1"},
+])
+def test_invalid_chat_settings_are_refused_before_writing(installed, settings):
+    workspace, _live, commands = installed
+    with pytest.raises(lifecycle.LifecycleError) as caught:
+        lifecycle.start_installed_runtime(workspace, **settings)
+    assert caught.value.exit_code == 2
+    assert not commands and not (workspace / lifecycle.MILE201_CHAT_CONFIG).exists()
+
+
 def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
     with pytest.raises(lifecycle.LifecycleError, match="127.0.0.1"):
         build_spec(runtime, host="0.0.0.0")
@@ -151,6 +300,14 @@ def test_mile201_requires_loopback_and_an_exact_public_binding(runtime):
     binding["provider_verified"] = False
     with pytest.raises(lifecycle.LifecycleError, match="verifizierten v2-Provider-Pin"):
         build_spec(runtime)
+
+
+def test_a_plan_without_a_binding_names_the_missing_option(runtime):
+    workspace, component = runtime
+    component["status"] = "unresolved"
+    del component["detail"]["binding"]
+    with pytest.raises(lifecycle.LifecycleError, match="--component-bindings"):
+        lifecycle._planned_bound_runtime({"components": [component]}, workspace)
 
 
 def test_mile201_passes_manifest_digest_from_verified_installed_release(runtime, installed_gui, monkeypatch):
@@ -271,7 +428,7 @@ def test_mile201_rejects_missing_web_dependencies_before_serving(runtime, monkey
         return subprocess.CompletedProcess(args, 1, stderr="No module named 'fastapi'")
 
     monkeypatch.setattr(lifecycle.subprocess, "run", unavailable)
-    with pytest.raises(lifecycle.LifecycleError, match="FastAPI-/Pydantic-/Uvicorn-Abhängigkeiten"):
+    with pytest.raises(lifecycle.LifecycleError, match=r"Python-Pakete nicht laden lassen \(No module named 'fastapi'\)"):
         build_spec(runtime)
     assert not (workspace / "state" / "mile201.db").exists()
 

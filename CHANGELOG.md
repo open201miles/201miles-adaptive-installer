@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased — 2026-12-19
+
+### Changed: the `marker` recipe brings notes, roles, schedules and working agents
+
+- The source pins and both READMEs name recipe commit `9ed3417` with its new Python lock and version 0.2.45 of the shared GUI. A new `marker` workspace now gets the notes page, the roles of its modules, agents that work on tasks and keep notes, and schedules that start these agents.
+- `ocean update` brings an existing workspace there.
+
+### Changed: `ocean update` fetches the Python packages before it stops the host
+
+- The packages of the new lock are downloaded and checked while the old version keeps running. If that fails, the old version is never stopped.
+
+### Fixed: a slow first start no longer looks like a broken installation
+
+- `ocean start` says at the beginning that it checks the modules and may take a minute.
+- On a new computer, `ocean up --apply` names the missing Python package and the next step instead of printing a traceback. The exit code is still 4, because mile201 is not running yet.
+- Before every start, the host's Python packages are loaded once. The limit for this is now 120 instead of 15 seconds, and the message names a busy machine as the likely cause.
+
+### Fixed: a relative `--workspace` works from any folder
+
+- A relative `--workspace` is now read from the folder where the command was called; `ocean start` from another folder no longer waits 90 seconds and fails.
+
+### Added: the Desktop runtime starts from two verified public archives
+
+- The runtime for the Windows app unpacks host and GUI from archives that are bound by SHA-256. It needs no Git. There is no Store package yet.
+
+### Changed: the Store files describe mile201
+
+- Manifest and Store texts name mile201 instead of the former product, in German only for now. The texts state what the app depends on and that an AI model writes the answers.
+- `store-listing.json` no longer reports an age rating, screenshots and a privacy page that do not exist. The readiness check names what is still missing and no longer asks for a signature, because the Store signs the package.
+- Drafts of the privacy and support texts are in `docs/store/`.
+
+### Added: `ocean update`
+
+- `ocean update` moves an existing mile201 workspace to another recipe. Until now `plan` and `up` stopped with exit code 4, and only a new workspace could use a new recipe.
+- The new version is downloaded and checked next to the workspace while the old host runs. Then the host stops, the modules are switched, the Python environment is rebuilt from the new lock and the new host starts on the same port. Database, paired devices, tasks and `mile201.chat.json` stay.
+- If a step fails, the old version and its data are restored and started (exit code 4). After an interruption the next `start`, `up` or `update --apply` completes the update if the new version had been started and still starts, otherwise it restores the old one. Data written by a version that is taken back is kept in `<workspace>/.mile201-updates`.
+- Changed or foreign content in `modules/` is refused, never overwritten. The replaced version stays in `<workspace>/.mile201-updates/.previous-generations`.
+- `plan` and `up` with another recipe on an existing workspace now name the situation and the command, followed by the failed components only instead of the whole plan.
+
+### Fixed: an update of the desktop app can no longer block the next start
+
+- If the replaced version cannot be archived, for example because its paths are too long for Windows, the new version starts anyway. Archive names are shorter, and workspaces that were already blocked start again.
+- Going back to the old version failed on Windows when the new modules contained read-only Git files. It works now, and the data written by the new version is kept next to the workspace.
+
+### Added: `ocean pair`, sign in a browser
+
+- `ocean pair --workspace <dir>` shows a one-time code of the running mile201 host and the page that takes it. Before, this needed a long call of the host's own Python. The code appears only in an interactive terminal and is not captured or logged by the installer.
+- `ocean up` and `ocean start` name the command after the address. The hint goes to stderr; stdout still contains only the address.
+- `ocean up` and `ocean env --apply` say at the beginning that they take several minutes.
+- `ocean plan` separates components that `up` will download from those that are really missing.
+
+### Changed: `plan`, `up` and `update` need `--source-pins`
+
+- Without the option they used the contract of a private recipe and stopped with `recipe commit mismatch`. Now they name the missing option. The public recipe uses `architecture/marker.source-pins.v1.json`.
+- Without `--component-bindings` no bindings are used. Until now an old development file was used without saying so.
+
+### Fixed: the public quickstart works as documented
+
+- New source-pin contract `architecture/marker.source-pins.v1.json` for the public `marker` recipe. The default contract names a private recipe repository, so `ocean plan` stopped with `recipe commit mismatch` for everyone else.
+- A Skills Registry checked out by Git for Windows (CRLF) is accepted if it matches its pin with LF line ends. Any other difference still stops `plan` and `up`.
+- `ocean up` accepts a relative `--workspace` and one behind a link. It used to stop after the whole download with `benötigt einen verifizierten v2-Provider-Pin`.
+- README names the complete commands, including the commits to check out and the GUI archive.
+
+### Added: choose the chat model when you start
+
+- `ocean start --chat-model <name>` passes the local model for the GUI chat to the mile201 host, optionally with `--chat-base-url` (default: Ollama at `http://127.0.0.1:11434/v1`). There was no way to do this before, so the chat stayed "not configured" after an installation.
+- The choice is stored in `<workspace>/mile201.chat.json` and applies to every later start. Only local addresses are accepted; a running host keeps its setting.
+
+### Added: lease history of a task
+
+- `GET /api/tasks/{task_id}/lease-events` passes the acquire records of one task from a connected mile200 provider to the GUI (schema `bach.task-lease-events.v1`, at most 50 events, `Cache-Control: no-store`).
+- The answer is checked field by field. Unknown fields, records of another task or a missing source give 503, never a partial list; query parameters are rejected with 422.
+
 ## Unreleased — 2026-12-12
 
 ### Added: `ocean env`, a hash-locked Python environment for the host

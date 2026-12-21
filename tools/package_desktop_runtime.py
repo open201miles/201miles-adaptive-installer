@@ -15,10 +15,12 @@ from tools.desktop_backend import (
     RESOURCE_SCHEMA,
     DesktopRuntimeError,
     _git,
+    _package_child,
     _package_path,
     _sha256,
 )
 from tools.ocean_lifecycle import _read_json, _write_json_atomic
+from tools import desktop_artifacts
 
 PRIVATE_PIN_ALLOWLIST_SCHEMA = "ellmos.ocean-private-pin-allowlist.v1"
 DEFAULT_MAIN_REF = "origin/main"
@@ -380,6 +382,27 @@ def prepare_resources(
     return index
 
 
+def prepare_public_resources(resources: Path, *, index_sha256: str) -> dict:
+    resources = resources.absolute()
+    if not _package_child(resources, "python/python.exe").is_file():
+        raise DesktopRuntimeError("Der öffentliche mile201-Desktop benötigt eine mitgelieferte Python-Datei.")
+    artifacts = desktop_artifacts.verify(
+        _package_child(resources, desktop_artifacts.INDEX),
+        _package_child(resources, desktop_artifacts.HOST_ARCHIVE),
+        _package_child(resources, desktop_artifacts.GUI_ARCHIVE),
+        _package_child(resources, desktop_artifacts.ROLE_LIBRARY),
+        index_sha256=index_sha256,
+    )
+    output = resources / "desktop_backend.py"
+    if output.exists() or output.is_symlink():
+        raise DesktopRuntimeError("Die Ausgabe des öffentlichen Desktoppakets muss neu angelegt werden.")
+    source = Path(__file__).with_name("desktop_backend.py").read_bytes()
+    with output.open("xb") as stream:
+        stream.write(source)
+    return {"schema": desktop_artifacts.INDEX_SCHEMA, "index_sha256": artifacts.index_sha256,
+            "host_commit": artifacts.host_commit, "gui_source_commit": artifacts.gui.source_commit}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bereitet die mitgelieferte mile201-Desktop-Laufzeit vor.")
     parser.add_argument("--resources", required=True, type=Path)
@@ -412,8 +435,30 @@ def main() -> int:
         default=None,
         help="GUI-Referenzklon für ZIP-Pakete ohne gebündeltes GUI-Git-Repository oder privaten GUI-Pin.",
     )
+    parser.add_argument("--public-runtime-sha256", help="Externer SHA-256-Pin für den öffentlichen Desktop-Index")
+    parser.add_argument("--msix-shell-root", type=Path, help="Quellordner mit AppxManifest, Shell-EXE und Assets")
+    parser.add_argument("--msix-inventory", type=Path, help="Dateiinventar des unsignierten MSIX")
+    parser.add_argument("--msix-inventory-sha256", help="Externer SHA-256-Pin für das MSIX-Dateiinventar")
+    parser.add_argument("--makeappx", type=Path, help="Absoluter Pfad zu MakeAppx.exe aus dem Windows SDK")
+    parser.add_argument("--msix-output", type=Path, help="Neue absolute .msix-Ausgabedatei")
     args = parser.parse_args()
+    msix_options = (args.msix_shell_root, args.msix_inventory, args.msix_inventory_sha256,
+                    args.makeappx, args.msix_output)
     try:
+        if any(value is not None for value in msix_options):
+            if not all(msix_options) or args.public_runtime_sha256 is None:
+                parser.error("Der MSIX-Bau benötigt alle MSIX-Optionen und --public-runtime-sha256.")
+            from tools.desktop_msix import assemble_public_msix
+
+            print(json.dumps(assemble_public_msix(
+                resources=args.resources, public_index_sha256=args.public_runtime_sha256,
+                shell_root=args.msix_shell_root, inventory=args.msix_inventory,
+                inventory_sha256=args.msix_inventory_sha256, makeappx=args.makeappx, output=args.msix_output,
+            )))
+            return 0
+        if args.public_runtime_sha256 is not None:
+            print(json.dumps(prepare_public_resources(args.resources, index_sha256=args.public_runtime_sha256)))
+            return 0
         index = prepare_resources(
             args.resources,
             main_ref=args.main_ref,

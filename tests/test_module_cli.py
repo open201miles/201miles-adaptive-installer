@@ -780,6 +780,7 @@ def test_up_no_apply_guard_remains_unchanged(fixture, capsys):
         "--system-manifest", str(fixture["system"]),
         "--modules-catalog", str(fixture["catalog"]),
         "--skills-registry", str(fixture["skills_registry"]),
+        "--source-pins", str(fixture["source_pins"]),
         "--workspace", str(workspace),
     ])
     output = capsys.readouterr()

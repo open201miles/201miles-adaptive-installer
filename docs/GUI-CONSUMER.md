@@ -1,6 +1,6 @@
 # mile201 als Verbraucher der System GUI
 
-Der Pin in `architecture/gui-consumer.v1.json` bindet den gemeinsamen Stand 0.2.44 an einen Quellcommit und den SHA-256 des ZIP-Archivs. `python ocean.py gui --archive <release.zip> --json` prüft das ZIP, dessen `dist-manifest.json`, alle Dist-Dateien und die Lizenz rein lesend. Der Befehl installiert nichts. Ein falscher Hash oder ein unsicherer ZIP-Pfad wird abgewiesen.
+Der Pin in `architecture/gui-consumer.v1.json` bindet den gemeinsamen Stand 0.2.45 an einen Quellcommit und den SHA-256 des ZIP-Archivs. `python ocean.py gui --archive <release.zip> --json` prüft das ZIP, dessen `dist-manifest.json`, alle Dist-Dateien und die Lizenz rein lesend. Der Befehl installiert nichts. Ein falscher Hash oder ein unsicherer ZIP-Pfad wird abgewiesen.
 
 `python ocean.py gui --archive <release.zip> --serve` stellt das geprüfte Kit ausschließlich auf 127.0.0.1 bereit (Standardport 8811). Für diesen ausdrücklichen lokalen Start ist das optionale Paket `uvicorn` erforderlich; es wird nicht automatisch installiert. Statische Antworten kommen nur aus Dateien, die das geprüfte Dist-Manifest nennt. Jede Datei wird beim Abruf erneut gegen ihren Hash geprüft. Das Backend liefert `/api/gui/brand`, `/api/gui/backend-origin` und `/api/gui/capabilities`. Die Marke ist mile201; ein Backend ohne gebundenen mile201-Adapter bleibt `mode=unknown`. Ungebundene Fach-APIs antworten mit 503 und `ocean_api_adapter_unbound`; es gibt weder eine mile200-Datenbank noch erfundene mile201-Daten.
 
@@ -12,7 +12,7 @@ Offene Integration: Geräteauthentisierung und Berechtigung der Fach-APIs, genau
 
 ## Gemeinsame Installer- und Laufzeitintegration
 
-Der Pin ist auf das tatsächliche veröffentlichte GUI-Artefakt 0.2.44 (`96d5f0e6088f23df163b7524c31bf659ffc9b4fa`) aktualisiert. Ein Archivnachweis
+Der Pin ist auf das tatsächliche veröffentlichte GUI-Artefakt 0.2.45 (`bf29149bf161addf3c7ee4bd0d3b1199e9ece26c`) aktualisiert. Ein Archivnachweis
 bleibt von einer Installation und einer Geräte-/Browserabnahme getrennt.
 tools/gui_consumer.py ist der gemeinsame Prüfpfad für Inspektion, Platzierung und
 Readback. tools/gui_server.py bedient ein geprüftes Speicherabbild; Änderungen
