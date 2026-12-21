@@ -1,8 +1,8 @@
 # 201miles-adaptive-installer — CLI-Referenz (`ocean.py`, automatisch generiert, #2556)
 
 - **Hauptbefehle:** `20`
-- **Unterbefehle:** `18`
-- **Manifest-SHA256:** `a5e37aea564a3210501b86be4f15cbef345ac86e3b25260abb53a9fb8acf08d6`
+- **Unterbefehle:** `19`
+- **Manifest-SHA256:** `7f21bb679f9fbc0306a9f795763298d6ab378ac1849b3daab3c2ea749ee66de6`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -14,7 +14,7 @@
 | `env` | `ocean env` | Python-Umgebung des Workspace aus einem gehashten Lock anlegen (Standard: nur anzeigen) oder prüfen | `--workspace`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--apply`, `--verify`, `--json` |
 | `gui` | `ocean gui` | gepinntes System-GUI-Kit prüfen oder lokal bereitstellen | `--archive`, `--dist-root`, `--receipt`, `--brand-config`, `--workspace`, `--universal-fallback`, `--host`, `--port`, `--serve`, `--json` |
 | `inspect` | `ocean inspect` | installierte Komponenten mit nativer System-Explorer-Evidenz rein lesend prüfen | `--workspace`, `--resolution`, `--receipt`, `--trust-store`, `--trust-store-sha256`, `--expected-instance-id`, `--expected-host-id`, `--root-only-resolution`, `--evaluated-at`, `--expected-provider-version`, `--component-bindings`, `--json` |
-| `module` | `ocean module` | einzelne Katalogmodule sicher installieren oder entfernen | — |
+| `module` | `ocean module` | Katalogmodule auflisten, installieren oder entfernen | — |
 | `pair` | `ocean pair` | Einmalcode anzeigen, um einen Browser bei mile201 anzumelden | `--workspace` |
 | `plan` | `ocean plan` | Komposition und Laufzeit rein lesend prüfen | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json` |
 | `sessions` | `ocean sessions` | Session-Snapshots und Transkripte einsehen und übergeben | — |
@@ -40,6 +40,7 @@
 | `ocean authority check` | Prüft ob eine Aktion durch Auftrag, Zitat oder Hard-Gate gedeckt ist | — | `--action-class` | `--irreversible`, `--target-locked`, `--authority-ref`, `--goal-id`, `--goal-quote`, `--follows-from-goal/--no-follows-from-goal`, `--new-tradeoff/--no-new-tradeoff`, `--strict-followup`, `--source-id`, `--quote`, `--source-text-file`, `--decision-id`, `--has-hard-gate`, `--json` |
 | `ocean authority feedback` | Nachbetrachtung einer Rückfrage oder Aktion klassifizieren (error_authority_desert / error_overreach) | — | `--action-class` | `--prompted-user`, `--intent-in-context`, `--exceeded-intent`, `--json` |
 | `ocean module install` | gepinnte Katalog-ID vorschauen oder installieren | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--expect-commit`, `--apply`, `--json` |
+| `ocean module list` | Installationsstatus der Katalogmodule anzeigen | — | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--json` |
 | `ocean module remove` | Receipt-eigenes Modul vorschauen oder entfernen | `catalog_id` | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--workspace` | `--component-bindings`, `--source-pins`, `--skills-registry`, `--expect-commit`, `--apply`, `--json` |
 | `ocean sessions list` | Session-Snapshots auflisten | — | — | `--agent`, `--source`, `--problems`, `--limit`, `--json`, `--url`, `--token`, `--workspace` |
 | `ocean sessions resume` | Session an Hintergrundworker übergeben | `snapshot_id` | `--worker` | `--prompt`, `--json`, `--url`, `--token`, `--workspace` |

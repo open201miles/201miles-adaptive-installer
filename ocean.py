@@ -14,7 +14,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.module_cli import CLI_SCHEMA, execute_module_command, module_input_defaults
+from tools.module_cli import CLI_SCHEMA, execute_module_command, execute_module_list, module_input_defaults
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
@@ -210,7 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--wheelhouse", type=Path, help="Wheels nur aus diesem Ordner installieren, ohne Netzwerk")
     update.add_argument("--health-timeout", type=float, default=DEFAULT_HEALTH_TIMEOUT, help="siehe 'ocean up --health-timeout'")
     update.add_argument("--apply", action="store_true", help="laden, prüfen, Host kurz stoppen, austauschen und starten")
-    module = commands.add_parser("module", help="einzelne Katalogmodule sicher installieren oder entfernen")
+    module = commands.add_parser("module", help="Katalogmodule auflisten, installieren oder entfernen")
     module_actions = module.add_subparsers(
         dest="module_action", metavar="ACTION", required=True, parser_class=_ModuleCommandArgumentParser,
     )
@@ -218,9 +218,11 @@ def build_parser() -> argparse.ArgumentParser:
     for action_name, action_help in (
         ("install", "gepinnte Katalog-ID vorschauen oder installieren"),
         ("remove", "Receipt-eigenes Modul vorschauen oder entfernen"),
+        ("list", "Installationsstatus der Katalogmodule anzeigen"),
     ):
         module_action = module_actions.add_parser(action_name, help=action_help)
-        module_action.add_argument("catalog_id", help="exakte ID aus dem Modulkatalog")
+        if action_name != "list":
+            module_action.add_argument("catalog_id", help="exakte ID aus dem Modulkatalog")
         module_action.add_argument("--bundles-root", type=Path, required=True)
         module_action.add_argument("--system-manifest", type=Path, required=True)
         module_action.add_argument("--modules-catalog", type=Path, required=True)
@@ -237,12 +239,14 @@ def build_parser() -> argparse.ArgumentParser:
             help="Skills Registry zur vollständigen Source-Pin-Prüfung",
         )
         module_action.add_argument("--workspace", type=Path, required=True)
-        module_action.add_argument(
-            "--expect-commit", type=_parse_expected_commit, metavar="COMMIT",
-            help="Vorgang nur mit diesem Commit ausführen (40 kleingeschriebene Hexadezimalzeichen)",
-        )
-        module_action.add_argument("--apply", action="store_true", help="Änderung wirklich anwenden")
-        module_action.add_argument("--json", action="store_true", help="stabile JSON-Quittung ausgeben")
+        if action_name != "list":
+            module_action.add_argument(
+                "--expect-commit", type=_parse_expected_commit, metavar="COMMIT",
+                help="Vorgang nur mit diesem Commit ausführen (40 kleingeschriebene Hexadezimalzeichen)",
+            )
+            module_action.add_argument("--apply", action="store_true", help="Änderung wirklich anwenden")
+        json_help = "stabile JSON-Liste ausgeben" if action_name == "list" else "stabile JSON-Quittung ausgeben"
+        module_action.add_argument("--json", action="store_true", help=json_help)
     start = commands.add_parser(
         "start",
         help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
@@ -752,6 +756,25 @@ def main(argv: list[str] | None = None) -> int:
             return 4
         return 0
     if args.command == "module":
+        if args.module_action == "list":
+            report, exit_code = execute_module_list(args)
+            if args.json:
+                print(json.dumps(report, indent=2, ensure_ascii=False))
+            elif exit_code:
+                print(report["message"], file=sys.stderr)
+            else:
+                print(f"Katalogmodule im Workspace {report['workspace']}")
+                if "blocked" in report:
+                    print(f"Modulaktionen gesperrt: {report['blocked']['message']}")
+                labels = {
+                    "absent": "fehlt", "installed": "installiert", "unmanaged": "nicht verwaltet",
+                    "modified": "Prüfung fehlgeschlagen", "pending": "Entfernung offen",
+                    "blocked": "gesperrt",
+                }
+                for module in report["modules"]:
+                    name = f" ({module['name']})" if "name" in module else ""
+                    print(f"{module['id']}{name} — {labels[module['state']]} — {module['target']}")
+            return exit_code
         report, exit_code = execute_module_command(args)
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))

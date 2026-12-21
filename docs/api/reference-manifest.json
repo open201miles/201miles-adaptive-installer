@@ -2,7 +2,7 @@
   "schema": "ellmos.api-cli-reference.v1",
   "product": "open-ocean",
   "cli_command_count": 20,
-  "cli_subcommand_count": 18,
+  "cli_subcommand_count": 19,
   "http_route_count": 3,
   "module_binding_count": 11,
   "cli_commands": [
@@ -113,7 +113,7 @@
     {
       "command": "module",
       "prog": "ocean module",
-      "help": "einzelne Katalogmodule sicher installieren oder entfernen",
+      "help": "Katalogmodule auflisten, installieren oder entfernen",
       "options": []
     },
     {
@@ -413,6 +413,28 @@
       ]
     },
     {
+      "command": "module list",
+      "prog": "ocean module list",
+      "help": "Installationsstatus der Katalogmodule anzeigen",
+      "options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
+        "--workspace",
+        "--json"
+      ],
+      "arguments": [],
+      "required_options": [
+        "--bundles-root",
+        "--system-manifest",
+        "--modules-catalog",
+        "--workspace"
+      ]
+    },
+    {
       "command": "module remove",
       "prog": "ocean module remove",
       "help": "Receipt-eigenes Modul vorschauen oder entfernen",
@@ -649,5 +671,5 @@
       "bound": true
     }
   ],
-  "sha256": "a5e37aea564a3210501b86be4f15cbef345ac86e3b25260abb53a9fb8acf08d6"
+  "sha256": "7f21bb679f9fbc0306a9f795763298d6ab378ac1849b3daab3c2ea749ee66de6"
 }

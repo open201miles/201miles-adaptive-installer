@@ -2,9 +2,15 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean plan`, `up` und `module install|remove` gleichen den öffentlichen Quellenvertrag für `marker` mit der mitgelieferten Fassung ab und prüfen den SHA-256-Pin vor der Verwendung des Modulkatalogs. Bei fehlenden, nicht regulären oder unlesbaren Katalogdateien nennen sie den ausgewählten Pfad und den Grund auf Deutsch.
+
 - `ocean module install` und `remove` prüfen `--expect-commit` in der Vorschau und bei der Ausführung unter der Schreibsperre. Bei einem abweichenden Commit bricht der Vorgang mit Exit-Code 10 vor jeder Moduländerung ab.
 
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.
+
+### Hinzugefügt
+
+- `ocean module list` zeigt an, welche Module installiert werden können, welche vorhandenen Installationen die Prüfung bestehen und wo Hindernisse vorliegen. `--json` liefert Ursachencodes für gesperrte, zur Entfernung vorgemerkte, veränderte und nicht verwaltete Module. Der Befehl verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau und führt selbst weder einen Fetch noch einen Klon aus.
 
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten
 

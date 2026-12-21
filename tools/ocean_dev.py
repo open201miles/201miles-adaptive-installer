@@ -64,6 +64,12 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from bach_catalog_handoff import (  # noqa: E402
+    UNPINNED_CATALOG_WARNING,
+    CatalogHandoffError,
+    parse_catalog,
+    read_catalog_bytes,
+)
 from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
@@ -158,6 +164,7 @@ def resolve_and_verify(
     args: argparse.Namespace,
     *,
     verified_skills_registry: dict[str, Any] | None = None,
+    catalog: dict[str, Any] | None = None,
 ) -> tuple[list[Any], list[Any], str, dict[str, str] | None, dict[str, Any]]:
     """Runs Resolve + Verify via resolve_bundles.py's own functions. Returns
     (verifications, components, selection, composition metadata, component
@@ -185,7 +192,7 @@ def resolve_and_verify(
     components = merge_components(component_lists)
     for comp in components:
         if comp.kind == "module":
-            resolve_module(comp, args.modules_catalog, component_bindings)
+            resolve_module(comp, args.modules_catalog, component_bindings, catalog=catalog)
         elif comp.kind == "skill":
             resolve_skill(comp, args.skills_registry, verified_skills_registry)
         elif comp.kind == "access_surface":
@@ -620,6 +627,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
     parser.add_argument("--system-manifest", type=Path,
                         help="ellmos.system.v1 composition; selects every bundle_ref")
     parser.add_argument("--modules-catalog", type=Path, default=DEFAULT_MODULES_CATALOG)
+    parser.add_argument("--catalog-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--skills-registry", type=Path, default=DEFAULT_SKILLS_REGISTRY)
     bindings = parser.add_mutually_exclusive_group()
     bindings.add_argument(
@@ -760,15 +768,27 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
 
     source_pin_receipt = None
     verified_skills_registry = None
+    catalog = None
     try:
+        catalog_bytes = None
+        if args.catalog_stdin:
+            catalog_bytes = sys.stdin.buffer.read()
+        elif args.source_pins is not None:
+            catalog_bytes = read_catalog_bytes(args.modules_catalog)
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
                 args.bundles_root,
                 args.skills_registry,
+                catalog_bytes=catalog_bytes,
+                catalog_path=args.modules_catalog,
             )
             source_pin_receipt = source_pin_verification.receipt
             verified_skills_registry = source_pin_verification.skills_registry
+            if args.apply and "modules_catalog" not in source_pin_receipt["recipe"]:
+                emitter(UNPINNED_CATALOG_WARNING, file=sys.stderr)
+        if catalog_bytes is not None:
+            catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         (
             verifications,
             components,
@@ -778,11 +798,13 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         ) = resolve_and_verify(
             args,
             verified_skills_registry=verified_skills_registry,
+            catalog=catalog,
         )
-    except (ResolveError, SourcePinError) as exc:
+    except (OSError, CatalogHandoffError, ResolveError, SourcePinError) as exc:
         emitter(f"ERROR: {exc}", file=sys.stderr)
         return 3
 
+    fetch_catalog = args.modules_catalog if catalog is None else catalog
     if not all(v.ok for v in verifications):
         for v in verifications:
             if not v.ok:
@@ -844,7 +866,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         # Fetch/Place resolves verified existing checkouts even during preflight.
         # Apply must verify them again from the original Resolve state.
         prospective_fetch = plan_and_fetch(
-            deepcopy(components), args.modules_catalog, args.workspace, apply=False
+            deepcopy(components), fetch_catalog, args.workspace, apply=False
         )
         if gui_release:
             prospective_fetch.append(place_gui_release(gui_release, args.workspace, apply=False))
@@ -916,7 +938,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
     if args.python_package_request and package_plan is not None:
         package_write_artifact(args.python_package_plan_output, package_plan)
 
-    fetch_outcomes = plan_and_fetch(components, args.modules_catalog, args.workspace, apply=args.apply)
+    fetch_outcomes = plan_and_fetch(components, fetch_catalog, args.workspace, apply=args.apply)
     if gui_release:
         try:
             outcome = place_gui_release(gui_release, args.workspace, apply=args.apply)

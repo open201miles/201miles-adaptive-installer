@@ -2,9 +2,15 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean plan`, `up` and `module install|remove` require the public `marker` source contract to match the copy shipped with the installer and verify its catalog digest before using the catalog. For missing, non-regular or unreadable catalogs, they report the selected path and the reason in German.
+
 - `ocean module install` and `remove` accept `--expect-commit` in preview and check it again under the write lock on apply. Exit code 10 reports a commit mismatch before any module changes.
 
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
+
+### Added
+
+- `ocean module list` reports installation readiness, verified placements, and blockers. The `--json` output includes reason codes for blocked, pending, modified, and unmanaged modules. The command uses the same local source-pin checks as an install preview and performs no fetch or clone of its own.
 
 ### Changed: the `marker` recipe brings notes, roles, schedules and working agents
 

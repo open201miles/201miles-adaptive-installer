@@ -260,6 +260,8 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_OPTIONAL_LOCKS"] = "0"
+    if os.environ.get("GIT_NO_LAZY_FETCH"):  # module list stays offline through this proof too
+        env["GIT_NO_LAZY_FETCH"] = os.environ["GIT_NO_LAZY_FETCH"]
     if args and args[0] == "status" and "--no-optional-locks" not in args:
         args = ["--no-optional-locks", *args]
     # A deterministic platform normalization keeps a checkout created with
@@ -267,7 +269,8 @@ def _run_git_workspace_proof(args: list[str], cwd: Path) -> subprocess.Completed
     # for repository identity or status evidence.
     autocrlf = "true" if os.name == "nt" else "input"
     return subprocess.run(
-        ["git", "-c", f"core.autocrlf={autocrlf}", *args], cwd=cwd, env=env,
+        # A checkout's own config must not start a program through core.fsmonitor.
+        ["git", "-c", f"core.autocrlf={autocrlf}", "-c", "core.fsmonitor=false", *args], cwd=cwd, env=env,
         capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )
@@ -589,21 +592,21 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
 
 
 def plan_and_fetch(
-    components: list[Any], catalog_path: Path, workspace: Path, *, apply: bool,
-    resolved_catalog_source: tuple[dict[str, Any], str] | None = None,
+    components: list[Any], catalog_path: Path | dict[str, Any], workspace: Path, *, apply: bool,
 ) -> list[FetchOutcome]:
     """For every kind == "module" ResolvedComponent: decide + (if apply) do.
-    Reads the catalog itself only to resolve the pin (see
-    resolve_pin_for_module) -- membership/presence was already decided by
-    resolve_bundles.resolve_module() and is trusted here via component.status
-    and component.detail, not re-derived. A single-module caller may supply
-    its checked catalog entry and commit instead of rereading the catalog."""
-    if resolved_catalog_source is None:
-        catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else {}
-        modules_by_id = {m["id"]: m for m in catalog.get("modules", [])}
+    Use a captured catalog when provided, or load the path for legacy callers.
+    Membership and presence come from resolve_bundles.resolve_module(); the
+    catalog supplies the source and commit pin for Fetch/Place.
+    """
+    if isinstance(catalog_path, dict):
+        catalog = catalog_path
     else:
-        resolved_entry, _ = resolved_catalog_source
-        modules_by_id = {resolved_entry["id"]: resolved_entry}
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else {}
+    # A malformed row must not block the other modules.
+    modules_by_id = {
+        m["id"]: m for m in catalog.get("modules", []) if isinstance(m, dict) and isinstance(m.get("id"), str)
+    }
 
     outcomes: list[FetchOutcome] = []
     dest_root = workspace / "modules"
@@ -753,10 +756,7 @@ def plan_and_fetch(
             outcomes.append(FetchOutcome(comp.ref, "unfetchable-source-type", dict(comp.detail)))
             continue
         entry = modules_by_id.get(catalog_id, {})
-        if resolved_catalog_source is not None and entry:
-            sha, raw_version = resolved_catalog_source[1], None
-        else:
-            sha, raw_version = resolve_pin_for_module(entry)
+        sha, raw_version = resolve_pin_for_module(entry)
         repository_url = comp.detail.get("repository")
         if sha is None:
             outcomes.append(FetchOutcome(

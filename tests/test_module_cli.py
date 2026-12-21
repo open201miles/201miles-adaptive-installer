@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +19,7 @@ import tools.module_cli as module_cli
 import tools.ocean_lifecycle as lifecycle
 from tools.ocean_dev import main as ocean_dev_main
 from tools.resolve_bundles import canonical_hash
+from tools.source_pins import MARKER_SOURCE_PINS
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -184,7 +187,10 @@ def fixture(tmp_path: Path, request: pytest.FixtureRequest) -> dict[str, Path | 
 
 def _invoke(fixture: dict[str, Path | str], action: str = "install", *, apply: bool = False,
             module_id: str = "fixture-module", json_output: bool = True, **overrides) -> tuple[int, dict]:
-    args = ["module", action, module_id, *_composition_args(fixture)]
+    args = ["module", action]
+    if action != "list":
+        args.append(module_id)
+    args.extend(_composition_args(fixture))
     if apply:
         args.append("--apply")
     if json_output:
@@ -214,9 +220,182 @@ def _invoke_json(fixture, capsys, action="install", *, apply=False, module_id="f
     return code, json.loads(captured.out)
 
 
+def _pin_catalog(fixture) -> str:
+    catalog = Path(fixture["catalog"])
+    original = catalog.read_bytes() + b"\n"
+    expected = hashlib.sha256(original).hexdigest()
+    catalog.write_bytes(original.replace(b"\n", b"\r\n"))
+    path = Path(fixture["source_pins"])
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    contract["recipe"]["modules_catalog"] = {"path": "marker/modules.catalog.json", "sha256": expected}
+    contract["content_hash"] = canonical_hash(contract)
+    path.write_text(json.dumps(contract), encoding="utf-8")
+    return expected
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+def test_public_contract_requires_catalog_pin(fixture, capsys, monkeypatch, command):
+    path = Path(fixture["source_pins"])
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    repository = "git@github.com:open201miles/201miles-bundles.git"
+    _git(fixture["recipe"], "remote", "set-url", "origin", repository)
+    contract["recipe"]["repository"] = repository
+    contract["content_hash"] = canonical_hash(contract)
+    path.write_text(json.dumps(contract), encoding="utf-8")
+
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert "Im Quellenvertrag für marker fehlt der Modulkatalog-Pin (modules_catalog.sha256)." in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install"])
+def test_public_contract_with_recomputed_hash_is_rejected(fixture, capsys, monkeypatch, command):
+    contract = json.loads(MARKER_SOURCE_PINS.read_text(encoding="utf-8"))
+    catalog = Path(fixture["catalog"])
+    contract["recipe"]["modules_catalog"]["sha256"] = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    contract["content_hash"] = canonical_hash(contract)
+    Path(fixture["source_pins"]).write_text(json.dumps(contract), encoding="utf-8")
+
+    if command == "install":
+        code, report = _invoke_json(fixture, capsys)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert "weicht vom mit diesem Installer mitgelieferten Vertrag" in message
+    assert "Aktualisiere den Installer" in message
+    assert "--repin ... --write" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+def test_plan_with_unpinned_missing_catalog_reports_path(fixture, capsys):
+    catalog = Path(fixture["catalog"])
+    catalog.unlink()
+
+    assert ocean.main(["plan", *_composition_args(fixture), "--json"]) == 3
+    assert f"Modulkatalog {catalog} fehlt." in capsys.readouterr().err
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+@pytest.mark.parametrize("reason", ["fehlt", "ist keine reguläre Datei", "konnte nicht gelesen werden"])
+def test_catalog_read_failure_reports_path_and_reason(fixture, capsys, monkeypatch, command, reason):
+    _pin_catalog(fixture)
+    catalog = Path(fixture["catalog"])
+    open_path = Path.open
+
+    def deny_catalog(path, *args, **kwargs):
+        if path == catalog:
+            raise PermissionError("Zugriff verweigert")
+        return open_path(path, *args, **kwargs)
+
+    if reason == "fehlt":
+        catalog.unlink()
+    elif reason == "ist keine reguläre Datei":
+        catalog.unlink()
+        catalog.mkdir()
+    else:
+        monkeypatch.setattr(Path, "open", deny_catalog)
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    elif command == "plan" and reason == "konnte nicht gelesen werden":
+        # The plan transaction normally runs in a child process.
+        code = ocean_dev_main([*_composition_args(fixture), "--json"])
+        message = capsys.readouterr().err
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert f"Modulkatalog {catalog} {reason}" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+def test_changed_pinned_catalog_is_rejected(fixture, capsys, monkeypatch, command):
+    expected = _pin_catalog(fixture)
+    catalog = Path(fixture["catalog"])
+    modified = catalog.read_bytes() + b" "
+    catalog.write_bytes(modified)
+    actual = hashlib.sha256(modified.replace(b"\r\n", b"\n")).hexdigest()
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert f"SHA-256 des Modulkatalogs weicht ab ({catalog})" in message
+    assert f"erwartet {expected}" in message
+    assert f"tatsächlich {actual}" in message
+    assert "Verwende mit --modules-catalog" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "install"])
+def test_resolution_and_fetch_use_the_verified_catalog_snapshot(fixture, capsys, monkeypatch, command):
+    _pin_catalog(fixture)
+    catalog = Path(fixture["catalog"])
+    if command == "plan":
+        from tools import ocean_dev as consumer
+    else:
+        consumer = module_cli
+    verify = consumer.verify_source_pins
+
+    def replace_after_verification(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        catalog.write_bytes(b'{"modules": []}')
+        return result
+
+    monkeypatch.setattr(consumer, "verify_source_pins", replace_after_verification)
+    if command == "plan":
+        assert ocean_dev_main([*_composition_args(fixture), "--json"]) == 0
+        outcome = json.loads(capsys.readouterr().out)["fetch"][0]
+        assert outcome["action"] == "planned"
+        assert outcome["detail"]["sha"] == fixture["module_pin"]
+    else:
+        code, report = _invoke_json(fixture, capsys, apply=True)
+        assert code == 0
+        assert report["result"] == "installed"
+        assert report["pin"]["value"] == fixture["module_pin"]
+
+
 @pytest.mark.parametrize("fixture", [True], indirect=True)
-def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, capsys, monkeypatch):
-    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+@pytest.mark.parametrize("pinned", [False, True])
+def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, capsys, monkeypatch, pinned):
+    if pinned:
+        _pin_catalog(fixture)
+    else:
+        path = Path(fixture["source_pins"])
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        full_dev_path = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
+        full_dev = json.loads(full_dev_path.read_text(encoding="utf-8"))
+        assert "modules_catalog" not in full_dev["recipe"]
+        contract["id"] = full_dev["id"]
+        contract["recipe"]["repository"] = full_dev["recipe"]["repository"]
+        _git(fixture["recipe"], "remote", "set-url", "origin", contract["recipe"]["repository"])
+        contract["content_hash"] = canonical_hash(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+    warning = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
+    for action, apply in (("install", True), ("remove", False)):
+        code, _ = _invoke(fixture, action, apply=apply)
+        assert code == 0
+        assert capsys.readouterr().err.count(warning) == int(not pinned)
     workspace = fixture["workspace"]
     installed = workspace / "modules" / "fixture-module"
     log_path = workspace / "ocean-dev.activation-log.json"
@@ -230,12 +409,25 @@ def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, 
     })
     args = _composition_args(fixture)
     assert ocean.main(["plan", *args, "--json"]) == 0
-    preview = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    assert warning not in captured.err
+    preview = json.loads(captured.out)
     assert preview["readiness"]["full_composition"]
     assert not log_path.exists()
 
+    if pinned:
+        run_transaction = lifecycle.run_transaction
+        catalog = Path(fixture["catalog"])
+
+        def replace_after_capture(**kwargs):
+            catalog.write_bytes(b'{"modules": []}')
+            return run_transaction(**kwargs)
+
+        monkeypatch.setattr(lifecycle, "run_transaction", replace_after_capture)
     assert ocean.main(["up", *args, "--apply", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["readiness"]["full_composition"]
+    captured = capsys.readouterr()
+    assert captured.err.count(warning) == int(not pinned)
+    assert json.loads(captured.out)["readiness"]["full_composition"]
     state = json.loads((workspace / lifecycle.INSTALL_STATE).read_text(encoding="utf-8"))
     for plan in (preview, state["plan"]):
         transaction = plan["transaction"]
@@ -305,6 +497,182 @@ def _bind_fixture_to_provider(fixture):
     pins_path.write_text(json.dumps(pins), encoding="utf-8")
 
 
+def test_module_list_reports_absent_and_is_read_only(fixture, capsys, monkeypatch):
+    monkeypatch.delenv("GIT_NO_LAZY_FETCH", raising=False)
+    workspace = fixture["workspace"]
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["display_name"] = "Prüfmodul"
+    catalog["modules"].append({"id": "unsupported-module"})
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    (workspace / "LOCK.txt").write_text("active", encoding="utf-8")
+
+    def snapshot():
+        return {
+            path.relative_to(workspace.parent): None if path.is_dir() else path.read_bytes()
+            for path in workspace.parent.rglob("*")
+        }
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("module list must not enter the write-lock path")
+
+    plan_and_fetch = module_cli.plan_and_fetch
+
+    def preview_only(*args, **kwargs):
+        assert kwargs["apply"] is False
+        assert (os.environ["GIT_OPTIONAL_LOCKS"], os.environ["GIT_NO_LAZY_FETCH"]) == ("0", "1")
+        return plan_and_fetch(*args, **kwargs)
+
+    monkeypatch.setattr(module_cli, "_module_write_lock", unexpected_call)
+    monkeypatch.setattr(module_cli, "plan_and_fetch", preview_only)
+    before = snapshot()
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    assert code == 0
+    assert "GIT_NO_LAZY_FETCH" not in os.environ
+    assert report.pop("blocked")["reason"] == "workspace-locked"
+    assert report == {
+        "schema": "ellmos.open-ocean.module-list.v1",
+        "workspace": str(workspace.resolve()),
+        "modules": [{
+            "id": "fixture-module", "name": "Prüfmodul", "state": "absent",
+            "target": "modules/fixture-module",
+            "pin": {"kind": "git-commit", "value": fixture["module_pin"]},
+        }],
+    }
+    assert snapshot() == before
+    assert ocean.main(["module", "list", *_composition_args(fixture)]) == 0
+    assert "fixture-module (Prüfmodul) — fehlt — modules/fixture-module" in capsys.readouterr().out
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("with_foreign_receipt", [False, True])
+def test_module_list_reports_unmanaged(fixture, capsys, with_foreign_receipt):
+    workspace = fixture["workspace"]
+    target = workspace / "modules" / "fixture-module"
+    if with_foreign_receipt:
+        code, installed = _invoke_json(fixture, capsys, apply=True)
+        assert code == 0
+        receipt_path = Path(installed["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["module_id"] = "other-module"
+        receipt["content_hash"] = canonical_hash(receipt)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    else:
+        target.mkdir(parents=True)
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    assert code == 0
+    assert report["modules"][0]["state"] == "unmanaged"
+    assert "name" not in report["modules"][0]
+
+
+def test_module_list_rejects_invalid_inputs(fixture, capsys):
+    fixture["source_pins"].write_text("{}", encoding="utf-8")
+    code, report = _invoke_json(fixture, capsys, "list")
+    assert code == 3
+    assert report["modules"] == []
+    assert report["message"]
+
+    with pytest.raises(SystemExit) as exc:
+        ocean.main(["module", "list", "fixture-module", *_composition_args(fixture)])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_module_list_blocks_invalid_receipt_without_target(fixture, capsys, foreign):
+    _, preview = _invoke_json(fixture, capsys)
+    receipt_path = Path(preview["receipt_path"])
+    receipt_path.parent.mkdir()
+    if foreign:
+        receipt = module_cli._receipt_payload(
+            "other-module", fixture["module_pin"], fixture["module_repository"],
+            "modules/fixture-module", (1, 2), "a" * 64, "b" * 64,
+        )
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    else:
+        receipt_path.write_text("{", encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "blocked"
+    assert listed["modules"][0]["reason"] == "invalid-receipt"
+    code, install = _invoke_json(fixture, capsys, apply=True)
+    assert code == 5
+    assert install["result"] == "preserved"
+    assert not Path(install["target"]).exists()
+
+
+@pytest.mark.parametrize("change", ["contents", "git-metadata", "legacy-receipt"])
+def test_module_list_checks_remove_placement(fixture, capsys, change):
+    code, installed = _invoke_json(fixture, capsys, apply=True)
+    assert code == 0
+    target = Path(installed["target"])
+    if change == "contents":
+        (target / "module.py").write_text("changed\n", encoding="utf-8")
+    elif change == "git-metadata":
+        with (target / ".git" / "config").open("a", encoding="utf-8") as config:
+            config.write("\n[fixture]\n\tchanged = true\n")
+    else:
+        receipt_path = Path(installed["receipt_path"])
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        del receipt["git_meta_sha256"]
+        receipt["content_hash"] = canonical_hash(receipt)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "modified"
+    assert listed["modules"][0]["reason"] == "placement-verification-failed"
+    code, removal = _invoke_json(fixture, capsys, "remove")
+    assert code == 5
+    assert removal["result"] == "preserved"
+
+
+def test_module_list_isolates_catalog_resolution_error(fixture, capsys):
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"].insert(0, {"id": "invalid-source", "source_of_truth": None})
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert [(row["id"], row["state"]) for row in listed["modules"]] == [("fixture-module", "absent")]
+    code, install = _invoke_json(fixture, capsys)
+    assert code == 0
+    assert install["result"] == "planned"
+
+
+def test_module_list_keeps_receipt_backed_runtime_provider(fixture, capsys):
+    code, installed = _invoke_json(fixture, capsys, apply=True)
+    assert code == 0
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["provides"] = ["runtime.host"]
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "installed"
+    assert listed["modules"][0]["pin"] == installed["pin"]
+    code, removal = _invoke_json(fixture, capsys, "remove", apply=True)
+    assert code == 0
+    assert removal["result"] == "removed"
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"] == []
+
+
+def test_module_list_allows_reinstall_after_removal(fixture, capsys):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "absent"
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+
+
 def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
     code, report = _invoke_json(fixture, capsys)
 
@@ -322,6 +690,28 @@ def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
     assert report["changes"] == [{"kind": "directory", "path": report["target"], "change": "create"}]
     assert not Path(report["target"]).exists()
     assert not Path(report["receipt_path"]).exists()
+
+
+def test_malformed_unrelated_catalog_rows_do_not_block_a_valid_module(fixture, capsys):
+    catalog_path = Path(fixture["catalog"])
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"] = [
+        "broken", {}, {"id": 7}, {"resolved_source": 42}, {"id": "other", "resolved_source": 42}, *catalog["modules"],
+    ]
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    for action, result in (("install", "installed"), ("remove", "removed")):
+        code, report = _invoke_json(fixture, capsys, action, apply=True)
+        assert (code, report["result"]) == (0, result)
+
+
+def test_invalid_resolved_source_of_the_requested_module_is_reported(fixture, capsys):
+    catalog_path = Path(fixture["catalog"])
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["resolved_source"] = 42
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    code, report = _invoke_json(fixture, capsys)
+    assert code == 3
+    assert "resolved_source" in report["message"] and str(catalog_path) in report["message"]
 
 
 def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
@@ -347,6 +737,14 @@ def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
     assert report["env_required"] is True
     assert report["env_hint"] == "ocean env --apply"
     assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
+    catalog_path = fixture["catalog"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["commit_sha"] = "f" * 40
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    list_code, listed = _invoke_json(fixture, capsys, "list")
+    assert list_code == 0
+    assert listed["modules"][0]["state"] == "installed"
+    assert listed["modules"][0]["pin"] == receipt["pin"]
 
 
 @pytest.mark.parametrize("apply", [False, True])
@@ -784,7 +1182,7 @@ def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(
 ):
     stage_roots = []
 
-    def retain_checkout(_components, _catalog, workspace, *, apply, resolved_catalog_source):
+    def retain_checkout(_components, _catalog, workspace, *, apply):
         assert apply is True
         stage = Path(workspace)
         stage_roots.append(stage)
@@ -856,6 +1254,14 @@ def test_remove_partial_delete_then_retry_reports_pending(fixture, capsys, monke
     assert retry_code == module_cli.PENDING_EXIT_CODE
     assert retry["result"] == "pending"
     assert Path(retry["quarantine_path"]) == quarantine_target
+    assert not Path(retry["target"]).exists()
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "pending"
+    assert listed["modules"][0]["reason"] == "removal-pending"
+    code, install = _invoke_json(fixture, capsys, apply=True)
+    assert code == module_cli.PENDING_EXIT_CODE
+    assert install["result"] == "pending"
 
 
 def test_remove_content_change_after_quarantine_is_reported_with_location(fixture, capsys, monkeypatch):
@@ -1023,3 +1429,52 @@ def test_invalid_expected_commit_is_rejected_by_parser(action, value, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["result"] == "failed"
     assert "--expect-commit" in report["message"]
+
+
+def test_start_lock_waits_out_a_short_probe(tmp_path):
+    held = threading.Event()
+
+    def probe():
+        with module_cli._start_lock(tmp_path):
+            held.set()
+            time.sleep(0.1)
+
+    holder = threading.Thread(target=probe)
+    holder.start()
+    assert held.wait(5)
+    with module_cli._start_lock(tmp_path):
+        pass
+    holder.join()
+    with module_cli._start_lock(tmp_path), pytest.raises(module_cli.LifecycleError):
+        with module_cli._start_lock(tmp_path):
+            pass
+
+
+def test_module_list_runs_no_fsmonitor_program(fixture, capsys, monkeypatch):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    marker = fixture["workspace"].parent / "fsmonitor-ran"
+    checkouts = [Path(fixture["recipe"]), fixture["workspace"] / "modules" / "fixture-module"]
+    for checkout in checkouts:
+        _git(checkout, "config", "core.fsmonitor", f'touch "{marker.as_posix()}"; :')
+        _git(checkout, "status")  # control: plain Git does run the configured program
+        assert marker.exists()
+        marker.unlink()
+    parameters = f"""'core.fsmonitor=touch "{marker.as_posix()}"; :'"""
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", parameters)
+
+    code, report = _invoke_json(fixture, capsys, "list")
+
+    assert os.environ["GIT_CONFIG_PARAMETERS"] == parameters
+
+    # The edited .git/config counts as a local change, but its program must not run.
+    assert (code, report["modules"][0]["state"]) == (0, "modified")
+    assert not marker.exists()
+
+
+def test_workspace_proof_keeps_git_offline_setting(monkeypatch, tmp_path):
+    from tools import fetch_place
+    seen = {}
+    monkeypatch.setenv("GIT_NO_LAZY_FETCH", "1")
+    monkeypatch.setattr(fetch_place.subprocess, "run", lambda *a, **k: seen.update(k["env"]))
+    fetch_place._run_git_workspace_proof(["status"], cwd=tmp_path)
+    assert (seen["GIT_NO_LAZY_FETCH"], seen["GIT_OPTIONAL_LOCKS"]) == ("1", "0")

@@ -57,7 +57,7 @@ lokale Installation. Jede Komponente wird vor dem ersten Schreibzugriff gegen ei
 SHA-256-Pin geprüft, in einen isolierten Arbeitsordner gelegt, dort aktiviert und so
 protokolliert, dass sich die ganze Installation exakt zurückrollen lässt.
 
-- **Offline gebaut** — keine Telemetrie, keine Netzzugriffe außer den gepinnten Abrufen, die du anforderst.
+- **Lokal ausgerichtet** — keine Telemetrie. Installationen rufen gepinnte Quellen ab. Die Vorschau verwendet lokale Git-Prüfungen der Quell-Pins.
 - **Erst Probelauf** — `plan` prüft die Komposition. Die Platzierung erfordert `up --apply`.
 - **Fail-Closed** — eine Hash-Abweichung stoppt den Lauf vor dem ersten Schreibzugriff.
 - **Umkehrbar** — jede Änderung wird protokolliert und in umgekehrter Reihenfolge zurückgenommen.
@@ -186,6 +186,19 @@ sequenceDiagram
 ```
 
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
+
+`ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück und verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau. Er setzt keine Schreibsperre und führt selbst weder einen Fetch noch einen Klon aus; seine Git-Aufrufe laufen ohne optionale Sperren und ohne Lazy Fetch. Ist eine Workspace-Sperre aktiv, enthält der Bericht `blocked` mit dem Grund `workspace-locked`, weil install und remove dann mit Exit 6 abbrechen würden. Nicht auflösbare Katalogeinträge überspringt er einzeln. Installationen mit gültigem Beleg zeigt er auch dann an, wenn die Installationsplanung sie überspringen würde.
+
+Jeder Eintrag enthält die exakte `id`, den Anzeigenamen `name`, falls vorhanden, das zum Workspace relative Ziel `target` und den Commit-Pin `pin` mit `kind` und `value`. Der Status beschreibt Ziel und Beleg zum Prüfzeitpunkt. Vor einer Änderung prüfen die Aktionsbefehle die Workspace-Sperren und wiederholen die Prüfung.
+
+| Status | Bedingung | `reason` |
+|---|---|---|
+| `absent` | Das Ziel fehlt, der Beleg lässt die Installation zu und die Installationsplanung ist erfolgreich. Ein Beleg mit Status `removed` erlaubt die Neuinstallation. | |
+| `installed` | Das vorhandene Ziel besteht dieselben Beleg-, Inhalts- und Git-Prüfungen wie beim Entfernen. Der Pin aus dem Beleg ist für `remove --expect-commit` geeignet. | |
+| `pending` | Ein gültiger Beleg mit Status `removing` liegt vor, auch bei fehlendem Ziel. | `removal-pending` |
+| `blocked` | Das Ziel fehlt und ein vorhandener Beleg ist ungültig oder fremd. | `invalid-receipt` |
+| `modified` | Ziel und Installationsbeleg sind vorhanden, aber die Prüfung für das Entfernen schlägt fehl. Dazu zählen Altbelege ohne Git-Metadaten-Hash. | `placement-verification-failed` |
+| `unmanaged` | Das Ziel ist vorhanden und hat keinen gültigen Installationsbeleg. | `no-installation-receipt` |
 
 Mit `--expect-commit <commit>` bindest du beide Befehle an einen bestätigten Commit aus genau 40 kleingeschriebenen Hexadezimalzeichen. Die Vorschau prüft beim Installieren den aufgelösten Quell-Pin und beim Entfernen den Pin aus dem Workspace-Receipt. Mit `--apply` wiederholt der Installer die Prüfung unter der Schreibsperre, bevor er das Modul oder sein Receipt ändert.
 
@@ -505,6 +518,8 @@ Alles, was das Update ersetzt, bleibt in `<workspace>/.mile201-updates`, und du 
 Kopie der Datenbank in `.previous-generations`, Daten einer wieder zurückgenommenen neuen Version in `discarded-state-…`.
 
 `plan`, `up` und `update` benötigen `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` und `--workspace`. `plan` akzeptiert außerdem `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` und `--json`; `up` akzeptiert zusätzlich `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` und `--health-timeout`. Details zeigt die Hilfe des jeweiligen Unterbefehls.
+
+Der öffentliche Quellenvertrag für `marker` enthält den LF-normalisierten SHA-256-Wert von `marker/modules.catalog.json` am gepinnten Rezept-Commit. Bei einem Rezeptwechsel führst du `python -m tools.source_pins --contract architecture/marker.source-pins.v1.json --repin ../bundles ../skills/registry/components.json --write` mit einem sauberen Bundles-Checkout am neuen Commit aus. Der Befehl liest den Katalog aus dem Git-Commit. Verträge für veränderliche Kataloge können den Prüfwert weglassen. In diesem Fall geben `up` und `module install|remove` eine Warnung aus.
 
 Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `tools/ocean_*.py`);
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.

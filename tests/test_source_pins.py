@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from tools import source_pins
 from tools.resolve_bundles import canonical_hash
 from tools.source_pins import REPO_ROOT, SourcePinError, _load_contract, repin_source_pins, verify_source_pins
 
@@ -34,6 +35,64 @@ def _git(repo: Path, *args: str) -> str:
 def _write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+
+
+_PUBLIC_REPOSITORY_VARIANTS = [
+    "git@github.com:open201miles/201miles-bundles.git",
+    "git@github.com:open201miles/201miles-bundles/",
+    "GIT@GITHUB.COM:Open201Miles/201miles-Bundles.GIT/",
+    "ssh://git@github.com/open201miles/201miles-bundles",
+    "ssh://git@ssh.github.com:443/open201miles/201miles-bundles.git",
+    "ssh://git@ssh.github.com:443/open201miles/201miles-bundles",
+    "git@ssh.github.com:open201miles/201miles-bundles",
+    "https://github.com./open201miles/201miles-bundles",
+    "ssh://git@ssh.github.com.:443/open201miles/201miles-bundles",
+    "git@github.com.:open201miles/201miles-bundles.git",
+    "SSH://GIT@GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
+    "HTTPS://GITHUB.COM/Open201Miles/201miles-Bundles.GIT/",
+    "https://github.com:443/open201miles/201miles-bundles",
+    "https://user:password@GITHUB.COM:443/Open201Miles/201miles-Bundles.git///",
+    "http://github.com:80/open201miles/201miles-bundles",
+    "ssh://other-user@github.com:22/open201miles/201miles-bundles",
+    "git://github.com:9418/open201miles/201miles-bundles.git/",
+    "https://github.com/%6fpen201miles/201miles-bundles",
+]
+
+
+@pytest.mark.parametrize("repository", _PUBLIC_REPOSITORY_VARIANTS)
+def test_public_repository_url_variants_require_the_shipped_contract(tmp_path: Path, repository: str):
+    contract = json.loads(source_pins.MARKER_SOURCE_PINS.read_text(encoding="utf-8"))
+    contract["recipe"]["repository"] = repository
+    contract_path = tmp_path / "source-pins.json"
+    contract["content_hash"] = canonical_hash(contract)
+    _write_json(contract_path, contract)
+    with pytest.raises(SourcePinError, match="weicht vom mit diesem Installer mitgelieferten Vertrag"):
+        _load_contract(contract_path)
+
+    del contract["recipe"]["modules_catalog"]
+    contract["content_hash"] = canonical_hash(contract)
+    _write_json(contract_path, contract)
+    with pytest.raises(SourcePinError, match=r"fehlt der Modulkatalog-Pin \(modules_catalog\.sha256\)"):
+        _load_contract(contract_path)
+
+
+@pytest.mark.parametrize(("repository", "key"), [
+    ("https://other.invalid/open201miles/201miles-bundles", ("other.invalid", "open201miles", "201miles-bundles")),
+    ("https://github.com/other/201miles-bundles", ("github.com", "other", "201miles-bundles")),
+    ("https://github.com/open201miles/other", ("github.com", "open201miles", "other")),
+    ("https://github.com:8443/open201miles/201miles-bundles", ("github.com:8443", "open201miles", "201miles-bundles")),
+    ("ssh://git@github.com:443/open201miles/201miles-bundles", ("github.com:443", "open201miles", "201miles-bundles")),
+    ("ssh://git@ssh.github.com:22/open201miles/201miles-bundles", ("ssh.github.com:22", "open201miles", "201miles-bundles")),
+    ("https://ssh.github.com/open201miles/201miles-bundles", ("ssh.github.com", "open201miles", "201miles-bundles")),
+    ("ssh://git@OTHER.invalid:22/Owner/Repo.git/", ("other.invalid", "Owner", "Repo")),
+    ("https://github.com/open201miles/201miles-bundles/../x", None),
+    ("git@github.com:open201miles/../201miles-bundles", None),
+    ("https://github.com/open201miles/%2e%2e.git", None),
+    ("https://github.com/open201miles/201miles-bundles%2F..", None),
+])
+def test_repository_urls_keep_distinct_origins_separate(repository, key):
+    assert source_pins._normalized_repository(repository) == key
+    assert not source_pins._is_public_recipe(repository)
 
 
 def _fixture(root: Path, *, registry_repo: str = "open201miles/skills") -> dict[str, Path | dict]:
@@ -212,15 +271,71 @@ def test_skills_registry_from_a_windows_checkout_matches_its_pin(tmp_path: Path)
     assert report["status"] == "unchanged"
 
 
-def test_marker_quickstart_names_the_pinned_sources():
+def test_marker_quickstart_names_the_pinned_sources(tmp_path: Path):
     """The public quickstart must keep matching the contract it tells people to use."""
     contract = _load_contract(REPO_ROOT / "architecture" / "marker.source-pins.v1.json")
+    copy = tmp_path / "source-pins.json"
+    copy.write_text(json.dumps(contract), encoding="utf-8")
+    assert _load_contract(copy) == contract
     assert contract["recipe"]["repository"] == "https://github.com/open201miles/201miles-bundles"
+    catalog_path = contract["recipe"]["modules_catalog"]["path"]
+    assert catalog_path == "marker/modules.catalog.json"
     skills_commit = contract["skills_registry"]["uri"].split("@")[1].split("/")[0]
     for name in ("README.md", "README_de.md"):
         text = (REPO_ROOT / name).read_text(encoding="utf-8")
-        for expected in (contract["recipe"]["commit"], skills_commit, "architecture/marker.source-pins.v1.json"):
+        for expected in (
+            contract["recipe"]["commit"], skills_commit, f"--modules-catalog ../bundles/{catalog_path}",
+            "architecture/marker.source-pins.v1.json",
+        ):
             assert expected in text, f"{name} does not name {expected}"
+
+
+@pytest.mark.parametrize(("origin", "matches"), [
+    ("https://example.invalid:443/recipe/", True),
+    ("ssh://git@EXAMPLE.INVALID:22/recipe.git", True),
+    ("git@example.invalid:recipe", True),
+    ("git://example.invalid:9418/recipe.git", True),
+    ("https://example.invalid:8443/recipe", False),
+    ("https://example.invalid/namespace/repo/../recipe", False),
+])
+def test_origin_verification_uses_the_canonical_repository_key(tmp_path: Path, origin, matches):
+    fixture = _fixture(tmp_path)
+    recipe = fixture["recipe"]
+    _git(recipe, "remote", "set-url", "origin", origin)
+    args = fixture["contract_path"], recipe, fixture["registry"]
+    if matches:
+        assert verify_source_pins(*args).receipt["status"] == "verified"
+    else:
+        with pytest.raises(SourcePinError, match="recipe origin mismatch"):
+            verify_source_pins(*args)
+
+
+def test_local_path_never_matches_the_public_recipe(tmp_path: Path):
+    local_repo = tmp_path / "github.com" / "open201miles" / "201miles-bundles"
+    expected = os.path.normcase(str(local_repo.resolve()))
+    for origin in (str(local_repo), local_repo.as_uri()):
+        assert source_pins._normalized_repository(origin) == expected
+        assert not source_pins._is_public_recipe(origin)
+
+
+@pytest.mark.parametrize("origin_form", ["absolute", "relative", "file"])
+def test_custom_recipe_accepts_matching_local_origin(tmp_path: Path, origin_form: str):
+    fixture = _fixture(tmp_path)
+    recipe = fixture["recipe"]
+    contract = fixture["contract"]
+    local_repo = tmp_path / "local recipe.git"
+    _git(tmp_path, "clone", "--bare", str(recipe), str(local_repo))
+    origin = {
+        "absolute": str(local_repo),
+        "relative": "../local recipe.git",
+        "file": local_repo.as_uri(),
+    }[origin_form]
+    _git(recipe, "remote", "set-url", "origin", origin)
+    contract["recipe"]["repository"] = str(local_repo) if origin_form == "file" else local_repo.as_uri()
+    _rewrite_contract(fixture)
+
+    verification = verify_source_pins(fixture["contract_path"], recipe, fixture["registry"])
+    assert verification.receipt["status"] == "verified"
 
 
 def test_dirty_or_wrong_recipe_checkout_fails_closed(tmp_path: Path):
@@ -323,6 +438,48 @@ def test_repin_write_rewrites_the_contract_and_the_gate_accepts_it(tmp_path: Pat
     assert again["status"] == "unchanged"
 
 
+@pytest.mark.parametrize("public", [False, True])
+def test_repin_reads_catalog_from_the_new_recipe_commit(tmp_path: Path, monkeypatch, public):
+    fixture = _fixture(tmp_path)
+    recipe = fixture["recipe"]
+    contract = fixture["contract"]
+    path = fixture["contract_path"]
+    if public:
+        repository = "https://github.com/open201miles/201miles-bundles"
+        _git(recipe, "remote", "set-url", "origin", repository)
+        contract["recipe"]["repository"] = repository
+        monkeypatch.setattr(source_pins, "MARKER_SOURCE_PINS", path)
+    catalog = recipe / "marker" / "modules.catalog.json"
+    catalog.parent.mkdir()
+    original = b'{"modules": []}\n'
+    catalog.write_bytes(original)
+    _git(recipe, "add", ".")
+    _git(recipe, "commit", "-m", "add catalog")
+    contract["recipe"]["commit"] = _git(recipe, "rev-parse", "HEAD")
+    contract["recipe"]["modules_catalog"] = {
+        "path": "marker/modules.catalog.json", "sha256": _sha256(original),
+    }
+    _rewrite_contract(fixture)
+
+    updated = b'{"modules": [{"id": "new-module"}]}\n\n'
+    catalog.write_bytes(updated)
+    new_commit = _advance_fixture(fixture)
+    # A clean status can hide working-tree edits. Re-pin must hash the commit blob.
+    _git(recipe, "update-index", "--skip-worktree", "marker/modules.catalog.json")
+    catalog.write_bytes(b'{"modules": [{"id": "working-tree-only"}]}\n')
+    expected = {"path": "marker/modules.catalog.json", "sha256": _sha256(updated)}
+    report = repin_source_pins(path, recipe, fixture["registry"], write=True)
+
+    assert report["previous"]["modules_catalog"]["sha256"] == _sha256(original)
+    assert report["current"]["recipe_commit"] == new_commit
+    assert report["current"]["modules_catalog"] == expected
+    assert _load_contract(path)["recipe"]["modules_catalog"] == expected
+    verification = verify_source_pins(
+        path, recipe, fixture["registry"], catalog_bytes=updated.replace(b"\n", b"\r\n"),
+    )
+    assert verification.receipt["recipe"]["modules_catalog"] == expected
+
+
 def test_repin_refuses_a_dirty_recipe_and_registry_bytes_that_disagree_with_the_binding(tmp_path: Path):
     fixture = _fixture(tmp_path)
     recipe = fixture["recipe"]
@@ -336,3 +493,8 @@ def test_repin_refuses_a_dirty_recipe_and_registry_bytes_that_disagree_with_the_
     registry.write_bytes(b'{"components": ["drift"]}\n')
     with pytest.raises(SourcePinError, match="differ from the provider binding pin"):
         repin_source_pins(fixture["contract_path"], recipe, registry)
+
+
+@pytest.mark.parametrize("value", ["https://./a/b", "https://../a/b", "https://github.com../open201miles/201miles-bundles", "git@github.com..:open201miles/201miles-bundles"])
+def test_malformed_dot_hosts_are_rejected(value):
+    assert source_pins._normalized_repository(value) is None

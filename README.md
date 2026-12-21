@@ -57,7 +57,7 @@ working local installation. Every component is checked against a SHA-256 pin bef
 written, placed into an isolated workspace, activated there, and recorded so that the whole
 installation can be rolled back exactly.
 
-- **Offline by design** — no telemetry, no network calls beyond the pinned fetches you ask for.
+- **Local-first** — no telemetry. Installations fetch pinned sources, and previews use local Git source-pin checks.
 - **Dry-run first** — use `plan` to validate a composition. Placement requires `up --apply`.
 - **Fail-closed** — a hash mismatch stops the run before the first write.
 - **Reversible** — every change is logged and unwound in reverse order.
@@ -185,6 +185,19 @@ sequenceDiagram
 ```
 
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
+
+`ocean module list --json` uses the same workspace and source options, without a catalog ID. It returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It runs the same local source-pin checks as an install preview. The command takes no write lock and performs no fetch or clone of its own; its Git calls run with optional locks and lazy fetch disabled. While a workspace lock is active, the report carries `blocked` with reason `workspace-locked`, because install and remove would stop with exit 6. It skips unresolvable catalog entries individually and includes receipt-backed placements even when the install plan would skip them.
+
+Each row contains the exact `id`, a display `name` when provided, the workspace-relative `target`, and the commit `pin` (`kind` and `value`). The state describes the placement and receipt at the time of the check. Actions still check workspace locks and revalidate before making changes.
+
+| State | Condition | `reason` |
+|---|---|---|
+| `absent` | Target is missing, the receipt allows installation, and install planning succeeds. A `removed` receipt allows reinstall. | |
+| `installed` | The current placement passes the same receipt, content, and Git checks as removal. The receipt pin can be used with `remove --expect-commit`. | |
+| `pending` | A valid `removing` receipt exists, even if the target is missing. | `removal-pending` |
+| `blocked` | The target is missing and an existing receipt is invalid or foreign. | `invalid-receipt` |
+| `modified` | The target and an installation receipt exist, but the removal check fails. This includes legacy receipts without a Git metadata hash. | `placement-verification-failed` |
+| `unmanaged` | The target exists and has no valid installation receipt. | `no-installation-receipt` |
 
 Pass `--expect-commit <commit>` to bind either command to a confirmed commit of exactly 40 lowercase hexadecimal characters. Preview checks the resolved source pin for installation and the workspace receipt's pin for removal. Apply repeats the check under the workspace write lock before changing the module or its receipt.
 
@@ -501,6 +514,8 @@ Everything the update replaces stays in `<workspace>/.mile201-updates`, and you 
 the database in `.previous-generations`, and data written by a new version that was taken back in `discarded-state-…`.
 
 `plan`, `up` and `update` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` and `--workspace`. `plan` also accepts `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
+
+The public `marker` source-pin contract includes the LF-normalized SHA-256 of `marker/modules.catalog.json` at the pinned recipe commit. When updating that recipe, run `python -m tools.source_pins --contract architecture/marker.source-pins.v1.json --repin ../bundles ../skills/registry/components.json --write` with a clean bundles checkout at the new commit. The command reads the catalog from the Git commit. Contracts with mutable catalogs may omit the digest. In that case, `up` and `module install|remove` display a warning.
 
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.

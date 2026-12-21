@@ -409,19 +409,20 @@ def resolve_module(
     catalog_path: Path,
     component_bindings: dict[str, Any] | None = None,
     *,
-    catalog_entry: dict[str, Any] | None = None,
+    catalog: dict[str, Any] | None = None,
 ) -> None:
     binding = (component_bindings or {}).get("bindings", {}).get(component.ref)
     module_id = binding["catalog_id"] if binding else component.ref.split(":", 1)[1]
-    if catalog_entry is None:
+    if catalog is None:
         if not catalog_path.is_file():
             component.status = "unresolved"
             component.detail = {"reason": f"modules.catalog.json not found at {catalog_path}"}
             return
         catalog = read_json(catalog_path)
-        modules = {m["id"]: m for m in catalog.get("modules", [])}
-    else:
-        modules = {catalog_entry["id"]: catalog_entry}
+    # A malformed row must not block the other modules.
+    modules = {
+        m["id"]: m for m in catalog.get("modules", []) if isinstance(m, dict) and isinstance(m.get("id"), str)
+    }
     match = modules.get(module_id)
     if match is None and binding is None:
         ci_matches = [m for mid, m in modules.items() if mid.casefold() == module_id.casefold()]
@@ -444,6 +445,10 @@ def resolve_module(
         return
     sot = match.get("source_of_truth", {})
     resolved_source = match.get("resolved_source")
+    if resolved_source is not None and not isinstance(resolved_source, str):
+        component.status = "unresolved"
+        component.detail = {"reason": f"invalid path value in resolved_source of {module_id} in {catalog_path}"}
+        return
     local_path = (catalog_path.parent / resolved_source) if resolved_source else None
     present_locally = bool(local_path and local_path.is_dir())
     repository = sot.get("repository")
