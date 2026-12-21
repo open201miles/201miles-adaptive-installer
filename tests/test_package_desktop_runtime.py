@@ -959,6 +959,30 @@ def test_review_gui_repository_needs_reference():
         )
 
 
+@pytest.mark.parametrize("with_repository", [True, False])
+def test_review_private_ancestor_keeps_approval(monkeypatch, with_repository):
+    private = "https://example.invalid/team/fixture.git"
+    commit = "a" * 40
+    entry = {"provenance": "synthetic", "ticket": "fixture"}
+    if with_repository:
+        entry["repository"] = private
+    monkeypatch.setattr(package_desktop_runtime, "_read_remote_url", lambda *a, **kw: private)
+    monkeypatch.setattr(package_desktop_runtime, "_run_git_probe",
+                        lambda *a: subprocess.CompletedProcess(a, 0, stdout=commit))
+    kwargs = dict(git=Path("git"), component="bach", commit=commit, check_repo=Path("fixture"),
+                  uses_external_reference=False, main_ref="origin/main", remote_name="origin",
+                  allowlist={("bach", commit): entry})
+    record = package_desktop_runtime._verify_source_ancestry(**kwargs)
+    assert record["status"] == "private_pin_allowlist"
+    assert record["main_commit"] == commit
+    assert record["remote_url"] == private
+    assert entry.items() <= record.items()
+    if with_repository:
+        entry["repository"] = private.removesuffix(".git")
+        with pytest.raises(DesktopRuntimeError):
+            package_desktop_runtime._verify_source_ancestry(**kwargs)
+
+
 def test_review_exact_ref_and_remote(tmp_path, monkeypatch):
     git = Path(shutil.which("git"))
     global_config = tmp_path / "empty.gitconfig"

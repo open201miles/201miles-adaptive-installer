@@ -136,12 +136,13 @@ def _repository_identity(value: str, *, allow_slug: bool = False) -> tuple[str, 
         return None
     host = (match["host"] or match["scp"]).lower()
     port = match["port"]
-    path = match["path"].removesuffix(".git")
+    path = match["path"]
     if (any(not label or label.startswith("-") or label.endswith("-") for label in host.split("."))
             or any(not part or part in {".", "..", ".git"} for part in path.split("/"))
             or (port and not 0 < int(port) <= 65535)):
         return None
     if host in {"github.com", "ssh.github.com"}:
+        path = path.removesuffix(".git")
         allowed_port = "443" if value.startswith("https://") or host == "ssh.github.com" else "22"
         if (port not in (None, allowed_port) or not _GITHUB_SLUG_RE.fullmatch(path)
                 or ".." in path or (host == "ssh.github.com" and value.startswith("https://"))):
@@ -407,7 +408,9 @@ def _verify_source_ancestry(
         )
 
     ancestry_probe = _run_git_probe(git, check_repo, "merge-base", "--is-ancestor", commit, main_commit)
-    if ancestry_probe.returncode == 0:
+    # Local ancestry cannot attest a public origin when the allowlist
+    # supplied (or waived) the remote identity check.
+    if ancestry_probe.returncode == 0 and allowlist_entry is None:
         return {
             "commit": commit,
             "status": "origin_main_ancestor",
@@ -417,7 +420,7 @@ def _verify_source_ancestry(
             "remote_name": remote_name,
             "remote_url": remote_url,
         }
-    if ancestry_probe.returncode == 1:
+    if ancestry_probe.returncode in (0, 1):
         if allowlist_entry is not None:
             return _allowlist_provenance(
                 commit=commit,

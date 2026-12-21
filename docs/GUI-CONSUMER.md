@@ -67,5 +67,8 @@ bricht es ab, ohne die Adresse in den Paketindex oder die Fehlermeldung zu über
 Für GitHub kann `repository` auch als `owner/repo` angegeben werden. Für private
 Server sind HTTPS, SSH mit dem Transportbenutzer `git` und die SCP-Schreibweise
 `git@host:gruppe/repo` zulässig. Verwende dabei dasselbe Protokoll und denselben
-Pfad wie im lokalen Klon. Bei gesetztem `repository` erfordert ein reines GUI-ZIP
+Pfad wie im lokalen Klon. Bei privaten Servern gehört auch die Endung `.git`
+zum Pfad. Der Paketindex weist freigegebene Pins als `private_pin_allowlist`
+mit Herkunft und gegebenenfalls Ticket aus, auch wenn der Commit lokal ein
+Vorfahre der Referenz ist. Bei gesetztem `repository` erfordert ein reines GUI-ZIP
 zusätzlich `--gui-reference-repo`. Die Freigabeliste ersetzt diese Prüfung nicht.
