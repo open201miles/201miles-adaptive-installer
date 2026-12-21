@@ -1366,6 +1366,47 @@ def test_fetch_failure_preserves_module_cli_stage(monkeypatch, phase):
     assert "sensitive stderr" not in str(caught.value)
 
 
+@pytest.mark.parametrize("failure", ["proof", "tree", "meta", "reparse", "identity", "pin"])
+def test_secondary_checkout_failure_reports_preserved_location(monkeypatch, failure):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    workspace = Path("workspace")
+    stage = workspace / "modules" / "stage"
+    checkout = stage / "modules" / "sample"
+    pin = "a" * 40
+    args = SimpleNamespace(catalog_id="sample", module_action="install", workspace=workspace, apply=True)
+    for name in ("_assert_resolved_workspace", "_check_workspace_locks", "_assert_start_lock_path"):
+        monkeypatch.setattr(module_cli, name, lambda path: None)
+    monkeypatch.setattr(module_cli, "_resolve_workspace_once", lambda p: p)
+    monkeypatch.setattr(module_cli, "_module_write_lock", lambda p: nullcontext())
+    monkeypatch.setattr(module_cli, "_read_receipt", lambda *a: None)
+    monkeypatch.setattr(module_cli, "_verify_inputs", lambda *a: ({}, pin, "fixture", object()))
+    monkeypatch.setattr(module_cli.tempfile, "mkdtemp", lambda **kw: str(stage))
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "exists", lambda path: path in (stage, checkout))
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(Path, "lstat", lambda path: SimpleNamespace())
+    result = SimpleNamespace(action="fetched", detail={"sha": pin, "head": None if failure == "pin" else pin},
+                             created_identity=(1, 2))
+    monkeypatch.setattr(module_cli, "plan_and_fetch", lambda *a, **kw: [result])
+    monkeypatch.setattr(module_cli, "_unredirected_directory",
+                        lambda path, **kw: (1, 3) if failure == "identity" and path == checkout else (1, 2))
+    for phase, name, error in (
+        ("proof", "verify_fetched_workspace_module", module_cli.FetchError("private stderr")),
+        ("tree", "_tree_sha256", OSError("private stderr")),
+        ("meta", "_git_meta_sha256", module_cli.ModuleCommandError("private stderr", exit_code=5, result="preserved")),
+        ("reparse", "_assert_tree_has_no_reparse_points", module_cli.ModuleCommandError("private stderr", exit_code=7)),
+    ):
+        monkeypatch.setattr(module_cli, name, Mock(side_effect=error if phase == failure else None))
+    monkeypatch.setattr(module_cli, "force_rmtree", lambda path: pytest.fail("cleanup attempted"))
+    monkeypatch.setattr(module_cli.os, "replace", lambda *a: pytest.fail("promotion attempted"))
+    report, code = module_cli.execute_module_command(args)
+    assert code == 5 and report["result"] == "preserved"
+    assert str(checkout) in report["message"] and "private stderr" not in report["message"]
+    assert report["changes"] == []
+
+
 @pytest.mark.parametrize("failure", ["unknown", "changed", "rejected"])
 def test_failed_provider_proof_protects_real_stage(tmp_path, monkeypatch, failure):
     from tools import fetch_place

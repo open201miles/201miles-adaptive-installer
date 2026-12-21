@@ -117,6 +117,17 @@ def update_from_paths(
         raise lifecycle.LifecycleError(f"Update nicht möglich: {exc}", exit_code=getattr(exc, "exit_code", 4)) from exc
 
 
+def _checkout_pending(stage: Path) -> bool:
+    """Only a definitely absent guard permits cleanup of an unfinished transaction."""
+    try:
+        (stage / ".checkout-pending").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _update(
     workspace: Path, modules_catalog: Path, options: dict[str, Any], environment: dict[str, Any],
     health_timeout: float, *, apply: bool,
@@ -164,13 +175,7 @@ def _update(
     for leftover in [*workspace.parent.glob(prefix + "*"), *profile.glob(".update-backup-*")]:
         # The child may have left an unverified checkout. Never rely on
         # successfully writing a retention notice after the failure.
-        try:
-            (leftover / ".checkout-pending").lstat()
-        except FileNotFoundError:
-            pass
-        except OSError:
-            continue
-        else:
+        if _checkout_pending(leftover):
             continue
         if not any(leftover.glob("item-*")):
             promotion.discard(leftover)
@@ -184,11 +189,15 @@ def _update(
             ensure_env(workspace, apply=True, **environment)
 
     stage = Path(tempfile.mkdtemp(prefix=prefix, dir=workspace.parent))
+    candidate_ready = False
     preserve_stage = False
     try:
         candidate, plan = _stage(
             stage, modules_catalog=modules_catalog, options=options, launch=launch, previous_bridge=bridge,
         )
+        # Only _stage's successful return proves the report, composition,
+        # projection and install record were all accepted.
+        candidate_ready = True
         difference = changed(plan)
         if environment["lock_path"] is not None:
             ensure_env(candidate, **environment)  # dry run: lock, build requirements, interpreter, module pins
@@ -221,7 +230,16 @@ def _update(
         return {**result, "status": status, "changed": difference}
     except lifecycle.LifecycleError as exc:
         preserve_stage = exc.preserve_workspace
+        if not candidate_ready and not preserve_stage and _checkout_pending(stage):
+            preserve_stage = True
+            raise lifecycle.LifecycleError(
+                f"{exc}\nUpdate-Kandidat zur Prüfung erhalten. Fundort: {stage}",
+                exit_code=exc.exit_code, preserve_workspace=True,
+            ) from exc
         raise
     finally:
-        if not preserve_stage and stage.exists() and not journal.exists():
+        # Interrupts, I/O errors and incomplete child output need no parsed
+        # report to protect an armed candidate.
+        if (not preserve_stage and (candidate_ready or not _checkout_pending(stage))
+                and stage.exists() and not journal.exists()):
             promotion.discard(stage)

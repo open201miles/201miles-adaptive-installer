@@ -176,6 +176,14 @@ def run_transaction(
         raise LifecycleError(f"Installer-Transaktion lieferte kein gültiges JSON: {exc}") from exc
     if not isinstance(report, dict):
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
+    if update_guard is not None:
+        for field in ("fetch", "activate"):
+            entries = report.get(field)
+            if not isinstance(entries, list) or any(
+                not isinstance(item, dict) or not item.get("action") or item["action"] == "failed"
+                for item in entries
+            ):
+                raise LifecycleError(f"Unvollständiger oder widersprüchlicher Update-Bericht ({field}).")
     if report.get("optional_unavailable"):
         print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
         for item in report.get("fetch", []):
@@ -200,7 +208,7 @@ def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: li
         report = json.loads(proc.stdout)
         blocked = (report.get("preflight") or {}).get("blocking_required_components") or []
         reasons = {item["ref"]: item["reason"] for item in blocked}
-        for item in [*report["fetch"], *report["activate"]]:
+        for item in [*report.get("fetch", []), *report.get("activate", [])]:
             detail = item.get("detail") or {}
             notice = _retained_checkout_notice(detail)
             if retained is not None and detail.get("dest") and (notice or detail.get("never_overwritten")):
@@ -213,7 +221,8 @@ def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: li
         reasons = {}
     if reasons:
         return "".join(f"\n- {ref}: {reason}" for ref, reason in reasons.items())
-    return proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+    # Truncated JSON can contain the entire plan, including unrelated paths.
+    return proc.stderr.strip() or "transaction failed without a usable report"
 
 
 def _other_recipe_hint(workspace: Path, source_pins: Path, gui_archive_sha256: str | None) -> str | None:

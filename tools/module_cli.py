@@ -872,6 +872,7 @@ def _install_apply(
     promoted = False
     # Until Fetch/Place returns a usable result, cleanup authority is unknown.
     preserve_staging = True
+    checking_checkout = False
     try:
         _check_workspace_locks(workspace)
         outcomes = plan_and_fetch([component], catalog, stage_root, apply=True)
@@ -888,7 +889,17 @@ def _install_apply(
                 )
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)
         if outcome.detail.get("sha") != pin or outcome.detail.get("head") != pin:
-            raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3)
+            try:
+                stage_target.lstat()
+            except FileNotFoundError:
+                raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3) from None
+            except OSError:
+                pass
+            raise ModuleCommandError(f"Commit-Pin nicht bestätigt. Fundort: {stage_target}",
+                                     exit_code=5, result="preserved")
+        # From here through the second proof and both hashes, a checkout
+        # exists and every failure leaves it untouched for inspection.
+        checking_checkout = True
         created = getattr(outcome, "created_identity", None)
         if not created or not created[1] or _unredirected_directory(stage_target) != created:
             raise ModuleCommandError(f"Staging-Identität unklar. Fundort: {stage_root}",
@@ -901,8 +912,9 @@ def _install_apply(
         if module_identity != created:
             raise ModuleCommandError(f"Staging-Identität verändert. Fundort: {stage_root}",
                                      exit_code=5, result="preserved")
+        checking_checkout = False
         if target.exists() or target.is_symlink():
-            raise ModuleCommandError("Ziel ist während der Installation entstanden; fremde Inhalte bleiben erhalten.",
+            raise ModuleCommandError(f"Ziel ist während der Installation entstanden. Staging erhalten. Fundort: {stage_target}",
                                      exit_code=5, result="preserved")
         _check_workspace_locks(workspace)
         # Capture the mkdtemp-owned checkout identity before os.replace; never
@@ -996,6 +1008,11 @@ def _install_apply(
                     f"Rollback fehlgeschlagen; Modul bleibt erhalten: {rollback_error}. Fundort: {target}",
                     exit_code=8, result="preserved",
                 ) from exc
+        if not promoted and preserve_staging and checking_checkout:
+            raise ModuleCommandError(
+                f"Staging-Prüfung fehlgeschlagen. Keine Bereinigung. Fundort: {stage_target}",
+                exit_code=5, result="preserved",
+            ) from exc
         if isinstance(exc, ModuleCommandError):
             raise
         raise ModuleCommandError(f"Installation fehlgeschlagen: {exc}", exit_code=4) from exc

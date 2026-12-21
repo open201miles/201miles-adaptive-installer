@@ -520,7 +520,10 @@ def test_foreign_or_changed_module_content_is_refused_by_name(installed, change)
 
 
 @pytest.mark.parametrize("bound", [False, True])
-@pytest.mark.parametrize("failure", ["verification", "copy", "source-swap"])
+@pytest.mark.parametrize("failure", [
+    "verification", "copy", "source-swap", "empty", "truncated", "missing-activate",
+    "invalid-success", "missing-activate-success", "io", "interrupt", "unreadable-guard", "stage-io", "ready",
+])
 def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bound, failure):
     """Run both update layers and the real placement/report code, without filesystem or Git writes."""
     from types import SimpleNamespace
@@ -548,6 +551,8 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
         return []
 
     def probe(path):
+        if failure == "unreadable-guard" and path in retained:
+            raise PermissionError()
         if path not in retained:
             raise FileNotFoundError()
         return SimpleNamespace()
@@ -573,7 +578,17 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
             else:
                 assert outcome.detail["phase"] == ("provider-verification" if bound else "checkout-verification")
         result = {"fetch": [outcome.as_dict()], "activate": []}
-        return subprocess.CompletedProcess(args, 4, json.dumps(result).encode(), b"")
+        if failure == "interrupt":
+            raise KeyboardInterrupt()
+        if failure == "io":
+            raise OSError("transaction interrupted")
+        if failure in ("missing-activate", "missing-activate-success"):
+            result.pop("activate")
+        if failure == "missing-activate-success":
+            result["fetch"] = []
+        outputs = {"empty": b"", "truncated": b'{"fetch":[', "invalid-success": b"not-json"}
+        code = 0 if failure.endswith("-success") else 4
+        return subprocess.CompletedProcess(args, code, outputs.get(failure, json.dumps(result).encode()), b"")
 
     monkeypatch.setattr(update, "_verify_installed", lambda *a: None)
     monkeypatch.setattr(update, "_composition", lambda plan: ("demo", False, {}))
@@ -598,16 +613,35 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
     monkeypatch.setattr(Path, "lstat", probe)
     monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
     monkeypatch.setattr(Path, "touch", lambda path, **kw: retained.add(path))
+    if failure in ("stage-io", "ready"):
+        def stage_boundary(stage, **kwargs):
+            retained.add(stage / ".checkout-pending")
+            if failure == "stage-io":
+                raise OSError("interrupted projection")
+            return stage / "workspace", {}
+
+        monkeypatch.setattr(update, "_stage", stage_boundary)
+        monkeypatch.setattr(update, "module_sources", Mock(side_effect=lifecycle.LifecycleError("after handoff")))
+
     for attempt in range(2):
-        with pytest.raises(lifecycle.LifecycleError) as stopped:
+        expected = {"interrupt": KeyboardInterrupt, "stage-io": OSError}.get(failure, lifecycle.LifecycleError)
+        with pytest.raises(expected) as stopped:
             update._update(workspace, ROOT / "catalog", options, {"lock_path": None}, 1, apply=True)
         target = str(stages[-1] / "workspace" / "modules" / "demo")
-        if failure != "verification":
-            assert not stopped.value.preserve_workspace and target not in str(stopped.value)
-            assert ("Fundort: source" in str(stopped.value)) == (failure == "source-swap")
+        if failure == "ready":
+            assert str(stopped.value) == "after handoff"
             assert discarded == [stages[-1]]
             return
-        assert stopped.value.preserve_workspace and target in str(stopped.value)
+        if failure not in ("interrupt", "stage-io"):
+            assert stopped.value.preserve_workspace
+            assert str(stages[-1]) in str(stopped.value)
+        if failure == "missing-activate-success":
+            assert "(activate)" in str(stopped.value)
+        if failure in ("copy", "source-swap"):
+            assert target not in str(stopped.value)
+            assert ("Fundort: source" in str(stopped.value)) == (failure == "source-swap")
+        if failure in ("verification", "missing-activate"):
+            assert target in str(stopped.value)
         assert stages[-1] / ".checkout-pending" in retained
         if not attempt:
             orphan = stages[0].with_name(stages[0].name + "-orphan")
