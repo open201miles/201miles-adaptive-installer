@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "60f8148770080c95ca22f6116aab10b45554734b2c6ed8ad8fef29c64601734b",
+      "source_sha256": "13216612038a1cfbc58377acea2f0ee83403cb9b78c1b3dca425cfc1faf6b02c",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "b077453b6eb6d52c8251fde58827107246b3248ed14120c06e52b29aedf3c0f0",
+          "target_sha256": "8e5692c68e3a69246eca44ec48144ac551292065bc93301b10282c3a8c985e5f",
           "verified_not_older_than_source": true
         }
       },
@@ -104,11 +104,11 @@
       "title": "Open-Ocean Changelog",
       "source_path": "CHANGELOG_de.md",
       "source_language": "de",
-      "source_sha256": "957795514ad0836625cfba0cb17255efddedcb9326b6bd5380990b70a88c1bd1",
+      "source_sha256": "08cc675b4883a4ea695dc987808374f185dd1f81e2fba4e5a11fd5a964667920",
       "translations": {
         "en": {
           "target_path": "CHANGELOG.md",
-          "target_sha256": "6200e747646a2e4afbb08b70ce492242069141eb2a025eb02aab93a04736e98d",
+          "target_sha256": "41c91d169a4e949137c43cde1ce0309a00f83ff50fcaa695c62f69b2cfc3871f",
           "verified_not_older_than_source": true
         }
       },

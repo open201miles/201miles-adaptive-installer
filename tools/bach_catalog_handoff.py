@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import os
@@ -24,6 +23,12 @@ _PUBLIC_STRING_LIST_FIELDS = ("provides", "requires", "optional", "repo_aliases"
 
 def capture_selected_catalog(path: Path) -> tuple[bytes, dict[str, Any], str]:
     """Read one stable regular-file snapshot and validate Ocean's module catalog shape."""
+    raw = read_catalog_bytes(path)
+    return raw, parse_catalog(raw), hashlib.sha256(raw).hexdigest()
+
+
+def read_catalog_bytes(path: Path) -> bytes:
+    """Capture a stable snapshot without parsing it before source-pin verification."""
     path = Path(path)
     try:
         before = path.lstat()
@@ -36,32 +41,23 @@ def capture_selected_catalog(path: Path) -> tuple[bytes, dict[str, Any], str]:
             raw = stream.read()
             after = os.fstat(stream.fileno())
     except OSError as exc:
-        raise CatalogHandoffError("selected modules catalog could not be read") from exc
+        raise CatalogHandoffError(f"Modulkatalog {path} konnte nicht gelesen werden: {exc}") from exc
     def identity(info: os.stat_result) -> tuple[int, int, int, int]:
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
     if identity(before) != identity(opened) or identity(opened) != identity(after) or len(raw) != after.st_size:
         raise CatalogHandoffError("selected modules catalog changed while being captured")
+    return raw
+
+
+def parse_catalog(raw: bytes) -> dict[str, Any]:
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise CatalogHandoffError("selected modules catalog is not valid UTF-8 JSON") from exc
     if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
         raise CatalogHandoffError("selected modules catalog has no modules array")
-    return raw, data, hashlib.sha256(raw).hexdigest()
-
-
-def transaction_catalog_bytes(data: dict[str, Any], selected_path: Path) -> bytes:
-    """Preserve resolver semantics while staging a captured catalog elsewhere.
-
-    ``resolve_module`` resolves ``resolved_source`` relative to the catalog's
-    parent. The transaction copy rewrites only relative resolved_source values
-    to the exact path expression that the resolver would have used at the
-    selected catalog location. All other catalog values remain unchanged.
-    """
-    result = copy.deepcopy(data)
-    original_parent = Path(selected_path).parent
-    for entry in result["modules"]:
+    for entry in data["modules"]:
         if not isinstance(entry, dict):
             continue
         source = entry.get("resolved_source")
@@ -69,10 +65,7 @@ def transaction_catalog_bytes(data: dict[str, Any], selected_path: Path) -> byte
             continue
         if not isinstance(source, str):
             raise CatalogHandoffError("module resolved_source must be a path string")
-        source_path = Path(source)
-        if not source_path.is_absolute():
-            entry["resolved_source"] = str(original_parent / source_path)
-    return (json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return data
 
 
 def public_catalog_snapshot(data: dict[str, Any], source_sha256: str) -> dict[str, Any]:

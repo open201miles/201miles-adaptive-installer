@@ -498,6 +498,8 @@ the database in `.previous-generations`, and data written by a new version that 
 
 `plan`, `up` and `update` require `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--source-pins` and `--workspace`. `plan` also accepts `--component-bindings`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256` and `--json`; `up` accepts those options plus `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache` and `--health-timeout`. See the subcommand help for details.
 
+The public `marker` source-pin contract includes the LF-normalized SHA-256 of `marker/modules.catalog.json` at the pinned recipe commit. When updating that recipe, run `python -m tools.source_pins --contract architecture/marker.source-pins.v1.json --repin ../bundles ../skills/registry/components.json --write` with a clean bundles checkout at the new commit. The command reads the catalog from the Git commit. Contracts with mutable catalogs may omit the digest. In that case, `up` and `module install|remove` display a warning.
+
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.
 

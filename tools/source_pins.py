@@ -1,4 +1,4 @@
-"""Fail-closed provenance gate for OCEAN's recipe and Skills Registry inputs.
+"""Fail-closed provenance gate for OCEAN's recipe, Skills Registry and module catalog.
 
 The transaction resolver accepts ordinary paths because it is also useful for
 small synthetic tests.  The product lifecycle passes the shipped source-pin
@@ -20,13 +20,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 try:  # Script execution adds tools/ directly; package imports use tools.*.
+    from bach_catalog_handoff import CatalogHandoffError, parse_catalog
     from resolve_bundles import canonical_hash
 except ModuleNotFoundError:  # pragma: no cover - exercised by the package path
+    from tools.bach_catalog_handoff import CatalogHandoffError, parse_catalog
     from tools.resolve_bundles import canonical_hash
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_PINS = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
+UNPINNED_CATALOG_WARNING = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
 _LEGACY_SKILLS_URI_PREFIX = "repo://ellmos-ai/skills@"
 _SKILLS_URI_PREFIX = "repo://open201miles/skills@"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -110,13 +113,18 @@ def _sha256(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def lf_normalized_sha256(payload: bytes) -> str:
+    """Hash bytes with CRLF normalized to LF, as in the document freshness pins."""
+    return _sha256(payload.replace(b"\r\n", b"\n"))
+
+
 def _registry_sha256(payload: bytes, pinned: object) -> str:
     """Hash the registry; ignore CRLF only if that yields the pinned hash.
 
     Git for Windows checks the file out with CRLF. A raw line break cannot occur
     inside a JSON string, so the conversion never changes the parsed content.
     """
-    unix = _sha256(payload.replace(b"\r\n", b"\n"))
+    unix = lf_normalized_sha256(payload)
     return unix if unix == pinned else _sha256(payload)
 
 
@@ -146,12 +154,17 @@ def _normalized_repository(value: str) -> str:
     return normalized.casefold()
 
 
-def _recipe_file(recipe_root: Path, relative: str, label: str) -> Path:
+def _recipe_relative_path(relative: str, label: str) -> PurePosixPath:
     if "\\" in relative:
         raise ResolveError(f"{label} must use portable forward slashes")
     pure = PurePosixPath(relative)
     if pure.is_absolute() or not pure.parts or any(part in {"", ".", ".."} for part in pure.parts):
         raise ResolveError(f"{label} must be a safe relative recipe path")
+    return pure
+
+
+def _recipe_file(recipe_root: Path, relative: str, label: str) -> Path:
+    pure = _recipe_relative_path(relative, label)
     try:
         root = recipe_root.resolve(strict=True)
         candidate = (root / Path(*pure.parts)).resolve(strict=True)
@@ -188,12 +201,19 @@ def _load_contract(path: Path) -> dict[str, Any]:
         )
 
     recipe = _object(contract.get("recipe"), "source-pin recipe")
-    _exact_keys(
-        recipe,
-        {"repository", "commit", "component_bindings", "skills_crosswalk"},
-        "source-pin recipe",
-    )
-    _string(recipe.get("repository"), "recipe repository")
+    repository = _string(recipe.get("repository"), "recipe repository")
+    if _normalized_repository(repository) == "https://github.com/open201miles/201miles-bundles":
+        catalog = recipe.get("modules_catalog")
+        if not isinstance(catalog, dict) or "sha256" not in catalog:
+            raise ResolveError("Im Quellenvertrag für marker fehlt der Modulkatalog-Pin (modules_catalog.sha256).")
+    expected_recipe_keys = {"repository", "commit", "component_bindings", "skills_crosswalk"}
+    if "modules_catalog" in recipe:
+        expected_recipe_keys.add("modules_catalog")
+        catalog = _object(recipe["modules_catalog"], "recipe modules_catalog")
+        _exact_keys(catalog, {"path", "sha256"}, "recipe modules_catalog")
+        _recipe_relative_path(_string(catalog.get("path"), "modules_catalog path"), "modules_catalog path")
+        _sha256_pin(catalog.get("sha256"), "modules_catalog sha256")
+    _exact_keys(recipe, expected_recipe_keys, "source-pin recipe")
     _git_commit(recipe.get("commit"), "recipe commit")
     bindings = _object(recipe.get("component_bindings"), "recipe component_bindings")
     _exact_keys(bindings, {"path", "content_hash"}, "recipe component_bindings")
@@ -219,6 +239,8 @@ def verify_source_pins(
     source_pins_path: Path,
     bundles_root: Path,
     skills_registry_path: Path,
+    *,
+    catalog_bytes: bytes | None = None,
 ) -> SourcePinVerification:
     """Verify all pinned source inputs and return a compact receipt.
 
@@ -226,12 +248,28 @@ def verify_source_pins(
     commit and origin declared by the contract, and be clean.  The provider
     binding and crosswalk are then checked inside that checkout, while the
     caller-supplied Skills Registry is checked by SHA-256; only CRLF line ends
-    from a Windows checkout are tolerated.
+    from a Windows checkout are tolerated. If the contract pins a module
+    catalog, verify the caller's captured bytes before it parses them.
     """
 
     contract = _load_contract(source_pins_path)
     recipe_pin = contract["recipe"]
     registry_pin = contract["skills_registry"]
+    catalog_pin = recipe_pin.get("modules_catalog")
+    if catalog_pin is not None:
+        if catalog_bytes is None:
+            raise ResolveError(
+                f"Modulkatalog für SHA-256 {catalog_pin['sha256']} fehlt. "
+                f"Verwende mit --modules-catalog die Datei {catalog_pin['path']} "
+                f"aus Rezept-Commit {recipe_pin['commit']}."
+            )
+        observed_catalog_sha = lf_normalized_sha256(catalog_bytes)
+        if observed_catalog_sha != catalog_pin["sha256"]:
+            raise ResolveError(
+                f"SHA-256 des Modulkatalogs weicht ab (erwartet {catalog_pin['sha256']}, "
+                f"tatsächlich {observed_catalog_sha}). Verwende mit --modules-catalog die Datei "
+                f"{catalog_pin['path']} aus Rezept-Commit {recipe_pin['commit']}."
+            )
 
     try:
         recipe_root = bundles_root.resolve(strict=True)
@@ -361,7 +399,25 @@ def verify_source_pins(
             "sha256": registry_pin["sha256"],
         },
     }
+    if catalog_pin is not None:
+        receipt["recipe"]["modules_catalog"] = dict(catalog_pin)
     return SourcePinVerification(receipt=receipt, skills_registry=verified_registry)
+
+
+def _committed_catalog_bytes(repo: Path, commit: str, path: str) -> bytes:
+    """Read the Git blob directly, preserving all bytes including the final newline."""
+    spec = f"{commit}:{path}"
+    try:
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "cat-file", "blob", spec],
+            cwd=repo, capture_output=True, check=True,
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+        )
+        parse_catalog(result.stdout)
+    except (OSError, subprocess.CalledProcessError, CatalogHandoffError) as exc:
+        raise ResolveError(f"Modulkatalog {spec} konnte nicht aus dem Rezept-Commit gelesen werden: {exc}") from exc
+    return result.stdout
+
 
 def repin_source_pins(
     source_pins_path: Path,
@@ -371,6 +427,8 @@ def repin_source_pins(
     write: bool = False,
 ) -> dict[str, Any]:
     """Re-pin the contract to the current clean recipe checkout and registry bytes.
+
+    An optional module catalog pin follows the declared path in the new commit.
 
     Check-only by default: the report says what would change.  With ``write`` the
     contract is rewritten atomically and immediately re-verified with
@@ -440,6 +498,11 @@ def repin_source_pins(
     updated["recipe"]["component_bindings"]["content_hash"] = declared_binding_hash
     updated["recipe"]["skills_crosswalk"]["sha256"] = crosswalk_sha
     updated["skills_registry"] = {"uri": registry_uri, "sha256": registry_sha}
+    catalog_bytes = None
+    if "modules_catalog" in recipe_pin:
+        catalog_path = recipe_pin["modules_catalog"]["path"]
+        catalog_bytes = _committed_catalog_bytes(recipe_root, commit, catalog_path)
+        updated["recipe"]["modules_catalog"]["sha256"] = lf_normalized_sha256(catalog_bytes)
     updated["content_hash"] = canonical_hash(updated)
     changed = updated != contract
 
@@ -462,12 +525,15 @@ def repin_source_pins(
         },
         "written": False,
     }
+    if catalog_bytes is not None:
+        report["previous"]["modules_catalog"] = dict(recipe_pin["modules_catalog"])
+        report["current"]["modules_catalog"] = dict(updated["recipe"]["modules_catalog"])
     if changed and write:
         payload = (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         tmp = source_pins_path.with_name(source_pins_path.name + ".tmp")
         tmp.write_bytes(payload)
         os.replace(tmp, source_pins_path)
-        verify_source_pins(source_pins_path, bundles_root, skills_registry_path)
+        verify_source_pins(source_pins_path, bundles_root, skills_registry_path, catalog_bytes=catalog_bytes)
         report["written"] = True
     return report
 

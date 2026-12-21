@@ -213,9 +213,141 @@ def _invoke_json(fixture, capsys, action="install", *, apply=False, module_id="f
     return code, json.loads(captured.out)
 
 
+def _pin_catalog(fixture) -> str:
+    catalog = Path(fixture["catalog"])
+    original = catalog.read_bytes() + b"\n"
+    expected = hashlib.sha256(original).hexdigest()
+    catalog.write_bytes(original.replace(b"\n", b"\r\n"))
+    path = Path(fixture["source_pins"])
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    contract["recipe"]["modules_catalog"] = {"path": "marker/modules.catalog.json", "sha256": expected}
+    contract["content_hash"] = canonical_hash(contract)
+    path.write_text(json.dumps(contract), encoding="utf-8")
+    return expected
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+def test_public_contract_requires_catalog_pin(fixture, capsys, monkeypatch, command):
+    path = Path(fixture["source_pins"])
+    contract = json.loads(path.read_text(encoding="utf-8"))
+    repository = "git@github.com:open201miles/201miles-bundles.git"
+    _git(fixture["recipe"], "remote", "set-url", "origin", repository)
+    contract["recipe"]["repository"] = repository
+    contract["content_hash"] = canonical_hash(contract)
+    path.write_text(json.dumps(contract), encoding="utf-8")
+
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert "Im Quellenvertrag für marker fehlt der Modulkatalog-Pin (modules_catalog.sha256)." in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+def test_unreadable_catalog_reports_path_and_reason(fixture, capsys, monkeypatch, command):
+    catalog = Path(fixture["catalog"])
+    open_path = Path.open
+
+    def deny_catalog(path, *args, **kwargs):
+        if path == catalog:
+            raise PermissionError("Zugriff verweigert")
+        return open_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_catalog)
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    elif command == "plan":
+        # The plan transaction normally runs in a child process.
+        code = ocean_dev_main([*_composition_args(fixture), "--json"])
+        message = capsys.readouterr().err
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        code = ocean.main(["up", *_composition_args(fixture), "--apply", "--json"])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert f"Modulkatalog {catalog} konnte nicht gelesen werden: Zugriff verweigert" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
+def test_changed_pinned_catalog_is_rejected(fixture, capsys, monkeypatch, command):
+    expected = _pin_catalog(fixture)
+    catalog = Path(fixture["catalog"])
+    modified = catalog.read_bytes() + b" "
+    catalog.write_bytes(modified)
+    actual = hashlib.sha256(modified.replace(b"\r\n", b"\n")).hexdigest()
+    if command in {"install", "remove"}:
+        code, report = _invoke_json(fixture, capsys, command)
+        message = report["message"]
+    else:
+        monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+        options = ["--apply"] if command == "up" else []
+        code = ocean.main([command, *_composition_args(fixture), "--json", *options])
+        message = capsys.readouterr().err
+    assert code == 3
+    assert "SHA-256 des Modulkatalogs weicht ab" in message
+    assert f"erwartet {expected}" in message
+    assert f"tatsächlich {actual}" in message
+    assert "Verwende mit --modules-catalog" in message
+    assert list(Path(fixture["workspace"]).iterdir()) == []
+
+
+@pytest.mark.parametrize("command", ["plan", "install"])
+def test_resolution_and_fetch_use_the_verified_catalog_snapshot(fixture, capsys, monkeypatch, command):
+    _pin_catalog(fixture)
+    catalog = Path(fixture["catalog"])
+    if command == "plan":
+        from tools import ocean_dev as consumer
+    else:
+        consumer = module_cli
+    verify = consumer.verify_source_pins
+
+    def replace_after_verification(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        catalog.write_bytes(b'{"modules": []}')
+        return result
+
+    monkeypatch.setattr(consumer, "verify_source_pins", replace_after_verification)
+    if command == "plan":
+        assert ocean_dev_main([*_composition_args(fixture), "--json"]) == 0
+        outcome = json.loads(capsys.readouterr().out)["fetch"][0]
+        assert outcome["action"] == "planned"
+        assert outcome["detail"]["sha"] == fixture["module_pin"]
+    else:
+        code, report = _invoke_json(fixture, capsys, apply=True)
+        assert code == 0
+        assert report["result"] == "installed"
+        assert report["pin"]["value"] == fixture["module_pin"]
+
+
 @pytest.mark.parametrize("fixture", [True], indirect=True)
-def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, capsys, monkeypatch):
-    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+@pytest.mark.parametrize("pinned", [False, True])
+def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, capsys, monkeypatch, pinned):
+    if pinned:
+        _pin_catalog(fixture)
+    else:
+        path = Path(fixture["source_pins"])
+        contract = json.loads(path.read_text(encoding="utf-8"))
+        full_dev_path = REPO_ROOT / "architecture" / "ocean-full-dev.source-pins.v1.json"
+        full_dev = json.loads(full_dev_path.read_text(encoding="utf-8"))
+        assert "modules_catalog" not in full_dev["recipe"]
+        contract["id"] = full_dev["id"]
+        contract["recipe"]["repository"] = full_dev["recipe"]["repository"]
+        _git(fixture["recipe"], "remote", "set-url", "origin", contract["recipe"]["repository"])
+        contract["content_hash"] = canonical_hash(contract)
+        path.write_text(json.dumps(contract), encoding="utf-8")
+    warning = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
+    for action, apply in (("install", True), ("remove", False)):
+        code, _ = _invoke(fixture, action, apply=apply)
+        assert code == 0
+        assert capsys.readouterr().err.count(warning) == int(not pinned)
     workspace = fixture["workspace"]
     installed = workspace / "modules" / "fixture-module"
     log_path = workspace / "ocean-dev.activation-log.json"
@@ -229,12 +361,25 @@ def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, 
     })
     args = _composition_args(fixture)
     assert ocean.main(["plan", *args, "--json"]) == 0
-    preview = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    assert warning not in captured.err
+    preview = json.loads(captured.out)
     assert preview["readiness"]["full_composition"]
     assert not log_path.exists()
 
+    if pinned:
+        run_transaction = lifecycle.run_transaction
+        catalog = Path(fixture["catalog"])
+
+        def replace_after_capture(**kwargs):
+            catalog.write_bytes(b'{"modules": []}')
+            return run_transaction(**kwargs)
+
+        monkeypatch.setattr(lifecycle, "run_transaction", replace_after_capture)
     assert ocean.main(["up", *args, "--apply", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["readiness"]["full_composition"]
+    captured = capsys.readouterr()
+    assert captured.err.count(warning) == int(not pinned)
+    assert json.loads(captured.out)["readiness"]["full_composition"]
     state = json.loads((workspace / lifecycle.INSTALL_STATE).read_text(encoding="utf-8"))
     for plan in (preview, state["plan"]):
         transaction = plan["transaction"]

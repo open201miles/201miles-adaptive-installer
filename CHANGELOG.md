@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-19
 
+- `ocean plan`, `up` and `module install|remove` require a catalog digest in the public `marker` source contract, verify it before using the catalog, and report the catalog path and reason when reading fails.
+
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
 
 ### Changed: the `marker` recipe brings notes, roles, schedules and working agents

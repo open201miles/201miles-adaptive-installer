@@ -216,10 +216,15 @@ def test_marker_quickstart_names_the_pinned_sources():
     """The public quickstart must keep matching the contract it tells people to use."""
     contract = _load_contract(REPO_ROOT / "architecture" / "marker.source-pins.v1.json")
     assert contract["recipe"]["repository"] == "https://github.com/open201miles/201miles-bundles"
+    catalog_path = contract["recipe"]["modules_catalog"]["path"]
+    assert catalog_path == "marker/modules.catalog.json"
     skills_commit = contract["skills_registry"]["uri"].split("@")[1].split("/")[0]
     for name in ("README.md", "README_de.md"):
         text = (REPO_ROOT / name).read_text(encoding="utf-8")
-        for expected in (contract["recipe"]["commit"], skills_commit, "architecture/marker.source-pins.v1.json"):
+        for expected in (
+            contract["recipe"]["commit"], skills_commit, f"--modules-catalog ../bundles/{catalog_path}",
+            "architecture/marker.source-pins.v1.json",
+        ):
             assert expected in text, f"{name} does not name {expected}"
 
 
@@ -321,6 +326,42 @@ def test_repin_write_rewrites_the_contract_and_the_gate_accepts_it(tmp_path: Pat
     assert verification.receipt["status"] == "verified"
     again = repin_source_pins(contract_path, fixture["recipe"], fixture["registry"])
     assert again["status"] == "unchanged"
+
+
+def test_repin_reads_catalog_from_the_new_recipe_commit(tmp_path: Path):
+    fixture = _fixture(tmp_path)
+    recipe = fixture["recipe"]
+    contract = fixture["contract"]
+    path = fixture["contract_path"]
+    catalog = recipe / "marker" / "modules.catalog.json"
+    catalog.parent.mkdir()
+    original = b'{"modules": []}\n'
+    catalog.write_bytes(original)
+    _git(recipe, "add", ".")
+    _git(recipe, "commit", "-m", "add catalog")
+    contract["recipe"]["commit"] = _git(recipe, "rev-parse", "HEAD")
+    contract["recipe"]["modules_catalog"] = {
+        "path": "marker/modules.catalog.json", "sha256": _sha256(original),
+    }
+    _rewrite_contract(fixture)
+
+    updated = b'{"modules": [{"id": "new-module"}]}\n\n'
+    catalog.write_bytes(updated)
+    new_commit = _advance_fixture(fixture)
+    # A clean status can hide working-tree edits. Re-pin must hash the commit blob.
+    _git(recipe, "update-index", "--skip-worktree", "marker/modules.catalog.json")
+    catalog.write_bytes(b'{"modules": [{"id": "working-tree-only"}]}\n')
+    expected = {"path": "marker/modules.catalog.json", "sha256": _sha256(updated)}
+    report = repin_source_pins(path, recipe, fixture["registry"], write=True)
+
+    assert report["previous"]["modules_catalog"]["sha256"] == _sha256(original)
+    assert report["current"]["recipe_commit"] == new_commit
+    assert report["current"]["modules_catalog"] == expected
+    assert _load_contract(path)["recipe"]["modules_catalog"] == expected
+    verification = verify_source_pins(
+        path, recipe, fixture["registry"], catalog_bytes=updated.replace(b"\n", b"\r\n"),
+    )
+    assert verification.receipt["recipe"]["modules_catalog"] == expected
 
 
 def test_repin_refuses_a_dirty_recipe_and_registry_bytes_that_disagree_with_the_binding(tmp_path: Path):

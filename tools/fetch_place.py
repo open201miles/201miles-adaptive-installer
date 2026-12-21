@@ -589,16 +589,17 @@ def _place_resolved_module(comp: Any, dest_root: Path, *, apply: bool) -> FetchO
 
 
 def plan_and_fetch(
-    components: list[Any], catalog_path: Path, workspace: Path, *, apply: bool,
+    components: list[Any], catalog_path: Path | dict[str, Any], workspace: Path, *, apply: bool,
 ) -> list[FetchOutcome]:
     """For every kind == "module" ResolvedComponent: decide + (if apply) do.
-    Reads the catalog itself only to resolve the pin (see
-    resolve_pin_for_module) -- membership/presence was already decided by
-    resolve_bundles.resolve_module() and is trusted here via component.status
-    and component.detail, not re-derived."""
-    catalog: dict[str, Any] = {}
-    if catalog_path.is_file():
-        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    Use a captured catalog when provided, or load the path for legacy callers.
+    Membership and presence come from resolve_bundles.resolve_module(); the
+    catalog supplies the source and commit pin for Fetch/Place.
+    """
+    if isinstance(catalog_path, dict):
+        catalog = catalog_path
+    else:
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else {}
     modules_by_id = {m["id"]: m for m in catalog.get("modules", [])}
 
     outcomes: list[FetchOutcome] = []

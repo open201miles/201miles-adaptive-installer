@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.bach_catalog_handoff import parse_catalog
 from tools.fetch_place import (
     FetchError,
     _run_git_workspace_proof,
@@ -39,10 +40,9 @@ from tools.resolve_bundles import (
     ResolvedComponent,
     load_component_bindings,
     load_system_manifest,
-    read_json,
     resolve_module,
 )
-from tools.source_pins import DEFAULT_SOURCE_PINS, verify_source_pins
+from tools.source_pins import DEFAULT_SOURCE_PINS, UNPINNED_CATALOG_WARNING, verify_source_pins
 
 
 CLI_SCHEMA = "ellmos.open-ocean.module-command.v1"
@@ -532,28 +532,29 @@ def _assert_start_lock_path(workspace: Path) -> None:
         )
 
 
-def _catalog_entry(modules_catalog: Path, module_id: str) -> dict[str, Any]:
-    if not _safe_catalog_id(module_id):
-        raise ModuleCommandError("Ungültige Katalog-ID.", exit_code=2)
-    try:
-        catalog = read_json(modules_catalog)
-    except Exception as exc:
-        raise ModuleCommandError(f"Modulkatalog ist nicht lesbar: {exc}", exit_code=3) from exc
-    rows = catalog.get("modules")
-    if not isinstance(rows, list):
-        raise ModuleCommandError("Modulkatalog enthält keine Modulliste.", exit_code=3)
-    matches = [row for row in rows if isinstance(row, dict) and row.get("id") == module_id]
+def _catalog_entry(catalog: dict[str, Any], module_id: str) -> dict[str, Any]:
+    matches = [row for row in catalog["modules"] if isinstance(row, dict) and row.get("id") == module_id]
     if len(matches) != 1:
         raise ModuleCommandError(f"Katalog-ID ist nicht eindeutig im Modulkatalog: {module_id}",
                                  exit_code=2)
     return matches[0]
 
 
-def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
-    entry = _catalog_entry(args.modules_catalog, module_id)
+def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], ResolvedComponent, str, str]:
+    try:
+        catalog_bytes = args.modules_catalog.read_bytes()
+    except OSError as exc:
+        raise ModuleCommandError(
+            f"Modulkatalog {args.modules_catalog} konnte nicht gelesen werden: {exc}", exit_code=3,
+        ) from exc
     try:
         load_system_manifest(args.system_manifest)
-        source_verification = verify_source_pins(args.source_pins, args.bundles_root, args.skills_registry)
+        source_verification = verify_source_pins(
+            args.source_pins, args.bundles_root, args.skills_registry, catalog_bytes=catalog_bytes,
+        )
+        if "modules_catalog" not in source_verification.receipt["recipe"]:
+            print(UNPINNED_CATALOG_WARNING, file=sys.stderr)
+        catalog = parse_catalog(catalog_bytes)
         bindings = load_component_bindings(args.component_bindings)
     except Exception as exc:
         raise ModuleCommandError(f"Quellen oder Pins sind ungültig: {exc}", exit_code=3) from exc
@@ -562,8 +563,9 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str,
         raise ModuleCommandError("Component-Bindings stimmen nicht mit dem geprüften Source-Pin überein.",
                                  exit_code=3)
 
+    entry = _catalog_entry(catalog, module_id)
     component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-    resolve_module(component, args.modules_catalog, bindings)
+    resolve_module(component, args.modules_catalog, bindings, catalog=catalog)
     if component.detail.get("catalog_id") != module_id:
         reason = component.detail.get("reason", "Modul ist nicht aufgelöst.")
         raise ModuleCommandError(f"Modul kann nicht aufgelöst werden: {reason}", exit_code=3)
@@ -589,7 +591,7 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], str, str,
         raise ModuleCommandError("Modul besitzt keinen gültigen vollständigen Commit-Pin.", exit_code=3)
     if not isinstance(repository, str) or not repository.strip():
         raise ModuleCommandError("Modul besitzt keine geprüfte Git-Quelle.", exit_code=3)
-    return entry, pin, repository, bindings
+    return catalog, component, pin, repository
 
 
 def _env_required(module_path: Path, workspace: Path) -> bool:
@@ -657,6 +659,8 @@ def _resolve_preview(
     receipt_path: Path,
     pin: str,
     repository: str,
+    catalog: dict[str, Any],
+    component: ResolvedComponent,
 ) -> tuple[dict[str, Any], int]:
     if target.exists() or target.is_symlink():
         try:
@@ -679,9 +683,7 @@ def _resolve_preview(
         return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="noop",
                        message="Zielverzeichnis ist nicht vorhanden."), 0
 
-    component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-    resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
-    outcomes = plan_and_fetch([component], args.modules_catalog, args.workspace, apply=False)
+    outcomes = plan_and_fetch([component], catalog, args.workspace, apply=False)
     outcome = outcomes[0] if outcomes else None
     if outcome is None or outcome.action != "planned":
         detail = outcome.detail if outcome is not None else {}
@@ -701,6 +703,8 @@ def _install_apply(
     receipt_path: Path,
     pin: str,
     repository: str,
+    catalog: dict[str, Any],
+    component: ResolvedComponent,
 ) -> tuple[dict[str, Any], int]:
     workspace = args.workspace
     modules_root = workspace / "modules"
@@ -736,10 +740,8 @@ def _install_apply(
     promoted = False
     preserve_staging = False
     try:
-        component = ResolvedComponent(ref=f"module:{module_id}", kind="module", requirement="optional")
-        resolve_module(component, args.modules_catalog, load_component_bindings(args.component_bindings))
         _check_workspace_locks(workspace)
-        outcomes = plan_and_fetch([component], args.modules_catalog, stage_root, apply=True)
+        outcomes = plan_and_fetch([component], catalog, stage_root, apply=True)
         outcome = outcomes[0] if outcomes else None
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
@@ -1007,6 +1009,8 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
     receipt_path: Path | None = None
     pin: str | None = None
     repository: str | None = None
+    catalog: dict[str, Any] | None = None
+    component: ResolvedComponent | None = None
     try:
         if action not in {"install", "remove"}:
             raise ModuleCommandError("Aktion muss install oder remove sein.", exit_code=2)
@@ -1021,7 +1025,7 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
         receipt_path = workspace / RECEIPT_DIRNAME / f"{safe_target_id}.json"
 
         def prepare() -> dict[str, Any] | None:
-            nonlocal pin, repository
+            nonlocal pin, repository, catalog, component
             _assert_resolved_workspace(workspace)
             _check_workspace_locks(workspace)
             modules_root = workspace / "modules"
@@ -1032,13 +1036,14 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
                 if target.is_symlink():
                     raise ModuleCommandError("Modulziel ist ein Symlink oder Reparse-Point.", exit_code=7)
                 _unredirected_directory(target)
-            _entry, pin, repository, _bindings = _verify_inputs(args, module_id)
+            catalog, component, pin, repository = _verify_inputs(args, module_id)
             _check_workspace_locks(workspace)
             return _read_receipt(receipt_path, module_id, f"modules/{module_id}")
 
         def run_prepared(receipt: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
             assert target is not None and receipt_path is not None and workspace is not None
             assert pin is not None and repository is not None
+            assert catalog is not None and component is not None
             if receipt is not None and receipt.get("result") == "removing":
                 return _report(
                     module_id,
@@ -1075,11 +1080,13 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
             if not (target.exists() or target.is_symlink()):
                 _unredirected_directory(workspace / "modules", allow_missing=True)
             if not args.apply:
-                report, code = _resolve_preview(args, module_id, action, target, receipt_path, pin, repository)
+                report, code = _resolve_preview(
+                    args, module_id, action, target, receipt_path, pin, repository, catalog, component,
+                )
                 _check_workspace_locks(workspace)
                 _check_start_lock_readonly(workspace)
                 return report, code
-            return _install_apply(args, module_id, target, receipt_path, pin, repository)
+            return _install_apply(args, module_id, target, receipt_path, pin, repository, catalog, component)
 
         if args.apply:
             # The lifecycle lock is held from the first workspace check through
