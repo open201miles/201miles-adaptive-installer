@@ -549,6 +549,7 @@ def _verify_inputs(args: Any, module_id: str) -> tuple[dict[str, Any], ResolvedC
         load_system_manifest(args.system_manifest)
         source_verification = verify_source_pins(
             args.source_pins, args.bundles_root, args.skills_registry, catalog_bytes=catalog_bytes,
+            catalog_path=args.modules_catalog,
         )
         if "modules_catalog" not in source_verification.receipt["recipe"]:
             print(UNPINNED_CATALOG_WARNING, file=sys.stderr)

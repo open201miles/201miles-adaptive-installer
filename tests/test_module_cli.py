@@ -334,7 +334,7 @@ def test_changed_pinned_catalog_is_rejected(fixture, capsys, monkeypatch, comman
         code = ocean.main([command, *_composition_args(fixture), "--json", *options])
         message = capsys.readouterr().err
     assert code == 3
-    assert "SHA-256 des Modulkatalogs weicht ab" in message
+    assert f"SHA-256 des Modulkatalogs weicht ab ({catalog})" in message
     assert f"erwartet {expected}" in message
     assert f"tatsächlich {actual}" in message
     assert "Verwende mit --modules-catalog" in message

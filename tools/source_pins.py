@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 try:  # Script execution adds tools/ directly; package imports use tools.*.
     from bach_catalog_handoff import CatalogHandoffError, parse_catalog
@@ -38,6 +39,9 @@ _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _PINNED_REPO_URI_RE = re.compile(
     r"^repo://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}/[^\\]+$"
 )
+_DEFAULT_REPOSITORY_PORTS = {"https": 443, "http": 80, "ssh": 22, "git": 9418}
+_SCP_REPOSITORY_RE = re.compile(r"((?:[^@/:]+@)?(?:\[[^\]]+\]|[^@/:]+)):(.+)")
+_PUBLIC_RECIPE_KEY = ("github.com", "open201miles", "201miles-bundles")
 
 
 def _canonical_skills_registry_uri(uri: str) -> str:
@@ -147,17 +151,40 @@ def _git(repo: Path, *args: str) -> str:
     return proc.stdout.strip()
 
 
-def _normalized_repository(value: str) -> str:
-    normalized = value.strip().replace("\\", "/").rstrip("/").casefold()
-    if normalized.startswith("git@github.com:"):
-        normalized = "https://github.com/" + normalized.removeprefix("git@github.com:")
-    elif normalized.startswith("ssh://git@github.com/"):
-        normalized = "https://github.com/" + normalized.removeprefix("ssh://git@github.com/")
-    return normalized.removesuffix(".git")
+def _normalized_repository(value: str) -> tuple[str, str, str] | None:
+    """Return a transport-independent host, namespace, and repository key."""
+    value = value.strip()
+    scp = _SCP_REPOSITORY_RE.fullmatch(value) if "://" not in value else None
+    if scp:
+        authority, path = scp.groups()
+        value = f"ssh://{authority}/{path.removeprefix('/')}"
+    if any(ord(char) < 33 or char in "\\?#" for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        scheme, host, port = url.scheme.lower(), url.hostname, url.port
+    except ValueError:
+        return None
+    if host is None or scheme not in _DEFAULT_REPOSITORY_PORTS:
+        return None
+    host = host.lower()
+    parts = url.path.removeprefix("/").rstrip("/").split("/")
+    if not scp:
+        parts = [unquote(part) for part in parts]
+    if host == "github.com":
+        if len(parts) != 2 or any(not re.fullmatch(r"[a-zA-Z0-9_.-]+", part) for part in parts):
+            return None
+        parts = [part.lower() for part in parts]
+    parts[-1] = parts[-1].removesuffix(".git")
+    if any(part in {"", ".", ".."} or "/" in part or "\\" in part for part in parts):
+        return None
+    if port is not None and port != _DEFAULT_REPOSITORY_PORTS[scheme]:
+        host = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return host, "/".join(parts[:-1]), parts[-1]
 
 
 def _is_public_recipe(repository: str) -> bool:
-    return _normalized_repository(repository) == "https://github.com/open201miles/201miles-bundles"
+    return _normalized_repository(repository) == _PUBLIC_RECIPE_KEY
 
 
 def _recipe_relative_path(relative: str, label: str) -> PurePosixPath:
@@ -208,6 +235,8 @@ def _load_contract(path: Path) -> dict[str, Any]:
 
     recipe = _object(contract.get("recipe"), "source-pin recipe")
     repository = _string(recipe.get("repository"), "recipe repository")
+    if _normalized_repository(repository) is None:
+        raise ResolveError(f"invalid recipe repository URL: {repository!r}")
     if _is_public_recipe(repository):
         catalog = recipe.get("modules_catalog")
         if not isinstance(catalog, dict) or "sha256" not in catalog:
@@ -280,8 +309,9 @@ def verify_source_pins(
             )
         observed_catalog_sha = lf_normalized_sha256(catalog_bytes)
         if observed_catalog_sha != catalog_pin["sha256"]:
+            selected_catalog = f" ({catalog_path})" if catalog_path is not None else ""
             raise ResolveError(
-                f"SHA-256 des Modulkatalogs weicht ab (erwartet {catalog_pin['sha256']}, "
+                f"SHA-256 des Modulkatalogs weicht ab{selected_catalog} (erwartet {catalog_pin['sha256']}, "
                 f"tatsächlich {observed_catalog_sha}). Verwende mit --modules-catalog die Datei "
                 f"{catalog_pin['path']} aus Rezept-Commit {recipe_pin['commit']}."
             )
