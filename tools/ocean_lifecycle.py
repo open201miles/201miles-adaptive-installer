@@ -2232,6 +2232,14 @@ def _start_runtime_launch_locked(
     )
 
 
+def workspace_checkout_diagnostics(transaction: dict[str, Any]) -> list[str]:
+    return [
+        f"{item['ref']} — {item['detail']['reason']}"
+        for item in transaction.get("fetch", [])
+        if item.get("action") == "skipped-present-in-workspace" and (item.get("detail") or {}).get("reason")
+    ]
+
+
 def _assert_composition_complete(plan: dict[str, Any], workspace: Path) -> None:
     """Fail before starting a runtime whose required components are missing.
 
@@ -2250,9 +2258,12 @@ def _assert_composition_complete(plan: dict[str, Any], workspace: Path) -> None:
     missing = list(readiness.get("required_components_missing") or [])
     if not missing:
         return
+    diagnostics = workspace_checkout_diagnostics(plan.get("transaction") or {})
+    detail = "\n" + "\n".join(diagnostics) + "\n" if diagnostics else ""
     raise LifecycleError(
         "Komposition unvollständig -- Laufzeit wurde NICHT gestartet. "
         f"Nicht aufgelöste Pflichtkomponenten ({len(missing)}): {', '.join(missing)}. "
+        f"{detail}"
         f"Installationsstand und Bericht liegen in {workspace / INSTALL_STATE}; "
         "nach dem Beheben startet 'ocean start --workspace <dir>' die Laufzeit."
     )
