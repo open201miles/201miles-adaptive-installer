@@ -690,6 +690,28 @@ def test_preview_is_read_only_and_returns_stable_json(fixture, capsys):
     assert not Path(report["receipt_path"]).exists()
 
 
+def test_malformed_unrelated_catalog_rows_do_not_block_a_valid_module(fixture, capsys):
+    catalog_path = Path(fixture["catalog"])
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"] = [
+        "broken", {}, {"id": 7}, {"resolved_source": 42}, {"id": "other", "resolved_source": 42}, *catalog["modules"],
+    ]
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    for action, result in (("install", "installed"), ("remove", "removed")):
+        code, report = _invoke_json(fixture, capsys, action, apply=True)
+        assert (code, report["result"]) == (0, result)
+
+
+def test_invalid_resolved_source_of_the_requested_module_is_reported(fixture, capsys):
+    catalog_path = Path(fixture["catalog"])
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    catalog["modules"][0]["resolved_source"] = 42
+    catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+    code, report = _invoke_json(fixture, capsys)
+    assert code == 3
+    assert "resolved_source" in report["message"] and str(catalog_path) in report["message"]
+
+
 def test_apply_installs_pinned_module_and_writes_receipt(fixture, capsys):
     pin = fixture["module_pin"]
     preview_code, preview = _invoke_json(fixture, capsys, expect_commit=pin)

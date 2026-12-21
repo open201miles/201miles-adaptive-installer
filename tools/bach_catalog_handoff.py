@@ -66,14 +66,6 @@ def parse_catalog(raw: bytes, path: Path | str) -> dict[str, Any]:
         ) from exc
     if not isinstance(data, dict) or not isinstance(data.get("modules"), list):
         raise CatalogHandoffError(f"Modulkatalog {path} enthält keine Liste im Feld modules.")
-    for entry in data["modules"]:
-        if not isinstance(entry, dict):
-            continue
-        source = entry.get("resolved_source")
-        if source is None or source == "":
-            continue
-        if not isinstance(source, str):
-            raise CatalogHandoffError(f"Modulkatalog {path} enthält einen ungültigen Pfadwert in resolved_source.")
     return data
 
 
