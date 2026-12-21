@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1427,6 +1429,25 @@ def test_invalid_expected_commit_is_rejected_by_parser(action, value, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["result"] == "failed"
     assert "--expect-commit" in report["message"]
+
+
+def test_start_lock_waits_out_a_short_probe(tmp_path):
+    held = threading.Event()
+
+    def probe():
+        with module_cli._start_lock(tmp_path):
+            held.set()
+            time.sleep(0.1)
+
+    holder = threading.Thread(target=probe)
+    holder.start()
+    assert held.wait(5)
+    with module_cli._start_lock(tmp_path):
+        pass
+    holder.join()
+    with module_cli._start_lock(tmp_path), pytest.raises(module_cli.LifecycleError):
+        with module_cli._start_lock(tmp_path):
+            pass
 
 
 def test_module_list_runs_no_fsmonitor_program(fixture, capsys, monkeypatch):

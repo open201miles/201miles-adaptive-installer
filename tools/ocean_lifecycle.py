@@ -1986,19 +1986,24 @@ def _start_lock(workspace: Path):
     handle = (workspace / START_LOCK).open("a+b")
     try:
         handle.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
+        for attempt in range(10):  # `module list` and install previews probe this lock for an instant
+            try:
+                if os.name == "nt":
+                    import msvcrt
 
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise LifecycleError(
-                "In dieser Sandbox läuft bereits ein mile201-Start oder ein Update; kein zweiter Prozess wird gestartet."
-            ) from exc
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if attempt == 9:
+                    raise LifecycleError(
+                        "In dieser Sandbox läuft bereits ein mile201-Start oder ein Update; "
+                        "kein zweiter Prozess wird gestartet."
+                    ) from exc
+                time.sleep(0.05)
         yield
     finally:
         try:
