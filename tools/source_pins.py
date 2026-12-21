@@ -22,10 +22,10 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
 try:  # Script execution adds tools/ directly; package imports use tools.*.
-    from bach_catalog_handoff import UNPINNED_CATALOG_WARNING, CatalogHandoffError, parse_catalog
+    from bach_catalog_handoff import CatalogHandoffError, parse_catalog
     from resolve_bundles import canonical_hash
 except ModuleNotFoundError:  # pragma: no cover - exercised by the package path
-    from tools.bach_catalog_handoff import UNPINNED_CATALOG_WARNING, CatalogHandoffError, parse_catalog
+    from tools.bach_catalog_handoff import CatalogHandoffError, parse_catalog
     from tools.resolve_bundles import canonical_hash
 
 

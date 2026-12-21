@@ -4,6 +4,8 @@
 
 - `ocean plan`, `up` und `module install|remove` gleichen den öffentlichen Quellenvertrag für `marker` mit der mitgelieferten Fassung ab und prüfen den SHA-256-Pin vor der Verwendung des Modulkatalogs. Bei fehlenden, nicht regulären oder unlesbaren Katalogdateien nennen sie den ausgewählten Pfad und den Grund auf Deutsch.
 
+- `ocean module install` und `remove` prüfen `--expect-commit` in der Vorschau und bei der Ausführung unter der Schreibsperre. Bei einem abweichenden Commit bricht der Vorgang mit Exit-Code 10 vor jeder Moduländerung ab.
+
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.
 
 ### Geändert: Das Rezept `marker` bringt Notizen, Rollen, Zeitpläne und arbeitende Agenten

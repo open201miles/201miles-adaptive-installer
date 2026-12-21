@@ -64,7 +64,12 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from bach_catalog_handoff import CatalogHandoffError, parse_catalog, read_catalog_bytes  # noqa: E402
+from bach_catalog_handoff import (  # noqa: E402
+    UNPINNED_CATALOG_WARNING,
+    CatalogHandoffError,
+    parse_catalog,
+    read_catalog_bytes,
+)
 from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
@@ -109,7 +114,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
-from source_pins import UNPINNED_CATALOG_WARNING, SourcePinError, verify_source_pins  # noqa: E402
+from source_pins import SourcePinError, verify_source_pins  # noqa: E402
 
 DEFAULT_WORKSPACE = Path.home() / "ocean-dev"
 
