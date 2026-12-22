@@ -15,6 +15,7 @@ from typing import Any
 
 from tools import desktop_update as promotion
 from tools import ocean_lifecycle as lifecycle
+from tools.fetch_place import is_git_sha
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
 from tools.ocean_pyenv import (
     ENV_DIR, PyenvError, _base_python, _own_leftover, _read_receipt, download_wheels, ensure_env, module_sources,
@@ -52,7 +53,20 @@ def _composition(plan: dict[str, Any]) -> tuple[Any, bool, dict[str, Any]]:
     if (plan.get("runtime") or {}).get("id") != "mile201" or any(item.get("kind") != "module" for item in components):
         raise lifecycle.LifecycleError("'ocean update' gibt es nur für mile201-Zusammenstellungen, die nur aus Modulen bestehen.")
     details = {item["ref"]: item.get("detail") or {} for item in components}
-    pins = {ref: (item.get("binding") or {}).get("commit") or item.get("source_commit") for ref, item in details.items()}
+    # As in ocean_pyenv.module_sources, an unbound Git module can carry
+    # its only commit pin in the first matching fetch record.
+    fetches = plan["transaction"].get("fetch", [])
+    pins = {}
+    for ref, item in details.items():
+        pin = (item.get("binding") or {}).get("commit") or item.get("source_commit")
+        if not pin and item.get("binding") is None:
+            sha = next((
+                entry["detail"].get("sha") for entry in fetches
+                if isinstance(entry, dict) and entry.get("ref") == ref and isinstance(entry.get("detail"), dict)
+            ), None)
+            if is_git_sha(sha):
+                pin = sha
+        pins[ref] = pin
     return plan["composition"]["id"], any("archive_sha256" in item for item in details.values()), pins
 
 

@@ -693,6 +693,13 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
     ("unresolved", "resolved", "updated"),
     ("resolved", "resolved", "updated"),
     ("resolved", "planned", "planned"),
+    ("git", "git-change", "planned"),
+    ("git", "git-change", "updated"),
+    ("git", "git-same", "planned"),
+    ("git", "git-same", "updated"),
+    ("git", "offline", "blocked"),
+    ("resolved", "bound", "updated"),
+    ("source", "source", "planned"),
 ])
 def test_optional_availability_in_update_json(monkeypatch, capsys, before, after, expected):
     from contextlib import nullcontext
@@ -708,6 +715,16 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
                     "status": "resolved" if state in ("resolved", "conflict", "fetch-only", "placed", "fetched") else "unresolved",
                     "detail": {"binding": {"commit": "a" * 40}}}
         transaction = {"components": [] if state.startswith("removed") else [optional]}
+        if state in ("git", "git-change", "git-same", "bound", "source"):
+            preview = expected == "planned" and state != "git"
+            optional["status"] = "unresolved" if preview else "resolved"
+            if state != "bound":
+                optional["detail"] = {"source_commit": "a" * 40} if state == "source" else {}
+            sha = "b" * 40 if state in ("git-change", "bound") or (state == "source" and preview) else "a" * 40
+            transaction["fetch"] = [
+                {"ref": "module:other", "action": "fetched", "detail": {"sha": "c" * 40}},
+                {"ref": ref, "action": "planned" if preview else "fetched", "detail": {"sha": sha}},
+            ]
         if state in ("offline", "conflict", "removed-stale"):
             transaction["optional_unavailable"] = [ref]
         if state in ("offline", "fetch-only"):
@@ -790,7 +807,7 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
         assert report["optional_unavailable"] == [ref]
     else:
         assert "optional_unavailable" not in report
-    changed = expected == "blocked" or after.startswith("removed") or (
+    changed = expected == "blocked" or after == "git-change" or after.startswith("removed") or (
         before == "unresolved" and after in ("resolved", "placed", "fetched"))
     assert report["changed"] == ([ref] if changed else [])
 
