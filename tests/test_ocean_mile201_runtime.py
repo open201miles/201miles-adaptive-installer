@@ -340,6 +340,25 @@ def test_new_journal_after_recovery_blocks_writes_under_the_lock(installed, monk
         assert journal.read_bytes() == b"{}"
 
 
+@pytest.mark.parametrize("suffix", ["", "/control/"])
+def test_start_reuses_only_the_exact_running_port(installed, suffix):
+    workspace, live, commands = installed
+    live.update(control="running", health="ok", url=f"http://127.0.0.1:8810{suffix}")
+    with pytest.raises(lifecycle.LifecycleError, match="anderen Endpunkt"):
+        lifecycle.start_installed_runtime(workspace, port=881)
+    result = lifecycle.start_installed_runtime(workspace, port=8810)
+    assert result["reused"] is True and result["runtime"]["url"] == live["url"]
+    assert not commands
+
+
+def test_start_rejects_a_malformed_running_url(installed):
+    workspace, live, commands = installed
+    live.update(control="running", health="ok", url="http://[invalid")
+    with pytest.raises(lifecycle.LifecycleError, match="gültigen öffentlichen Endpunkt"):
+        lifecycle.start_installed_runtime(workspace)
+    assert not commands
+
+
 def test_a_running_host_keeps_its_chat_settings(installed):
     workspace, live, _commands = installed
     lifecycle.start_installed_runtime(workspace, chat_model="one")

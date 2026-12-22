@@ -2660,8 +2660,11 @@ def _start_installed_runtime_locked(
         _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
         current_url = str(live["runtime"].get("url") or "")
-        expected_base = f"http://{selected_host}:{selected_port}"
-        if not current_url.startswith(expected_base):
+        try:
+            endpoint = urlsplit(current_url)
+        except ValueError as exc:
+            raise LifecycleError("Runtime-Status enthält keinen gültigen öffentlichen Endpunkt.", exit_code=3) from exc
+        if endpoint.scheme != "http" or endpoint.netloc != f"{selected_host}:{selected_port}":
             raise LifecycleError(
                 "mile201 läuft bereits an einem anderen Endpunkt; vor einem Portwechsel zuerst 'ocean down' ausführen."
             )
