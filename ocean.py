@@ -14,7 +14,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.module_cli import CLI_SCHEMA, execute_module_command, execute_module_list, module_input_defaults
+from tools.module_cli import CLI_SCHEMA, execute_module_command, execute_module_list
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
@@ -73,6 +73,13 @@ class _ModuleCommandArgumentParser(argparse.ArgumentParser):
         }
         print(json.dumps(report, indent=2, ensure_ascii=False))
         self.exit(2)
+
+
+def _module_path(value: str) -> Path:
+    # Path("") would silently select the current working directory.
+    if not value.strip():
+        raise argparse.ArgumentTypeError("Pfad darf nicht leer sein.")
+    return Path(value)
 
 
 def _parse_expected_commit(value: str) -> str:
@@ -214,7 +221,6 @@ def build_parser() -> argparse.ArgumentParser:
     module_actions = module.add_subparsers(
         dest="module_action", metavar="ACTION", required=True, parser_class=_ModuleCommandArgumentParser,
     )
-    module_defaults = module_input_defaults()
     for action_name, action_help in (
         ("install", "gepinnte Katalog-ID vorschauen oder installieren"),
         ("remove", "Receipt-eigenes Modul vorschauen oder entfernen"),
@@ -223,22 +229,22 @@ def build_parser() -> argparse.ArgumentParser:
         module_action = module_actions.add_parser(action_name, help=action_help)
         if action_name != "list":
             module_action.add_argument("catalog_id", help="exakte ID aus dem Modulkatalog")
-        module_action.add_argument("--bundles-root", type=Path, required=True)
-        module_action.add_argument("--system-manifest", type=Path, required=True)
-        module_action.add_argument("--modules-catalog", type=Path, required=True)
+        module_action.add_argument("--bundles-root", type=_module_path, required=True)
+        module_action.add_argument("--system-manifest", type=_module_path, required=True)
+        module_action.add_argument("--modules-catalog", type=_module_path, required=True)
         module_action.add_argument(
-            "--component-bindings", type=Path, default=module_defaults["component_bindings"],
+            "--component-bindings", type=_module_path, required=True,
             help="geprüftes mile201-Integrations-Overlay",
         )
         module_action.add_argument(
-            "--source-pins", type=Path, default=module_defaults["source_pins"],
+            "--source-pins", type=_module_path, required=True,
             help="gehashter Vertrag der Rezept- und Registry-Quellen",
         )
         module_action.add_argument(
-            "--skills-registry", type=Path, default=module_defaults["skills_registry"],
+            "--skills-registry", type=_module_path, required=True,
             help="Skills Registry zur vollständigen Source-Pin-Prüfung",
         )
-        module_action.add_argument("--workspace", type=Path, required=True)
+        module_action.add_argument("--workspace", type=_module_path, required=True)
         if action_name != "list":
             module_action.add_argument(
                 "--expect-commit", type=_parse_expected_commit, metavar="COMMIT",
