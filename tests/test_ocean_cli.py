@@ -976,6 +976,32 @@ def test_start_lock_is_exclusive_per_workspace(tmp_path):
         pass
 
 
+@pytest.mark.parametrize("command", ["up", "start"])
+def test_cli_rejects_an_unopenable_start_lock_without_a_traceback(tmp_path, command):
+    workspace = tmp_path / "workspace"
+    # A directory cannot be opened in append mode, even by privileged test runners.
+    (workspace / ocean_lifecycle.START_LOCK).mkdir(parents=True)
+    options = ["--chat-model", "new"] if command == "start" else [
+        "--apply", "--bundles-root", str(tmp_path), "--system-manifest", "unused",
+        "--modules-catalog", "unused", "--skills-registry", "unused", "--source-pins", "unused",
+    ]
+    result = _run_ocean(command, "--workspace", str(workspace), "--json", *options)
+    assert result.returncode == 4, result.stderr
+    assert "Startsperre" in result.stderr and "Traceback" not in result.stderr
+    for filename in (ocean_lifecycle.INSTALL_STATE, ocean_lifecycle.MILE201_CHAT_CONFIG, RUNTIME_STATE):
+        assert not (workspace / filename).exists()
+
+
+def test_checked_start_lock_preserves_errors_from_its_body(tmp_path):
+    error = PermissionError("inside transaction")
+    with pytest.raises(PermissionError) as caught:
+        with ocean_lifecycle._checked_start_lock(tmp_path):
+            raise error
+    assert caught.value is error
+    with _start_lock(tmp_path):
+        pass
+
+
 def _fast_forward_deadline_polls(monkeypatch) -> None:
     """Replace time.monotonic()/time.sleep() with an in-process fake clock so
     a `while time.monotonic() < deadline: ...; time.sleep(x)` loop in

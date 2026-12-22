@@ -277,6 +277,34 @@ def test_busy_workspace_preserves_chat_settings_and_does_not_start(installed):
 
 
 @pytest.mark.parametrize("command", ["up", "start"])
+@pytest.mark.parametrize("operation", ["mkdir", "open"])
+def test_lock_permission_failure_precedes_running_host_reuse_or_apply(installed, monkeypatch, command, operation):
+    workspace, live, commands = installed
+    live.update(control="running", health="ok")
+    lock = workspace / lifecycle.START_LOCK
+    lock.touch()
+    original = getattr(Path, operation)
+
+    def deny_lock(path, *args, **kwargs):
+        if path == (workspace if operation == "mkdir" else lock):
+            raise PermissionError("access denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, operation, deny_lock)
+    monkeypatch.setattr(lifecycle, "run_transaction", lambda **kw: pytest.fail("unexpected transaction"))
+    with pytest.raises(lifecycle.LifecycleError, match="Startsperre") as caught:
+        if command == "start":
+            lifecycle.start_installed_runtime(workspace)
+        else:
+            lifecycle.up_from_paths(
+                bundles_root=workspace, system_manifest=workspace, modules_catalog=workspace,
+                skills_registry=workspace, source_pins=workspace, workspace=workspace, host="127.0.0.1", port=8765,
+            )
+    assert caught.value.exit_code == 4 and isinstance(caught.value.__cause__, PermissionError)
+    assert not commands and not (workspace / lifecycle.MILE201_CHAT_CONFIG).exists()
+
+
+@pytest.mark.parametrize("command", ["up", "start"])
 def test_new_journal_after_recovery_blocks_writes_under_the_lock(installed, monkeypatch, command):
     from tools import desktop_update
 

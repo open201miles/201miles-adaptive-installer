@@ -2137,7 +2137,13 @@ def assert_mile201_update_clear(workspace: Path) -> None:
 def _checked_start_lock(workspace: Path):
     # Recovery takes the workspace lock itself. An update could leave a new
     # journal between its return and our acquisition of the same lock.
-    with _start_lock(workspace):
+    with contextlib.ExitStack() as stack:
+        # Only acquisition errors belong to the lock. Preserve errors from the
+        # journal check, the transaction and the launch for their own callers.
+        try:
+            stack.enter_context(_start_lock(workspace))
+        except OSError as exc:
+            raise LifecycleError(f"Die mile201-Startsperre ließ sich nicht erwerben: {exc}", exit_code=4) from exc
         assert_mile201_update_clear(workspace)
         yield
 
