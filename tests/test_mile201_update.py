@@ -521,7 +521,7 @@ def test_foreign_or_changed_module_content_is_refused_by_name(installed, change)
 
 @pytest.mark.parametrize("bound", [False, True])
 @pytest.mark.parametrize("failure", [
-    "verification", "existing", "copy", "source-swap", "empty", "truncated", "missing-activate",
+    "verification", "existing", "protected", "copy", "source-swap", "empty", "truncated", "missing-activate",
     "invalid-success", "missing-activate-success", "io", "interrupt", "unreadable-guard", "stage-io", "ready",
 ])
 def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bound, failure):
@@ -567,7 +567,7 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
         prepared = fetch.FetchOutcome(ref, "fetched", {"repository": repository, "sha": pin, "dest": "source"},
                                       created_identity=(1, 2))
         outcome, = fetch.plan_and_fetch([comp], catalog, candidate, apply=True, prepared={ref: prepared})
-        if failure == "existing":
+        if failure in ("existing", "protected"):
             from tools.ocean_dev import required_component_preflight
 
             comp.requirement = "required"
@@ -575,6 +575,9 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
             assert "sensitive" not in json.dumps(outcome.as_dict())
             copy.assert_not_called()
             outcome.detail["error"] = "sensitive raw error"
+            if failure == "protected":
+                payload = {"fetch": [outcome.as_dict()], "activate": []}
+                return subprocess.CompletedProcess(args, 0, json.dumps(payload).encode(), b"")
             blocked = required_component_preflight([comp], [outcome], [])
             assert blocked and blocked[0]["ref"] == ref
             payload = {"fetch": [outcome.as_dict()], "activate": [],
@@ -616,7 +619,7 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
                         lambda p: (1, 3) if failure == "source-swap" else (1, 2))
     for name in ("verify_bound_provider", "verify_fetched_workspace_module"):
         reason = "synthetic proof rejection"
-        if failure == "existing":
+        if failure in ("existing", "protected"):
             reason = ("bound provider HEAD sensitive does not match pinned commit" if bound
                       else "fetched module HEAD does not match the catalog commit pin")
         monkeypatch.setattr(fetch, name, Mock(side_effect=fetch.FetchError(reason)))
@@ -625,7 +628,7 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
     monkeypatch.setattr(update.os.path, "lexists", lambda path: False)
     monkeypatch.setattr(Path, "resolve", lambda path, **kw: path)
     monkeypatch.setattr(Path, "is_symlink", lambda path: False)
-    monkeypatch.setattr(Path, "exists", lambda path: path in stages or (failure == "existing" and path.name == "demo"))
+    monkeypatch.setattr(Path, "exists", lambda path: path in stages or (failure in ("existing", "protected") and path.name == "demo"))
     monkeypatch.setattr(Path, "glob", scan)
     monkeypatch.setattr(Path, "lstat", probe)
     monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
@@ -659,7 +662,8 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
             assert ("Fundort: source" in str(stopped.value)) == (failure == "source-swap")
         if failure in ("verification", "missing-activate", "existing"):
             assert target in str(stopped.value)
-        if failure == "existing":
+        if failure in ("existing", "protected"):
+            assert target in str(stopped.value)
             assert "HEAD" in str(stopped.value) and "sensitive" not in str(stopped.value)
         assert stages[-1] / ".checkout-pending" in retained
         if not attempt:
@@ -671,7 +675,17 @@ def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bo
 @pytest.mark.parametrize("before,after,expected", [
     ("resolved", "offline", "blocked"),
     ("resolved", "unresolved", "blocked"),
-    ("resolved", "removed", "blocked"),
+    ("resolved", "removed", "updated"),
+    ("resolved", "removed-stale", "updated"),
+    ("unresolved", "removed", "updated"),
+    ("resolved", "protected", "blocked"),
+    ("unresolved", "protected", "blocked"),
+    ("unresolved", "internal", "blocked"),
+    ("unresolved", "malformed", "blocked"),
+    ("unresolved", "hidden", "blocked"),
+    ("unresolved", "outside", "blocked"),
+    ("unresolved", "placed", "updated"),
+    ("unresolved", "fetched", "updated"),
     ("resolved", "conflict", "blocked"),
     ("resolved", "fetch-only", "blocked"),
     ("conflict", "offline", "blocked"),
@@ -691,10 +705,10 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
 
     def plan(state):
         optional = {"kind": "module", "ref": ref, "requirement": "optional",
-                    "status": "resolved" if state in ("resolved", "conflict", "fetch-only") else "unresolved",
+                    "status": "resolved" if state in ("resolved", "conflict", "fetch-only", "placed", "fetched") else "unresolved",
                     "detail": {"binding": {"commit": "a" * 40}}}
-        transaction = {"components": [] if state == "removed" else [optional]}
-        if state in ("offline", "conflict"):
+        transaction = {"components": [] if state.startswith("removed") else [optional]}
+        if state in ("offline", "conflict", "removed-stale"):
             transaction["optional_unavailable"] = [ref]
         if state in ("offline", "fetch-only"):
             transaction["fetch"] = [{"ref": ref, "action": "optional-unavailable"}]
@@ -709,7 +723,38 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
     monkeypatch.setattr(lifecycle, "_start_lock", lambda p: nullcontext())
     monkeypatch.setattr(lifecycle, "plan_from_paths", lambda **kw: plan(after))
     monkeypatch.setattr(update, "_verify_installed", lambda *a: None)
-    monkeypatch.setattr(update, "_stage", lambda stage, **kw: (stage / "workspace", plan(after)))
+    def stage_candidate(stage, **kw):
+        candidate = stage / "workspace"
+        result = plan(after)
+        if after in ("protected", "internal", "malformed", "offline", "hidden", "outside", "placed", "fetched"):
+            target = candidate / "modules" / "llm-note"
+            if after == "offline":
+                target = ROOT / "ocean-fetch-temp" / "modules" / "llm-note"
+            detail = {"phase": "fetch", "cleanup": "preserved-checkout", "dest": str(target)}
+            action = "optional-unavailable"
+            if after == "protected":
+                detail = {"dest": str(target), "never_overwritten": True, "error": "sensitive"}
+                action = "skipped-present-in-workspace"
+            if after in ("placed", "fetched", "hidden", "outside"):
+                detail = {"dest": str(target)}
+                action = "placed" if after == "placed" else "fetched"
+                if after == "hidden":
+                    detail["preserved"] = True
+                if after == "outside":
+                    detail["dest"] = str(ROOT / "outside" / "modules" / "llm-note")
+            if after == "malformed":
+                detail["dest"] = "https://sensitive.invalid"
+            transaction = dict(result["transaction"], fetch=[{"ref": ref, "action": action, "detail": detail}],
+                               activate=[])
+            monkeypatch.setattr(lifecycle.subprocess, "run", Mock(return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(transaction).encode(), b"")))
+            result["transaction"] = lifecycle.run_transaction(
+                bundles_root=ROOT, system_manifest=ROOT, modules_catalog=ROOT, skills_registry=ROOT,
+                workspace=candidate, source_pins=ROOT, apply=True, update_guard=stage / ".checkout-pending")
+        return candidate, result
+
+    monkeypatch.setattr(Path, "touch", Mock())
+    monkeypatch.setattr(update, "_stage", stage_candidate)
     monkeypatch.setattr(update, "module_sources", lambda p: None)
     monkeypatch.setattr(update.tempfile, "mkdtemp", lambda **kw: str(ROOT / "synthetic-stage"))
     monkeypatch.setattr(update.os.path, "lexists", lambda path: False)
@@ -717,7 +762,7 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
     monkeypatch.setattr(promotion, "_assert_runtime_stopped", stop)
     monkeypatch.setattr(promotion, "promote_staged_generation", promote)
     monkeypatch.setattr(Path, "glob", lambda *a: [])
-    monkeypatch.setattr(Path, "exists", lambda path: False)
+    monkeypatch.setattr(Path, "exists", lambda path: path.name == "synthetic-stage")
     monkeypatch.setattr(update, "update_from_paths", lambda **kw: update._update(
         workspace, ROOT / "catalog", {"gui_archive": None}, {"lock_path": None}, 1, apply=kw["apply"]))
     args = ["update", "--workspace", str(workspace), "--bundles-root", ".", "--system-manifest", "system",
@@ -725,17 +770,28 @@ def test_optional_availability_in_update_json(monkeypatch, capsys, before, after
     if expected != "planned":
         args.append("--apply")
     code = ocean.main(args)
-    report = json.loads(capsys.readouterr().out)
+    output = capsys.readouterr()
+    assert "sensitive" not in output.out + output.err
+    report = json.loads(output.out)
     assert report["status"] == expected
     assert code == (4 if expected == "blocked" else 0)
     assert stop.called == promote.called == (expected == "updated")
+    if after in ("protected", "internal", "malformed", "hidden", "outside"):
+        promotion.discard.assert_not_called()
+        assert report["preserve_workspace"] is True
+        dest = ROOT / "synthetic-stage" / "workspace"
+        if after not in ("malformed", "outside"):
+            dest = dest / "modules" / "llm-note"
+        assert report["dest"] == str(dest) and str(dest) in output.err
+        return
     if expected == "blocked":
         assert report["would_lose"] == [ref]
     if expected == "blocked" or after == "offline":
         assert report["optional_unavailable"] == [ref]
     else:
         assert "optional_unavailable" not in report
-    changed = expected == "blocked" or (before == "unresolved" and after == "resolved")
+    changed = expected == "blocked" or after.startswith("removed") or (
+        before == "unresolved" and after in ("resolved", "placed", "fetched"))
     assert report["changed"] == ([ref] if changed else [])
 
 

@@ -31,7 +31,7 @@ class OptionalModuleLoss(lifecycle.LifecycleError):
                        "would_lose": lost}
 
 
-def _optional_state(plan: dict[str, Any], *, preview: bool = False) -> tuple[set[str], set[str], set[str]]:
+def _optional_state(plan: dict[str, Any], *, preview: bool = False) -> tuple[set[str], set[str]]:
     transaction = plan.get("transaction") or {}
     components = transaction.get("components", [])
     optional = {item["ref"] for item in components if item.get("requirement") == "optional"}
@@ -43,7 +43,7 @@ def _optional_state(plan: dict[str, Any], *, preview: bool = False) -> tuple[set
     # loss or recovery when the plan has no definitive availability signal.
     if not preview:
         missing.update(optional - resolved)
-    return optional, resolved, missing
+    return resolved, missing & {item["ref"] for item in components}
 
 
 def _composition(plan: dict[str, Any]) -> tuple[Any, bool, dict[str, Any]]:
@@ -183,7 +183,7 @@ def _update(
 
     prefix = f".ocean-update-{hashlib.sha256(str(workspace).encode('utf-8')).hexdigest()[:12]}-"
 
-    old_optional, available, old_missing = _optional_state(install["plan"])
+    available, old_missing = _optional_state(install["plan"])
     # The installed modules passed _verify_installed. A stale warning in
     # their report cannot authorize dropping a verified checkout.
     old_missing -= available
@@ -192,11 +192,11 @@ def _update(
         new_id, _gui, new_pins = _composition(plan)
         if new_id != composition_id:
             raise lifecycle.LifecycleError(f"Das Rezept beschreibt '{new_id}', installiert ist '{composition_id}'.")
-        _optional, resolved, missing = _optional_state(plan, preview=not apply)
+        resolved, missing = _optional_state(plan, preview=not apply)
         difference = old_pins.keys() ^ new_pins.keys()
         difference.update(ref for ref in old_pins.keys() & new_pins.keys() if old_pins[ref] != new_pins[ref])
-        # A removed optional declaration would also remove its installed checkout.
-        lost = available & (missing | (old_optional - new_pins.keys()))
+        # Removed declarations are recipe changes, not failed fetches.
+        lost = available & missing
         recovered = (resolved - missing) & old_missing
         changed = sorted(difference | lost | recovered)
         if apply and lost:

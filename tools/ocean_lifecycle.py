@@ -42,7 +42,8 @@ from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
 from tools.fetch_place import (
-    FetchError, checkout_failure_message, existing_checkout_reason, verify_bound_provider, verify_fetched_workspace_module,
+    FetchError, FetchOutcome, checkout_failure_message, existing_checkout_reason, preserves_checkout,
+    verify_bound_provider, verify_fetched_workspace_module,
 )
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
@@ -101,6 +102,52 @@ class RuntimeProvider:
             "entrypoints": self.entrypoints,
             "package": self.package,
         }
+
+
+class UnsafeUpdateCheckout(LifecycleError):
+    """The candidate cannot safely be promoted or discarded."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"Update gestoppt. {reason}. Keine Bereinigung. Fundort: {path}",
+                         preserve_workspace=True)
+        self.report = {"status": "blocked", "preserve_workspace": True, "dest": str(path), "reason": reason}
+
+
+def _check_update_checkout(item: dict[str, Any], workspace: Path) -> None:
+    detail = item.get("detail", {})
+    if not isinstance(detail, dict):
+        raise UnsafeUpdateCheckout(workspace, "Unvollständiger Checkout-Bericht")
+    outcome = FetchOutcome(item.get("ref", ""), item["action"], detail)
+    unavailable = outcome.action == "optional-unavailable"
+    protected = preserves_checkout(outcome)
+    if not unavailable and not protected and "dest" not in detail:
+        return
+
+    # Only an ordinary fetch failure in the separate scratch tree may
+    # retain a checkout without protecting the entire update candidate.
+    raw = detail.get("dest")
+    dest = workspace
+    if isinstance(raw, str) and raw.isprintable() and "://" not in raw and ".." not in Path(raw).parts:
+        path = Path(raw)
+        if path.is_absolute() and path.is_relative_to(workspace.parent):
+            dest = path
+            if (not protected and outcome.action in {"placed", "fetched"}
+                    and path.parent == workspace / "modules"):
+                try:
+                    if path.resolve(strict=False) == path:
+                        return
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        elif (unavailable and detail.get("phase") == "fetch" and not detail.get("never_overwritten")
+              and not detail.get("preserved") and detail.get("cleanup") == "preserved-checkout"
+              and path.is_absolute() and path.parent.name == "modules"
+              and path.parent.parent.name.startswith("ocean-fetch-")):
+            try:
+                if path.resolve(strict=False) == path and not path.is_relative_to(workspace.parent.resolve()):
+                    return
+            except (OSError, RuntimeError, ValueError):
+                pass
+    raise UnsafeUpdateCheckout(dest, existing_checkout_reason(detail.get("reason")))
 
 
 def run_transaction(
@@ -181,11 +228,14 @@ def run_transaction(
     if update_guard is not None:
         for field in ("fetch", "activate"):
             entries = report.get(field)
-            if not isinstance(entries, list) or any(
-                not isinstance(item, dict) or not item.get("action") or item["action"] == "failed"
-                for item in entries
-            ):
-                raise LifecycleError(f"Unvollständiger oder widersprüchlicher Update-Bericht ({field}).")
+            if not isinstance(entries, list):
+                raise UnsafeUpdateCheckout(workspace, f"Unvollständiger Update-Bericht ({field})")
+            for item in entries:
+                if not isinstance(item, dict) or not isinstance(item.get("action"), str) or not item["action"]:
+                    raise UnsafeUpdateCheckout(workspace, f"Unvollständiger Update-Bericht ({field})")
+                _check_update_checkout(item, workspace)
+                if item["action"] == "failed":
+                    raise UnsafeUpdateCheckout(workspace, f"Widersprüchlicher Update-Bericht ({field})")
     if report.get("optional_unavailable"):
         print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
         for item in report.get("fetch", []):

@@ -18,6 +18,7 @@ from tools.module_cli import CLI_SCHEMA, execute_module_command, execute_module_
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
+    UnsafeUpdateCheckout,
     down_for_workspace,
     pair_device_for_workspace,
     plan_from_paths,
@@ -742,7 +743,7 @@ def main(argv: list[str] | None = None) -> int:
                 name: value for name, value in vars(args).items() if name not in {"command", "json"}
             })
         except LifecycleError as exc:
-            if args.json and isinstance(exc, OptionalModuleLoss):
+            if args.json and isinstance(exc, (OptionalModuleLoss, UnsafeUpdateCheckout)):
                 print(json.dumps(exc.report, indent=2, ensure_ascii=False))
             print(str(exc), file=sys.stderr)
             return exc.exit_code
