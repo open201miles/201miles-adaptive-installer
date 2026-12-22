@@ -166,6 +166,7 @@ def run_transaction(
     gui_archive_sha256: str | None = None,
     catalog_bytes: bytes | None = None,
     update_guard: Path | None = None,
+    report_optional: bool = True,
 ) -> dict[str, Any]:
     """Run the existing transaction CLI and return its JSON report."""
     command = [
@@ -240,7 +241,7 @@ def run_transaction(
                 _check_update_checkout(item, workspace)
                 if item["action"] == "failed":
                     raise UnsafeUpdateCheckout(workspace, f"Widersprüchlicher Update-Bericht ({field})")
-    if report.get("optional_unavailable"):
+    if report_optional and report.get("optional_unavailable"):
         print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
         for item in report.get("fetch", []):
             if item.get("action") == "optional-unavailable":
@@ -2024,7 +2025,7 @@ def _runtime_endpoint_open(state: dict[str, Any]) -> bool:
 def _assert_runtime_start_available(workspace: Path, *, host: str, port: int) -> None:
     """Fail before composition writes when this sandbox cannot start safely.
 
-    ``up`` runs this once before the transaction and ``start_runtime`` repeats it
+    ``up`` runs this once before the transaction and ``_start_runtime_locked`` repeats it
     immediately before spawning. The second check closes the race in which a port
     becomes occupied while Resolve/Verify/Fetch/Activate is running.
     """
@@ -2132,6 +2133,15 @@ def assert_mile201_update_clear(workspace: Path) -> None:
         raise LifecycleError("Eine unterbrochene mile201-Aktualisierung muss vor dem Start wiederhergestellt werden.", exit_code=4)
 
 
+@contextlib.contextmanager
+def _checked_start_lock(workspace: Path):
+    # Recovery takes the workspace lock itself. An update could leave a new
+    # journal between its return and our acquisition of the same lock.
+    with _start_lock(workspace):
+        assert_mile201_update_clear(workspace)
+        yield
+
+
 DEFAULT_HEALTH_TIMEOUT = 60.0
 """How long start_runtime() waits for a green health status before giving up
 and tearing the child back down. Was 20.0 -- too tight for a real Python
@@ -2144,6 +2154,23 @@ default (--health-timeout), not a silent bump -- a process that is truly
 dead fails fast regardless (see the `status == "stopped"` break below), so a
 generous ceiling only matters for the genuinely-just-slow case this exists
 to stop misdiagnosing as broken."""
+
+
+def _validate_startup_timeout(startup_timeout: float) -> None:
+    # A non-positive or non-finite startup_timeout (0, negative, NaN, +-inf)
+    # makes `deadline = time.monotonic() + startup_timeout` already-past (or,
+    # for inf, never-past) before the poll loop's first iteration -- the loop
+    # then never runs even once, so it never attempts the stop-and-report
+    # path either. The supervisor is spawned unconditionally before that loop
+    # starts, so the result was a live orphaned process while the caller was
+    # told the start failed (T-20260903-224229063 Blocker 1). Reject here,
+    # before the lock is even taken and nothing has been started yet, rather
+    # than adding a cleanup path in the timeout branch.
+    if not (math.isfinite(startup_timeout) and startup_timeout > 0):
+        raise LifecycleError(
+            f"--health-timeout muss eine positive, endliche Zahl sein, nicht {startup_timeout!r}.",
+            exit_code=2,
+        )
 
 
 def start_runtime(
@@ -2159,21 +2186,8 @@ def start_runtime(
     fetch_receipts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Spawn the supervisor under the workspace start lock (see ``_start_lock``)."""
-    # A non-positive or non-finite startup_timeout (0, negative, NaN, +-inf)
-    # makes `deadline = time.monotonic() + startup_timeout` already-past (or,
-    # for inf, never-past) before the poll loop's first iteration -- the loop
-    # then never runs even once, so it never attempts the stop-and-report
-    # path either. The supervisor is spawned unconditionally before that loop
-    # starts, so the result was a live orphaned process while the caller was
-    # told the start failed (T-20260903-224229063 Blocker 1). Reject here,
-    # before the lock is even taken and nothing has been started yet, rather
-    # than adding a cleanup path in the timeout branch.
-    if not (math.isfinite(startup_timeout) and startup_timeout > 0):
-        raise LifecycleError(
-            f"--health-timeout muss eine positive, endliche Zahl sein, nicht {startup_timeout!r}.",
-            exit_code=2,
-        )
-    with _start_lock(workspace):
+    _validate_startup_timeout(startup_timeout)
+    with _checked_start_lock(workspace):
         return _start_runtime_locked(
             provider,
             components,
@@ -2444,93 +2458,100 @@ def up_from_paths(
         raise LifecycleError("Lock-Cache-Bindung benötigt ein gemeinsames GUI-Release.", exit_code=3)
     # Placements and their proofs are compared by path, so both need the same spelling.
     workspace = workspace.resolve(strict=False)
+    _validate_startup_timeout(health_timeout)
     finish_interrupted_update(workspace)
-    try:
-        _assert_runtime_start_available(workspace, host=host, port=port)
-    except LifecycleError as exc:
-        hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
-        if hint is None:
-            raise
-        raise LifecycleError(f"{hint}\n{exc}", exit_code=exc.exit_code) from exc
-    transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
-        modules_catalog=modules_catalog,
-        transaction_options={
-            "bundles_root": bundles_root,
-            "system_manifest": system_manifest,
-            "skills_registry": skills_registry,
-            "workspace": workspace,
-            "component_bindings": component_bindings,
-            "source_pins": source_pins,
-            "apply": True,
-            "gui_archive": gui_archive,
-            "gui_source_commit": gui_source_commit,
-            "gui_archive_sha256": gui_archive_sha256,
-        },
-    )
-    plan = lifecycle_plan(transaction)
-    provider = select_runtime_provider(transaction["components"])
-    manifest_path, lock_path = write_runtime_projection(workspace, transaction)
-    install = {
-        "schema": "ellmos.open-ocean-install-state.v1",
-        "recorded_at": _now(),
-        "workspace": str(workspace.resolve(strict=False)),
-        "binding": new_install_binding(),
-        "runtime_launch": {"host": host, "port": port},
-        "plan": plan,
-        "projection": {"manifest": str(manifest_path), "lock": str(lock_path)},
+    options = {
+        "bundles_root": bundles_root,
+        "system_manifest": system_manifest,
+        "skills_registry": skills_registry,
+        "workspace": workspace,
+        "component_bindings": component_bindings,
+        "source_pins": source_pins,
+        "gui_archive": gui_archive,
+        "gui_source_commit": gui_source_commit,
+        "gui_archive_sha256": gui_archive_sha256,
     }
-    if desktop_package_identity is not None:
-        if (
-            desktop_package_identity.get("schema") != "ellmos.ocean-desktop-package.v1"
-            or not re.fullmatch(r"[0-9a-f]{64}", desktop_package_identity.get("fingerprint", ""))
-        ):
-            raise LifecycleError("Die mile201-Desktop-Paketidentität ist ungültig.", exit_code=3)
-        install["desktop_package"] = dict(desktop_package_identity)
-    _write_json_atomic(workspace / INSTALL_STATE, install)
-    install_bytes = (workspace / INSTALL_STATE).read_bytes()
-    runtime_binding = binding_for_runtime(install, install_bytes, workspace)
-    if gui_archive:
-        # Local host configuration, never part of the portable GUI distribution.
-        plan_paths = {"bundles_root": str(bundles_root), "system_manifest": str(system_manifest),
-                      "modules_catalog": str(modules_catalog), "skills_registry": str(skills_registry),
-                      "source_pins": str(source_pins)}
-        if component_bindings is not None:
-            plan_paths["component_bindings"] = str(component_bindings)
-        bridge_config = build_bridge_config(
-            plan_paths, transaction["components"], workspace, policy_registry, lock_cache=lock_cache,
+    # The first lock would create a file even on a rejected source pin.
+    # Check read-only before creating it. Never reuse that preview for apply.
+    if not (workspace / START_LOCK).exists():
+        _run_transaction_with_catalog_capture(
+            modules_catalog=modules_catalog, transaction_options={**options, "apply": False, "report_optional": False},
         )
-        _write_json_private(workspace / "ocean.gui-bridge.json", bridge_config)
-    _assert_composition_complete(plan, workspace)
-    if provider.id == "bach":
+    with _checked_start_lock(workspace):
         try:
-            public_catalog = public_catalog_snapshot(selected_catalog, selected_catalog_sha256)
-        except CatalogHandoffError as exc:
-            raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}") from exc
-        _publish_bach_module_catalog(workspace, public_catalog)
-    runtime_state = start_runtime(
-        provider,
-        transaction["components"],
-        workspace,
-        manifest_path,
-        host=host,
-        port=port,
-        startup_timeout=health_timeout,
-        install_binding=runtime_binding,
-        fetch_receipts=transaction.get("fetch"),
-    )
-    return {
-        "schema": "ellmos.open-ocean-lifecycle-up.v1",
-        "composition": plan["composition"],
-        "readiness": plan["readiness"],
-        "runtime": {
-            "id": provider.id,
-            "status": runtime_state["status"],
-            "url": runtime_state["runtime_url"],
-            "instance_id": runtime_state["instance_id"],
-            "health": "ok",
-        },
-        "workspace": str(workspace.resolve(strict=False)),
-    }
+            _assert_runtime_start_available(workspace, host=host, port=port)
+        except LifecycleError as exc:
+            hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
+            if hint is None:
+                raise
+            raise LifecycleError(f"{hint}\n{exc}", exit_code=exc.exit_code) from exc
+        transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
+            modules_catalog=modules_catalog, transaction_options={**options, "apply": True},
+        )
+        plan = lifecycle_plan(transaction)
+        provider = select_runtime_provider(transaction["components"])
+        manifest_path, lock_path = write_runtime_projection(workspace, transaction)
+        install = {
+            "schema": "ellmos.open-ocean-install-state.v1",
+            "recorded_at": _now(),
+            "workspace": str(workspace.resolve(strict=False)),
+            "binding": new_install_binding(),
+            "runtime_launch": {"host": host, "port": port},
+            "plan": plan,
+            "projection": {"manifest": str(manifest_path), "lock": str(lock_path)},
+        }
+        if desktop_package_identity is not None:
+            if (
+                desktop_package_identity.get("schema") != "ellmos.ocean-desktop-package.v1"
+                or not re.fullmatch(r"[0-9a-f]{64}", desktop_package_identity.get("fingerprint", ""))
+            ):
+                raise LifecycleError("Die mile201-Desktop-Paketidentität ist ungültig.", exit_code=3)
+            install["desktop_package"] = dict(desktop_package_identity)
+        _write_json_atomic(workspace / INSTALL_STATE, install)
+        install_bytes = (workspace / INSTALL_STATE).read_bytes()
+        runtime_binding = binding_for_runtime(install, install_bytes, workspace)
+        if gui_archive:
+            # Local host configuration, never part of the portable GUI distribution.
+            plan_paths = {"bundles_root": str(bundles_root), "system_manifest": str(system_manifest),
+                          "modules_catalog": str(modules_catalog), "skills_registry": str(skills_registry),
+                          "source_pins": str(source_pins)}
+            if component_bindings is not None:
+                plan_paths["component_bindings"] = str(component_bindings)
+            bridge_config = build_bridge_config(
+                plan_paths, transaction["components"], workspace, policy_registry, lock_cache=lock_cache,
+            )
+            _write_json_private(workspace / "ocean.gui-bridge.json", bridge_config)
+        _assert_composition_complete(plan, workspace)
+        if provider.id == "bach":
+            try:
+                public_catalog = public_catalog_snapshot(selected_catalog, selected_catalog_sha256)
+            except CatalogHandoffError as exc:
+                raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}") from exc
+            _publish_bach_module_catalog(workspace, public_catalog)
+        runtime_state = _start_runtime_locked(
+            provider,
+            transaction["components"],
+            workspace,
+            manifest_path,
+            host=host,
+            port=port,
+            startup_timeout=health_timeout,
+            install_binding=runtime_binding,
+            fetch_receipts=transaction.get("fetch"),
+        )
+        return {
+            "schema": "ellmos.open-ocean-lifecycle-up.v1",
+            "composition": plan["composition"],
+            "readiness": plan["readiness"],
+            "runtime": {
+                "id": provider.id,
+                "status": runtime_state["status"],
+                "url": runtime_state["runtime_url"],
+                "instance_id": runtime_state["instance_id"],
+                "health": "ok",
+            },
+            "workspace": str(workspace.resolve(strict=False)),
+        }
 
 
 def finish_interrupted_update(workspace: Path) -> None:
@@ -2555,11 +2576,15 @@ def start_installed_runtime(
     chat_base_url: str | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
+    _validate_startup_timeout(health_timeout)
+    if not workspace.is_dir():
+        raise LifecycleError(f"Die mile201-Sandbox fehlt: {workspace}", exit_code=3)
     finish_interrupted_update(workspace)
-    return _start_installed_runtime_impl(
-        workspace, host=host, port=port, health_timeout=health_timeout,
-        chat_model=chat_model, chat_base_url=chat_base_url,
-    )
+    with _checked_start_lock(workspace):
+        return _start_installed_runtime_locked(
+            workspace, host=host, port=port, health_timeout=health_timeout,
+            chat_model=chat_model, chat_base_url=chat_base_url,
+        )
 
 
 def _start_installed_runtime_locked(
@@ -2568,24 +2593,13 @@ def _start_installed_runtime_locked(
     host: str | None = None,
     port: int | None = None,
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
-) -> dict[str, Any]:
-    """Start an installed snapshot while the caller owns ``_start_lock``."""
-    return _start_installed_runtime_impl(
-        workspace, host=host, port=port, health_timeout=health_timeout, _lock_owned=True,
-    )
-
-
-def _start_installed_runtime_impl(
-    workspace: Path,
-    *,
-    host: str | None = None,
-    port: int | None = None,
-    health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     chat_model: str | None = None,
     chat_base_url: str | None = None,
-    _lock_owned: bool = False,
 ) -> dict[str, Any]:
-    """Shared start logic; update transactions may already hold the workspace lock."""
+    """Start an installed snapshot while the caller owns ``_start_lock``.
+
+    Update promotion and rollback call this directly with their journal still open.
+    """
     install_path = workspace / INSTALL_STATE
     install, install_bytes = _read_json_snapshot(install_path)
     if install.get("schema") != "ellmos.open-ocean-install-state.v1":
@@ -2661,8 +2675,7 @@ def _start_installed_runtime_impl(
     manifest_path = workspace / "sovereign.manifest.json"
     if not manifest_path.is_file():
         raise LifecycleError(f"Installierte Runtime-Projektion fehlt: {manifest_path}", exit_code=3)
-    starter = _start_runtime_locked if _lock_owned else start_runtime
-    runtime_state = starter(
+    runtime_state = _start_runtime_locked(
         provider,
         components,
         workspace,

@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import zipfile
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -210,6 +211,9 @@ def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monke
 
     def stop(*, transaction_options, **_options):
         seen.append(transaction_options["workspace"])
+        if not transaction_options["apply"]:
+            assert not transaction_options["workspace"].exists()
+            return {}, {}, ""
         raise lifecycle.LifecycleError("stop here")
 
     monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", stop)
@@ -221,7 +225,7 @@ def test_up_resolves_a_relative_workspace_before_the_transaction(tmp_path, monke
             bundles_root=tmp_path, system_manifest=unused, modules_catalog=unused, skills_registry=unused,
             source_pins=unused, workspace=lifecycle.Path("new") / ".." / "workspace", host="127.0.0.1", port=8871,
         )
-    assert seen == [(tmp_path / "workspace").resolve()] * 2
+    assert seen == [(tmp_path / "workspace").resolve()] * 3
 
 
 @pytest.fixture
@@ -243,7 +247,7 @@ def installed(runtime, monkeypatch):
         return {"status": "running", "runtime_url": live["url"], "instance_id": "test"}
 
     monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
-    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    monkeypatch.setattr(lifecycle, "_start_runtime_locked", fake_start)
     return workspace, live, commands
 
 
@@ -258,6 +262,54 @@ def test_start_saves_the_chat_model_for_every_later_start(installed):
     assert [arg for arg in commands[-1] if arg.startswith("--gui-chat")] == expected
     lifecycle.start_installed_runtime(workspace, chat_base_url="http://127.0.0.1:1234/v1")
     assert commands[-1][-2:] == ["--gui-chat-base-url=http://127.0.0.1:1234/v1", "--gui-chat-model=qwen3.8:27b"]
+
+
+def test_busy_workspace_preserves_chat_settings_and_does_not_start(installed):
+    workspace, _live, commands = installed
+    settings = workspace / lifecycle.MILE201_CHAT_CONFIG
+    original = json.dumps({"model": "one", "base_url": lifecycle.DEFAULT_CHAT_BASE_URL}).encode()
+    settings.write_bytes(original)
+    with lifecycle._start_lock(workspace), pytest.raises(lifecycle.LifecycleError, match="läuft bereits"):
+        lifecycle.start_installed_runtime(workspace, chat_model="two")
+    assert settings.read_bytes() == original and not commands
+    lifecycle.start_installed_runtime(workspace, chat_model="two")
+    assert json.loads(settings.read_bytes())["model"] == "two"
+
+
+@pytest.mark.parametrize("command", ["up", "start"])
+def test_new_journal_after_recovery_blocks_writes_under_the_lock(installed, monkeypatch, command):
+    from tools import desktop_update
+
+    workspace, _live, commands = installed
+    journal = workspace / desktop_update.MILE201_PROFILE / desktop_update.JOURNAL_NAME
+    lock = lifecycle._start_lock
+
+    def recover(path):
+        # Recovery itself takes the workspace lock. It must finish before the
+        # normal start path tries to acquire it.
+        with lock(path):
+            journal.parent.mkdir()
+
+    @contextmanager
+    def lock_after_interrupted_update(path):
+        with lock(path):
+            journal.write_bytes(b"{}")
+            yield
+
+    monkeypatch.setattr(lifecycle, "finish_interrupted_update", recover)
+    monkeypatch.setattr(lifecycle, "_start_lock", lock_after_interrupted_update)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: pytest.fail("late check"))
+    with pytest.raises(lifecycle.LifecycleError, match="unterbrochene mile201-Aktualisierung"):
+        if command == "start":
+            lifecycle.start_installed_runtime(workspace, chat_model="new")
+        else:
+            lifecycle.up_from_paths(
+                bundles_root=workspace, system_manifest=workspace, modules_catalog=workspace,
+                skills_registry=workspace, source_pins=workspace, workspace=workspace, host="127.0.0.1", port=8765,
+            )
+    assert not commands and not (workspace / lifecycle.MILE201_CHAT_CONFIG).exists()
+    with lock(workspace):
+        assert journal.read_bytes() == b"{}"
 
 
 def test_a_running_host_keeps_its_chat_settings(installed):
