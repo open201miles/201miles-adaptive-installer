@@ -735,13 +735,15 @@ def main(argv: list[str] | None = None) -> int:
         _print_started(report, args)
         return 0
     if args.command == "update":
-        from tools.mile201_update import update_from_paths
+        from tools.mile201_update import OptionalModuleLoss, update_from_paths
 
         try:
             report = update_from_paths(**{
                 name: value for name, value in vars(args).items() if name not in {"command", "json"}
             })
         except LifecycleError as exc:
+            if args.json and isinstance(exc, OptionalModuleLoss):
+                print(json.dumps(exc.report, indent=2, ensure_ascii=False))
             print(str(exc), file=sys.stderr)
             return exc.exit_code
         if args.json:

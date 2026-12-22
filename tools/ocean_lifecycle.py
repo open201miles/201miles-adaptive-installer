@@ -41,7 +41,9 @@ from urllib.parse import urlsplit
 from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
-from tools.fetch_place import FetchError, checkout_failure_message, verify_bound_provider, verify_fetched_workspace_module
+from tools.fetch_place import (
+    FetchError, checkout_failure_message, existing_checkout_reason, verify_bound_provider, verify_fetched_workspace_module,
+)
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
@@ -195,11 +197,15 @@ def run_transaction(
 
 
 def _retained_checkout_notice(detail: dict[str, Any]) -> str | None:
-    if detail.get("cleanup") != "preserved-checkout":
+    if detail.get("never_overwritten"):
+        reason = existing_checkout_reason(detail.get("reason"))
+    elif detail.get("cleanup") == "preserved-checkout":
+        reason = checkout_failure_message(detail.get("phase") or "staging")
+    else:
         return None
-    reason = checkout_failure_message(detail.get("phase") or "staging")
     dest = detail.get("dest")
-    return f"{reason}. Keine Bereinigung." + (f" Fundort: {dest}" if dest else "")
+    safe = isinstance(dest, str) and dest.isprintable() and "://" not in dest and ".." not in Path(dest).parts
+    return f"{reason}. Keine Bereinigung." + (f" Fundort: {dest}" if safe else "")
 
 
 def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: list[Path] | None = None) -> str:
@@ -210,12 +216,14 @@ def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: li
         reasons = {item["ref"]: item["reason"] for item in blocked}
         for item in [*report.get("fetch", []), *report.get("activate", [])]:
             detail = item.get("detail") or {}
+            if item.get("action") not in {"failed", "skipped-present-in-workspace", "optional-unavailable"}:
+                continue
             notice = _retained_checkout_notice(detail)
-            if retained is not None and detail.get("dest") and (notice or detail.get("never_overwritten")):
+            if retained is not None and detail.get("dest") and notice:
                 retained.append(Path(detail["dest"]))
             if item.get("action") == "failed":
                 reasons[item.get("ref")] = notice or detail.get("error") or "failed"
-            elif item.get("action") == "optional-unavailable" and notice:
+            elif notice:
                 reasons[item.get("ref")] = notice
     except (ValueError, KeyError, TypeError, AttributeError):
         reasons = {}

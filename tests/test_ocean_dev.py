@@ -208,6 +208,22 @@ def test_reused_local_module_is_not_owned_by_rollback(tmp_path):
 
 
 class ProviderFailureReportTests(unittest.TestCase):
+    def test_existing_checkout_diagnostic_limits_reason_and_location(self):
+        from tools.ocean_dev import render_text
+
+        for action in ("failed", "skipped-present-in-workspace"):
+            for dest in ("workspace/modules/demo", "https://sensitive.invalid/x", "path\nsensitive"):
+                detail = {"phase": "provider-verification", "reason": "sensitive reason", "error": "sensitive error",
+                          "never_overwritten": True, "dest": dest}
+                report = render_text({
+                    "ring": 1, "apply": True, "host": "synthetic", "skills_dir": "test", "activate": [],
+                    "verify": {"bundles_checked": 0, "all_ok": True, "results": []},
+                    "fetch": [{"ref": "module:demo", "action": action, "detail": detail}],
+                })
+                self.assertIn("No cleanup attempted", report)
+                self.assertNotIn("sensitive", report)
+                self.assertEqual(dest in report, dest == "workspace/modules/demo")
+
     def test_retained_provider_diagnostic_does_not_echo_raw_errors(self):
         from tools.ocean_dev import render_text
 

@@ -76,7 +76,7 @@ from bach_catalog_handoff import (  # noqa: E402
 )
 from fetch_place import (  # noqa: E402
     FetchError, FetchOutcome, _unredirected_directory_identity, force_rmtree, place_gui_release,
-    checkout_failure_message, plan_and_fetch, preserves_checkout,
+    checkout_failure_message, existing_checkout_reason, plan_and_fetch, preserves_checkout,
 )
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
@@ -624,8 +624,13 @@ def render_text(report: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Fetch+Place ({len(report['fetch'])} module component(s)):")
     for o in report["fetch"]:
-        reason = o["detail"].get("reason") if o["action"] == "skipped-present-in-workspace" else None
-        if o["action"] == "failed" and o["detail"].get("phase") == "provider-verification":
+        reason = None
+        if o["detail"].get("never_overwritten") and o["action"] in ("failed", "skipped-present-in-workspace"):
+            reason = existing_checkout_reason(o["detail"].get("reason")) + ". No cleanup attempted."
+            dest = o["detail"].get("dest")
+            if isinstance(dest, str) and dest.isprintable() and "://" not in dest and ".." not in Path(dest).parts:
+                reason += f" Inspect {dest} before retrying."
+        elif o["action"] == "failed" and o["detail"].get("phase") == "provider-verification":
             reason = "Provider verification failed. No cleanup attempted. Check the target folder before retrying."
         if o["detail"].get("cleanup") == "preserved-checkout":
             phase = o["detail"].get("phase", "staging")

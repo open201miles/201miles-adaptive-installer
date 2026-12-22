@@ -505,6 +505,20 @@ def fetch_module_at_sha(repository_url: str, sha: str, dest: Path, *, dry_run: b
     )
 
 
+def existing_checkout_reason(reason: object) -> str:
+    """Only fixed diagnostics, never repository URLs, stderr or arbitrary metadata."""
+    if reason in (
+        "fetched module HEAD does not match the catalog commit pin",
+        "fetched workspace module is not clean",
+        "fetched module origin does not match the catalog repository",
+        "bound provider has uncommitted or untracked changes",
+    ):
+        return str(reason)
+    if isinstance(reason, str) and reason.startswith("bound provider HEAD "):
+        return "bound provider HEAD does not match pinned commit"
+    return "Existing module could not be verified"
+
+
 def checkout_failure_message(phase: str) -> str:
     """Describe the failing operation without reproducing Git arguments or stderr."""
     if phase in ("init", "remote", "fetch", "checkout", "rev-parse"):
@@ -807,7 +821,7 @@ def plan_and_fetch(
                     outcomes.append(FetchOutcome(
                         comp.ref,
                         "failed",
-                        {"error": str(exc), "dest": str(dest), "never_overwritten": True,
+                        {"reason": existing_checkout_reason(str(exc)), "dest": str(dest), "never_overwritten": True,
                          "phase": "provider-verification"},
                     ))
                     continue
@@ -847,7 +861,7 @@ def plan_and_fetch(
                     # Even a successful identity check cannot protect a later path-based
                     # removal from a concurrent replacement. Never clean up after publication.
                     outcomes.append(FetchOutcome(comp.ref, "failed", {
-                        "error": f"Provider verification failed: {exc}. Target retained; inspect {dest} before retrying.",
+                        "error": f"Provider verification failed: {existing_checkout_reason(str(exc))}. Target retained.",
                         "phase": "provider-verification",
                         "cleanup": "preserved-checkout",
                         "dest": str(dest),
@@ -924,7 +938,7 @@ def plan_and_fetch(
                 proof = _verify_checkout_placement(dest, workspace_root, catalog_id, catalog_repository, sha, identity)
             except (FetchError, OSError) as exc:
                 outcomes.append(FetchOutcome(
-                    comp.ref, "skipped-present-in-workspace", {**detail, "reason": str(exc)},
+                    comp.ref, "skipped-present-in-workspace", {**detail, "reason": existing_checkout_reason(str(exc))},
                 ))
                 continue
             comp.status = "resolved"
@@ -950,7 +964,8 @@ def plan_and_fetch(
             except (FetchError, OSError) as exc:
                 # A path-based cleanup after publication could remove a replacement.
                 outcomes.append(FetchOutcome(comp.ref, "failed", {
-                    "error": f"{exc}; refusing cleanup", "unresolved": True, "cleanup": "preserved-checkout",
+                    "error": f"{existing_checkout_reason(str(exc))}; refusing cleanup",
+                    "unresolved": True, "cleanup": "preserved-checkout",
                     "phase": "checkout-verification",
                     "dest": str(dest),
                 }))
