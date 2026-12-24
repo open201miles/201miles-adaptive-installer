@@ -30,6 +30,7 @@ from unittest import mock
 
 from tools.fetch_place import (
     FetchError,
+    FetchOutcome,
     fetch_module_at_sha,
     force_rmtree,
     is_git_sha,
@@ -49,6 +50,114 @@ def _component(ref: str, status: str, detail: dict) -> SimpleNamespace:
     keeps this test file independent of resolve_bundles' dataclass."""
     kind, name = ref.split(":", 1)
     return SimpleNamespace(ref=ref, kind=kind, status=status, detail=detail)
+
+
+class PublishedProviderTests(unittest.TestCase):
+    """No filesystem setup, Git calls or real cleanup in these race simulations."""
+
+    def start_patch(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def setUp(self):
+        self.workspace = Path("synthetic-workspace")
+        self.target = self.workspace / "modules" / "sample"
+        self.catalog = {"modules": [{"id": "sample"}]}
+        self.exists = self.start_patch(mock.patch.object(Path, "exists", return_value=False))
+        self.start_patch(mock.patch.object(Path, "is_symlink", return_value=False))
+        self.start_patch(mock.patch.object(Path, "resolve", return_value=self.target))
+        self.cleanup = self.start_patch(mock.patch("tools.fetch_place.force_rmtree"))
+        self.place = self.start_patch(mock.patch("tools.fetch_place._place_checkout"))
+        self.place.return_value = FetchOutcome("module:sample", "fetched", created_identity=(1, 2))
+        self.verify = self.start_patch(mock.patch("tools.fetch_place.verify_bound_provider", return_value={}))
+        self.identity = self.start_patch(mock.patch("tools.fetch_place._unredirected_directory_identity",
+                                                     return_value=(1, 2)))
+
+    def test_unbound_same_pin_directory_swap_is_never_claimed(self):
+        repository = "https://example.invalid/sample.git"
+        self.catalog["modules"][0].update(commit_sha=VALID_SHA, source_of_truth={
+            "type": "git-repository", "repository": repository,
+        })
+        for reuse, identities in [(False, [(1, 3)]), (False, [(1, 2), (1, 3)]),
+                                  (True, [(1, 2), (1, 2), (1, 3)]), (False, [OSError("lost")])]:
+            self.exists.return_value = reuse
+            self.identity.side_effect = identities
+            comp = _component("module:sample", "unresolved", {
+                "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+            })
+            with mock.patch.object(Path, "resolve", lambda path, **kw: path), mock.patch(
+                "tools.fetch_place.verify_fetched_workspace_module", return_value={"workspace_path": str(self.target)}
+            ):
+                result, = plan_and_fetch([comp], self.catalog, self.workspace, apply=True)
+            self.assertEqual(result.action, "skipped-present-in-workspace" if reuse else "failed")
+            self.assertEqual(comp.status, "unresolved")
+            self.cleanup.assert_not_called()
+
+    def run_placement(self):
+        repository = "https://example.invalid/sample.git"
+        self.comp = _component("module:sample", "unresolved", {
+            "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+            "binding": {"commit": VALID_SHA, "placement_id": "sample", "repository": repository,
+                        "provider_verified": False, "required_provides": ["runtime.host"]},
+        })
+        result, = plan_and_fetch([self.comp], self.catalog, self.workspace, apply=True)
+        self.cleanup.assert_not_called()
+        return result
+
+    def assert_blocked(self):
+        result = self.run_placement()
+        self.assertEqual(result.action, "failed")
+        self.assertIn("retained", result.detail["error"])
+        self.assertEqual(result.detail["cleanup"], "preserved-checkout")
+        self.assertEqual(result.detail["phase"], "provider-verification")
+        self.assertEqual(self.comp.status, "unresolved")
+        self.assertNotIn("local_path", self.comp.detail)
+        self.assertFalse(self.comp.detail["binding"]["provider_verified"])
+
+    def test_failed_proof_never_removes_published_directory(self):
+        self.verify.side_effect = FetchError("wrong HEAD")
+        self.assert_blocked()
+        self.verify.assert_called_once()
+
+    def test_changed_or_unreadable_before_verification(self):
+        for observed in [(1, 3), PermissionError("unreadable"), FetchError("redirected")]:
+            with self.subTest(observed=observed):
+                self.identity.side_effect = [observed]
+                self.assert_blocked()
+        self.verify.assert_not_called()
+
+    def test_missing_creation_identity(self):
+        self.place.return_value.created_identity = None
+        self.assert_blocked()
+        self.verify.assert_not_called()
+
+    def test_changed_or_unreadable_after_proof(self):
+        for observed in [(1, 3), FileNotFoundError("gone")]:
+            with self.subTest(observed=observed):
+                self.identity.side_effect = [(1, 2), observed]
+                self.assert_blocked()
+
+    def test_retry_changed_during_verification(self):
+        self.exists.return_value = True
+        self.identity.side_effect = [(1, 2), (1, 2), (1, 3)]
+        result = self.run_placement()
+        self.assertEqual(result.action, "failed")
+        self.assertEqual(result.detail["phase"], "provider-verification")
+        self.assertFalse(self.comp.detail["binding"]["provider_verified"])
+        self.place.assert_not_called()
+
+    def test_success(self):
+        self.assertEqual(self.run_placement().action, "fetched")
+        self.assertTrue(self.comp.detail["binding"]["provider_verified"])
+        self.assertEqual(self.comp.status, "resolved")
+
+    def test_retry_reverifies_retained_directory_without_placement(self):
+        self.exists.return_value = True
+        self.verify.side_effect = [FetchError("wrong HEAD"), {}]
+        self.assertEqual(self.run_placement().action, "failed")
+        self.assertEqual(self.run_placement().action, "present-pinned-provider")
+        self.place.assert_not_called()
+        self.assertEqual(self.verify.call_count, 2)
 
 
 class IsGitShaTests(unittest.TestCase):
@@ -162,15 +271,12 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         self.assertEqual(outcome.detail["head"], self.sha)
         self.assertTrue((dest / "marker.txt").is_file())
 
-    def test_a_bogus_sha_shaped_pin_fails_loudly_and_leaves_nothing_behind(self):
-        """The load-bearing test: this is what distinguishes "ported the
-        pattern" from "ported the bug". A ref that git cannot fetch must
-        raise, not fall back to cloning the default branch, and must not
-        leave a partial/wrong-commit checkout on disk."""
+    def test_a_bogus_sha_shaped_pin_fails_without_fallback_and_retains_partial_checkout(self):
         dest = self.root / "dest-bogus"
         with self.assertRaises(FetchError):
             fetch_module_at_sha(str(self.origin), BOGUS_BUT_SHA_SHAPED, dest, dry_run=False)
-        self.assertFalse(dest.exists(), "a failed fetch must not leave a directory behind")
+        self.assertTrue(dest.is_dir())
+        self.assertFalse((dest / "marker.txt").exists())
 
     def test_non_sha_pin_is_refused_before_any_git_command_runs(self):
         dest = self.root / "dest-unpinned"
@@ -428,7 +534,7 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
         self.assertEqual(proof["repository"], str(self.origin))
         self.assertEqual(proof["git_root"], str(dest.resolve()))
 
-    def test_failed_workspace_proof_removes_the_clean_checkout_created_by_this_fetch(self):
+    def test_failed_workspace_proof_retains_the_clean_checkout_without_ownership(self):
         catalog_path = self.root / "modules.catalog.json"
         catalog_path.write_text(json.dumps({"modules": [{
             "id": "system-explorer",
@@ -451,12 +557,12 @@ class FetchModuleAtShaRealGitTests(unittest.TestCase):
             outcomes = plan_and_fetch([comp], catalog_path, workspace, apply=True)
 
         self.assertEqual(outcomes[0].action, "failed")
-        self.assertEqual(outcomes[0].detail["cleanup"], "removed-owned-checkout")
+        self.assertEqual(outcomes[0].detail["cleanup"], "preserved-checkout")
         self.assertEqual(comp.status, "unresolved")
-        self.assertFalse(dest.exists())
+        self.assertTrue(dest.exists())
 
         retry = plan_and_fetch([comp], catalog_path, workspace, apply=True)
-        self.assertEqual(retry[0].action, "fetched")
+        self.assertEqual(retry[0].action, "present-in-workspace")
         self.assertEqual(comp.status, "resolved")
         self.assertTrue(dest.is_dir())
 
@@ -503,16 +609,72 @@ class ForceRmtreeTests(unittest.TestCase):
                     force_rmtree(target)
             self.assertTrue(target.is_dir())
 
-    def test_fetch_reports_cleanup_failure_instead_of_hiding_it(self):
-        with tempfile.TemporaryDirectory() as temp:
-            dest = Path(temp) / "partial"
-            failed_git = SimpleNamespace(returncode=1, stderr="fetch failed", stdout="")
-            with mock.patch("tools.fetch_place._run_git", return_value=failed_git), mock.patch(
-                "tools.fetch_place.force_rmtree", side_effect=OSError("locked")
-            ):
-                with self.assertRaisesRegex(FetchError, "cleanup.*failed"):
-                    fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, dest, dry_run=False)
-            self.assertTrue(dest.is_dir())
+    def test_successful_fetch_binds_the_original_directory(self):
+        def git(args, cwd):
+            return subprocess.CompletedProcess(args, 0, stdout=VALID_SHA if args[0] == "rev-parse" else "")
+
+        with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "mkdir"), \
+                mock.patch("tools.fetch_place._unredirected_directory_identity", return_value=(1, 2)), \
+                mock.patch("tools.fetch_place._run_git", side_effect=git), \
+                mock.patch("tools.fetch_place.force_rmtree") as cleanup:
+            result = fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, Path("partial"), dry_run=False)
+        self.assertEqual(result.created_identity, (1, 2))
+        self.assertEqual(result.detail["head"], VALID_SHA)
+        self.assertEqual(result.action, "fetched")
+        cleanup.assert_not_called()
+
+    def test_prepared_source_must_still_be_owned_before_copy_or_publication(self):
+        from tools import fetch_place as fetch
+
+        source, dest = Path("stage/demo"), Path("workspace/modules/demo")
+        prepared = FetchOutcome("module:demo", "fetched",
+                                {"sha": VALID_SHA, "repository": "repo", "dest": str(source)}, created_identity=(1, 2))
+        for failure in ("before", "during", "copy", "collision"):
+            prepared.detail.pop("cleanup", None)
+            observations = 0
+
+            def identity(path):
+                nonlocal observations
+                if path == source:
+                    observations += 1
+                    if failure == "before" or (failure == "during" and observations == 3):
+                        return (1, 3)
+                return (1, 2)
+
+            with self.subTest(failure=failure), mock.patch.object(Path, "mkdir"), \
+                    mock.patch.object(Path, "lstat", side_effect=None if failure == "collision" else FileNotFoundError), \
+                    mock.patch.object(fetch, "_unredirected_directory_identity", side_effect=identity), \
+                    mock.patch.object(fetch.tempfile, "TemporaryDirectory") as temp, \
+                    mock.patch.object(fetch.shutil, "copytree") as copy, \
+                    mock.patch.object(fetch, "_publish_exclusive", side_effect=FileExistsError) as publish:
+                temp.return_value.__enter__.return_value = "scratch"
+                if failure == "copy":
+                    copy.side_effect = OSError("no space")
+                outcome = fetch._place_checkout("module:demo", "repo", VALID_SHA, dest, apply=True,
+                                                prepared={"module:demo": prepared})
+                self.assertEqual(outcome.action, "failed")
+                if failure in ("before", "during"):
+                    self.assertEqual(prepared.detail["cleanup"], "preserved-checkout")
+                if failure == "before":
+                    copy.assert_not_called()
+                if failure != "collision":
+                    publish.assert_not_called()
+                if failure == "copy":
+                    self.assertNotIn("dest", outcome.detail)
+                    self.assertNotIn("cleanup", outcome.detail)
+                else:
+                    self.assertEqual(outcome.detail["cleanup"], "preserved-checkout")
+                    self.assertEqual(outcome.detail["dest"], str(dest if failure == "collision" else source))
+
+    def test_fetch_failure_never_attempts_partial_cleanup(self):
+        failed_git = SimpleNamespace(returncode=1, stderr="fetch failed", stdout="")
+        with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "mkdir"), \
+                mock.patch("tools.fetch_place._unredirected_directory_identity", return_value=(1, 2)), \
+                mock.patch("tools.fetch_place._run_git", return_value=failed_git), \
+                mock.patch("tools.fetch_place.force_rmtree") as cleanup:
+            with self.assertRaisesRegex(FetchError, "init"):
+                fetch_module_at_sha("https://example.invalid/repo.git", VALID_SHA, Path("partial"), dry_run=False)
+        cleanup.assert_not_called()
 
 
 class PlanAndFetchTests(unittest.TestCase):
@@ -586,7 +748,7 @@ class PlanAndFetchTests(unittest.TestCase):
 
         outcomes = plan_and_fetch([comp], self.catalog_path, self.workspace, apply=True)
 
-        self.assertEqual(outcomes[0].action, "placed")
+        self.assertEqual(outcomes[0].action, "present-in-workspace")
         self.assertEqual((dest / "src" / "marker.py").read_text(encoding="utf-8"), "x = 1")
 
     def test_apply_fails_closed_when_a_pre_existing_placement_no_longer_matches_its_source(self):

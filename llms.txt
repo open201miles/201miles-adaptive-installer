@@ -93,7 +93,7 @@ The 201miles adaptive installer (package `open-ocean`) carries the architecture 
 - **INV-SAND-05 (Sandboxed Activation)**: `--skills-dir` defaults to `<workspace>/skills` (never a live agent's active configuration directory like `~/.claude/skills`).
 - **INV-PRIV-06 (Non-Elevation)**: All tools run strictly in user space without requiring administrative or root elevation.
 - **INV-PLAT-09 (Cross-Platform Parity)**: Universal execution across Linux, Windows, and macOS with normalized path handling.
-- **INV-SLA-10 (48h / 5d Security SLA)**: Vulnerability reports acknowledged within 48 hours with a 5-business-day triage guarantee.
+- **INV-SLA-10 (48h / 5d Security SLA)**: Vulnerability reports acknowledged within 48 hours with a 5-business-day triage goal.
 
 ## Repository Structure
 

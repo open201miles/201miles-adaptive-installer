@@ -26,6 +26,33 @@ PRIVATE_PIN_ALLOWLIST_SCHEMA = "ellmos.ocean-private-pin-allowlist.v1"
 DEFAULT_MAIN_REF = "origin/main"
 _COMMIT_RE = re.compile(r"[a-f0-9]{40}")
 _GOVERNED_COMPONENTS = ("ocean", "bach", "gui")
+_REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_REF_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
+_GITHUB_SLUG_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+# Deliberately narrow transports: no passwords, query strings, escapes or file paths.
+_REPO_URL_RE = re.compile(
+    r"(?:(?:https://|ssh://git@)(?P<host>[A-Za-z0-9.-]+)(?::(?P<port>[0-9]{1,5}))?/"
+    r"|git@(?P<scp>[A-Za-z0-9.-]+):)(?P<path>[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)/?"
+)
+EXPECTED_ORIGIN_REPOS: dict[str, frozenset[str]] = {
+    "ocean": frozenset(
+        {
+            "open201miles/201miles-adaptive-installer",
+            "ellmos-ai/open-ocean",
+        }
+    ),
+    "bach": frozenset(
+        {
+            "ellmos-ai/bach",
+        }
+    ),
+    "gui": frozenset(
+        {
+            "open201miles/201miles-universal-gui",
+            "ellmos-ai/ellmos-system-gui",
+        }
+    ),
+}
 _ALLOWLIST_TOP_KEYS = frozenset({"schema", "pins"})
 _ALLOWLIST_ENTRY_REQUIRED_KEYS = frozenset({"component", "commit", "provenance"})
 _ALLOWLIST_ENTRY_OPTIONAL_KEYS = frozenset({"approved_by", "note", "repository", "ticket"})
@@ -46,17 +73,130 @@ def _run_git_probe(git: Path, repo: Path, *args: str) -> subprocess.CompletedPro
     )
 
 
-def _validate_main_ref(main_ref: str) -> str:
-    """Reject empty, option-like, or whitespace-containing main Git references."""
+def _parse_remote_tracking_ref(main_ref: str) -> tuple[str, str]:
+    """Validate main_ref as a remote-tracking ref and return (main_ref, remote_name)."""
     if (
         not isinstance(main_ref, str)
         or not main_ref
         or main_ref != main_ref.strip()
         or main_ref.startswith("-")
-        or any(ch.isspace() for ch in main_ref)
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in main_ref)
+        or "\\" in main_ref
+        or ".." in main_ref
+        or "//" in main_ref
+        or "@{" in main_ref
+        or main_ref.endswith("/")
+        or main_ref.endswith(".lock")
     ):
         raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate ist ungültig.")
-    return main_ref
+
+    if main_ref.startswith("refs/"):
+        if not main_ref.startswith("refs/remotes/"):
+            raise DesktopRuntimeError(
+                "Die angegebene Main-Referenz für das Paketbau-Gate muss eine Remote-Tracking-Referenz "
+                "(z. B. 'origin/main' oder 'refs/remotes/origin/main') sein."
+            )
+        tail = main_ref[len("refs/remotes/") :]
+    else:
+        tail = main_ref
+
+    parts = tail.split("/")
+    if len(parts) < 2:
+        raise DesktopRuntimeError(
+            "Die angegebene Main-Referenz für das Paketbau-Gate muss eine Remote-Tracking-Referenz "
+            "(z. B. 'origin/main' oder 'refs/remotes/origin/main') sein."
+        )
+    remote_name = parts[0]
+    if not _REMOTE_NAME_RE.fullmatch(remote_name) or remote_name == "refs" or remote_name.endswith(".lock"):
+        raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate nennt kein gültiges Remote.")
+    for segment in parts[1:]:
+        if (
+            not segment
+            or segment.startswith(".")
+            or segment.endswith(".lock")
+            or not _REF_SEGMENT_RE.fullmatch(segment)
+        ):
+            raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate ist ungültig.")
+    if parts[-1].endswith(".") or parts[-1].casefold() == "head":
+        raise DesktopRuntimeError("Die angegebene Main-Referenz für das Paketbau-Gate darf nicht auf HEAD verweisen.")
+    return main_ref, remote_name
+
+
+def _validate_main_ref(main_ref: str) -> str:
+    """Validate that main_ref is a safe remote-tracking Git reference."""
+    validated_ref, _ = _parse_remote_tracking_ref(main_ref)
+    return validated_ref
+
+
+def _repository_identity(value: str, *, allow_slug: bool = False) -> tuple[str, str] | None:
+    if allow_slug and _GITHUB_SLUG_RE.fullmatch(value):
+        value = "https://github.com/" + value
+    match = _REPO_URL_RE.fullmatch(value)
+    if not match:
+        return None
+    host = (match["host"] or match["scp"]).lower()
+    port = match["port"]
+    path = match["path"]
+    if (any(not label or label.startswith("-") or label.endswith("-") for label in host.split("."))
+            or any(not part or part in {".", "..", ".git"} for part in path.split("/"))
+            or (port and not 0 < int(port) <= 65535)):
+        return None
+    if host in {"github.com", "ssh.github.com"}:
+        path = path.removesuffix(".git")
+        allowed_port = "443" if value.startswith("https://") or host == "ssh.github.com" else "22"
+        if (port not in (None, allowed_port) or not _GITHUB_SLUG_RE.fullmatch(path)
+                or ".." in path or (host == "ssh.github.com" and value.startswith("https://"))):
+            return None
+        return "github.com", path.lower()
+    # Private hosts can distinguish case, transport, ports and relative SCP paths.
+    return value[:match.start("path")], path
+
+
+def _read_remote_url(git: Path, repo: Path, remote_name: str, *, component: str, ref: str) -> str:
+    error = f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}'"
+    remotes = _run_git_probe(git, repo, "remote")
+    if remotes.returncode or any(
+        name.startswith(remote_name + "/") and ref.startswith(name + "/")
+        for name in remotes.stdout.splitlines()
+    ):
+        raise DesktopRuntimeError(f"{error} ist nicht eindeutig zugeordnet.")
+    local = _run_git_probe(git, repo, "config", "--local", "--null", "--get-all", f"remote.{remote_name}.url")
+    if local.returncode or not local.stdout.endswith("\0"):
+        raise DesktopRuntimeError(f"{error} fehlt im Git-Repository.")
+    raw = local.stdout[:-1].split("\0")
+    effective = _run_git_probe(git, repo, "remote", "get-url", "--all", remote_name)
+    urls = effective.stdout.removesuffix("\n").split("\n")
+    identity = _repository_identity(raw[0])
+    if (effective.returncode or identity is None or len(raw) != len(urls)
+            or any(_repository_identity(url) != identity for url in raw + urls)):
+        raise DesktopRuntimeError(f"{error} ist ungültig oder widersprüchlich.")
+    return raw[0]
+
+
+def _verify_remote_url(
+    *,
+    component: str,
+    remote_name: str,
+    remote_url: str | None,
+    expected_repository: str | None = None,
+) -> None:
+    """Fail closed if remote_url is missing or does not match the expected canonical repository."""
+    if not remote_url:
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' fehlt im Git-Repository. "
+            f"Gib --{component}-reference-repo mit öffentlichem Remote an."
+        )
+    actual = _repository_identity(remote_url)
+    if expected_repository is not None:
+        if actual is not None and actual == _repository_identity(expected_repository, allow_slug=True):
+            return
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' stimmt nicht mit dem Allowlist-Repository überein."
+        )
+    if not actual or actual[0] != "github.com" or actual[1] not in EXPECTED_ORIGIN_REPOS[component]:
+        raise DesktopRuntimeError(
+            f"Paketbau-Gate ({component}): Remote-URL für '{remote_name}' entspricht keinem erwarteten Repository."
+        )
 
 
 def _validate_reference_repo(repo_path: Path, component: str) -> Path:
@@ -153,6 +293,8 @@ def _allowlist_provenance(
     repo_origin: str | None = None,
     main_commit: str | None = None,
     main_ref_present: bool | None = None,
+    remote_name: str | None = None,
+    remote_url: str | None = None,
 ) -> dict[str, Any]:
     """Build a structured provenance record for an explicitly allowlisted private pin."""
     record: dict[str, Any] = {
@@ -166,6 +308,10 @@ def _allowlist_provenance(
         record["main_ref_present"] = main_ref_present
     if repo_origin is not None:
         record["reference_repo"] = repo_origin
+    if remote_name is not None:
+        record["remote_name"] = remote_name
+    if remote_url is not None:
+        record["remote_url"] = remote_url
     record.update(allowlist_entry)
     return record
 
@@ -178,18 +324,22 @@ def _verify_source_ancestry(
     check_repo: Path | None,
     uses_external_reference: bool,
     main_ref: str,
+    remote_name: str,
     allowlist: dict[tuple[str, str], dict[str, str]],
 ) -> dict[str, Any]:
-    """Require commit ancestry in main_ref, failing closed unless allowlisted."""
+    """Require remote URL match and commit ancestry in main_ref, failing closed unless allowlisted."""
     allowlist_entry = allowlist.get((component, commit))
     repo_origin = "external_reference" if uses_external_reference else "packaged"
 
     if check_repo is None:
+        if allowlist_entry is not None and "repository" in allowlist_entry:
+            raise DesktopRuntimeError(f"Für das Allowlist-Repository ist --{component}-reference-repo erforderlich.")
         if allowlist_entry is not None:
             return _allowlist_provenance(
                 commit=commit,
                 main_ref=main_ref,
                 allowlist_entry=allowlist_entry,
+                remote_name=remote_name,
             )
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Für Commit {commit} fehlt ein Git-Repository "
@@ -197,20 +347,68 @@ def _verify_source_ancestry(
             "oder verwende einen expliziten Eintrag in der privaten Pin-Allowlist."
         )
 
-    ref_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{main_ref}^{{commit}}")
-    main_commit = ref_probe.stdout.strip()
-    if ref_probe.returncode != 0 or not _COMMIT_RE.fullmatch(main_commit):
-        if allowlist_entry is not None:
-            return _allowlist_provenance(
-                commit=commit,
-                main_ref=main_ref,
-                allowlist_entry=allowlist_entry,
-                repo_origin=repo_origin,
-                main_ref_present=False,
-            )
+    tail = main_ref.removeprefix("refs/remotes/")
+    # Exact lookup only. Preserve the caller's spelling in provenance and diagnostics.
+    target = f"refs/remotes/{tail}"
+    # A filesystem lookup can accept a case alias on Windows. Enumerate the
+    # actual spellings and bind the object ID and symbolic status to one row.
+    refs = _run_git_probe(git, check_repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)",
+                          "refs/remotes/")
+    if refs.returncode or refs.stderr:
+        raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Referenzliste nicht eindeutig lesbar.")
+    rows = [line.split("\t") for line in refs.stdout.splitlines()]
+    matches = [row for row in rows if row[0] == target]
+    if not matches and any(row[0].casefold() == target.casefold() for row in rows):
+        raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Referenz hat abweichende Schreibweise.")
+    missing_ref = not matches
+    if missing_ref:
+        # for-each-ref omits dangling symbolic refs.
+        symbolic = _run_git_probe(git, check_repo, "symbolic-ref", "--no-recurse", "-q", target)
+        if symbolic.returncode != 1:
+            raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Keine direkte Referenz.")
+        main_commit = ""
+    else:
+        if (len(matches) != 1 or len(matches[0]) != 3 or matches[0][2]
+                or not _COMMIT_RE.fullmatch(matches[0][1])):
+            raise DesktopRuntimeError(f"Paketbau-Gate ({component}): Keine direkte Referenz.")
+        main_commit = matches[0][1]
+    if missing_ref and allowlist_entry is None:
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Referenz '{main_ref}' fehlt im Git-Repository ({commit}); "
-            "ohne expliziten Eintrag in der privaten Pin-Allowlist wird abgebrochen."
+            f"gib --{component}-reference-repo an oder verwende einen expliziten Eintrag in der privaten Pin-Allowlist."
+        )
+
+    remote_url = _read_remote_url(git, check_repo, remote_name, component=component, ref=tail)
+    if missing_ref and allowlist_entry is not None:
+        if "repository" in allowlist_entry:
+            _verify_remote_url(
+                component=component,
+                remote_name=remote_name,
+                remote_url=remote_url,
+                expected_repository=allowlist_entry["repository"],
+            )
+        return _allowlist_provenance(
+            commit=commit,
+            main_ref=main_ref,
+            allowlist_entry=allowlist_entry,
+            repo_origin=repo_origin,
+            main_ref_present=False,
+            remote_name=remote_name,
+            remote_url=remote_url,
+        )
+
+    if allowlist_entry is None:
+        _verify_remote_url(
+            component=component,
+            remote_name=remote_name,
+            remote_url=remote_url,
+        )
+    elif "repository" in allowlist_entry:
+        _verify_remote_url(
+            component=component,
+            remote_name=remote_name,
+            remote_url=remote_url,
+            expected_repository=allowlist_entry["repository"],
         )
 
     commit_probe = _run_git_probe(git, check_repo, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
@@ -222,21 +420,27 @@ def _verify_source_ancestry(
                 allowlist_entry=allowlist_entry,
                 repo_origin=repo_origin,
                 main_commit=main_commit,
+                remote_name=remote_name,
+                remote_url=remote_url,
             )
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Commit {commit} ist im Referenz-Repository ({main_ref}) nicht vorhanden."
         )
 
     ancestry_probe = _run_git_probe(git, check_repo, "merge-base", "--is-ancestor", commit, main_commit)
-    if ancestry_probe.returncode == 0:
+    # Local ancestry cannot attest a public origin when the allowlist
+    # supplied (or waived) the remote identity check.
+    if ancestry_probe.returncode == 0 and allowlist_entry is None:
         return {
             "commit": commit,
             "status": "origin_main_ancestor",
             "main_ref": main_ref,
             "main_commit": main_commit,
             "reference_repo": repo_origin,
+            "remote_name": remote_name,
+            "remote_url": remote_url,
         }
-    if ancestry_probe.returncode == 1:
+    if ancestry_probe.returncode in (0, 1):
         if allowlist_entry is not None:
             return _allowlist_provenance(
                 commit=commit,
@@ -244,6 +448,8 @@ def _verify_source_ancestry(
                 allowlist_entry=allowlist_entry,
                 repo_origin=repo_origin,
                 main_commit=main_commit,
+                remote_name=remote_name,
+                remote_url=remote_url,
             )
         raise DesktopRuntimeError(
             f"Paketbau-Gate ({component}): Commit {commit} ist kein Vorfahre von '{main_ref}' ({main_commit}); "
@@ -288,7 +494,7 @@ def prepare_resources(
     ocean_reference_repo: Path | None = None,
     gui_reference_repo: Path | None = None,
 ) -> dict[str, Any]:
-    validated_main_ref = _validate_main_ref(main_ref)
+    validated_main_ref, remote_name = _parse_remote_tracking_ref(main_ref)
     allowlist = _load_private_pin_allowlist(private_pin_allowlist)
     explicit_refs = {
         "ocean": ocean_reference_repo,
@@ -359,6 +565,7 @@ def prepare_resources(
             check_repo=explicit_repo if explicit_repo is not None else packaged_repo,
             uses_external_reference=explicit_repo is not None,
             main_ref=validated_main_ref,
+            remote_name=remote_name,
             allowlist=allowlist,
         )
         for component, commit, explicit_repo, packaged_repo in source_targets
