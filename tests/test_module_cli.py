@@ -594,11 +594,12 @@ def test_optional_retained_checkout_is_visible_without_failing_transaction(monke
          "detail": {"cleanup": "preserved-checkout", "phase": "fetch", "dest": "fixture-stage",
                     "error": "sensitive stderr"}}]}
     monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
-        args, 0, json.dumps(payload).encode(), b""))
+        args, 0, json.dumps(payload).encode(), f"other\n{lifecycle.STAGE_LEFT_WARNING}left-stage\n".encode()))
     assert lifecycle.run_transaction(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path,
                                      workspace=path, modules_catalog=path, apply=True) == payload
     message = capsys.readouterr().err
     assert "git fetch" in message and "fixture-stage" in message and "sensitive stderr" not in message
+    assert f"{lifecycle.STAGE_LEFT_WARNING}left-stage" in message.splitlines() and "other" not in message
 
 
 def test_update_candidate_stops_on_required_fetch_failure(fixture, tmp_path):

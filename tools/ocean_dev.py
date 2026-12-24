@@ -69,6 +69,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bach_catalog_handoff import (  # noqa: E402
+    STAGE_LEFT_WARNING,
     UNPINNED_CATALOG_WARNING,
     CatalogHandoffError,
     parse_catalog,
@@ -647,8 +648,9 @@ def render_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _check_stage_entries(stage: Path) -> None:
-    """Reject links and Windows reparse points before path-based tree removal."""
+def _check_stage_entries(stage: Path) -> list[Path]:
+    """Reject links and Windows reparse points before path-based tree removal. Returns the read-only files."""
+    read_only = []
     pending = [stage]
     while pending:
         with os.scandir(pending.pop()) as entries:
@@ -659,6 +661,9 @@ def _check_stage_entries(stage: Path) -> None:
                     raise FetchError("redirected staging entry")
                 if stat.S_ISDIR(info.st_mode):
                     pending.append(Path(entry.path))
+                elif getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_READONLY:
+                    read_only.append(Path(entry.path))
+    return read_only
 
 
 def _stage_sources(
@@ -701,8 +706,7 @@ def _stage_sources(
                 return
             # fd-based rmtree unlinks symlinks without traversing them. On
             # path-based platforms also reject junctions and other reparse points.
-            if not shutil.rmtree.avoids_symlink_attacks:
-                _check_stage_entries(stage)
+            read_only = [] if shutil.rmtree.avoids_symlink_attacks else _check_stage_entries(stage)
             for result in staged.values():
                 if preserves_checkout(result):
                     return
@@ -713,11 +717,17 @@ def _stage_sources(
                         return
             if _unredirected_directory_identity(stage) != identity:
                 return
-            # Never chmod checkout entries, including hard links. Leave
-            # read-only remnants rather than retrying through an unsafe path.
+            # Windows does not delete read-only files, and Git marks its objects
+            # read-only. A file with a second hard link stays as it is: the
+            # attribute would change outside the staging directory too.
+            for path in read_only:
+                info = os.lstat(path)
+                if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                        and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    os.chmod(path, stat.S_IWRITE)
             shutil.rmtree(stage)
         except (OSError, FetchError):
-            print("Staging directory could not be safely removed.", file=sys.stderr)
+            print(f"{STAGE_LEFT_WARNING}{stage}", file=sys.stderr)
 
     if staged.keys() == pending.keys() and all(
         o.action == "fetched" and not preserves_checkout(o) for o in staged.values()

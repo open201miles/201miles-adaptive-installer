@@ -167,6 +167,50 @@ class StageCleanupTests(unittest.TestCase):
         cleanup = self.run_stage([(1, 1), (1, 1), (1, 2), (1, 1)], fd_safe=False, entry=entry, denied=True)
         cleanup.assert_called_once_with(Path("synthetic-stage"))
 
+    def test_real_git_checkout_is_removed_but_a_second_hard_link_stays_read_only(self):
+        import contextlib
+        import os
+        import stat
+
+        from tools import ocean_dev as dev
+
+        def git(*args, cwd):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                           cwd=cwd, check=True, capture_output=True)
+
+        for linked in (False, True):
+            with self.subTest(linked=linked), tempfile.TemporaryDirectory() as tmp:
+                parent = Path(tmp).resolve()
+                stage, outside = parent / "stage", parent / "outside"
+                stage.mkdir()
+
+                def fetch(*_args, **_kwargs):
+                    checkout = stage / "modules" / "fixture"
+                    checkout.mkdir(parents=True)
+                    git("init", "-q", cwd=checkout)
+                    (checkout / "a.txt").write_text("a", encoding="utf-8")
+                    git("add", "a.txt", cwd=checkout)
+                    blob = next(p for p in (checkout / ".git" / "objects").rglob("*") if p.is_file())
+                    self.assertFalse(blob.stat().st_mode & stat.S_IWRITE)  # Git's own read-only files
+                    if linked:
+                        os.link(blob, outside)
+                    return [fetch_place.FetchOutcome("module:fixture", "fetched", {"dest": str(checkout)},
+                                                     created_identity=dev._unredirected_directory_identity(checkout))]
+
+                comp = SimpleNamespace(ref="module:fixture", requirement="required")
+                plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
+                errors = io.StringIO()
+                with mock.patch.object(dev.tempfile, "mkdtemp", return_value=str(stage)), \
+                        mock.patch.object(dev, "plan_and_fetch", side_effect=fetch), \
+                        contextlib.redirect_stderr(errors), dev.ExitStack() as stack:
+                    dev._stage_sources(stack, [comp], {}, [plan])
+                kept = linked and os.name == "nt"  # POSIX needs write access to the folder only
+                self.assertEqual(stage.exists(), kept)
+                self.assertEqual(errors.getvalue(), f"{dev.STAGE_LEFT_WARNING}{stage}\n" if kept else "")
+                if linked:
+                    self.assertFalse(outside.stat().st_mode & stat.S_IWRITE)
+                    outside.chmod(0o600)  # also frees the object, so that TemporaryDirectory can remove it
+
 
 class MarkerTransactionTests(unittest.TestCase):
     def test_overlay_checked_before_resolution_only_for_public_marker(self):
