@@ -39,14 +39,12 @@ from tools.fetch_place import (
 from tools.ocean_lifecycle import START_LOCK, LifecycleError, _start_lock
 from tools.ocean_pyenv import workspace_python
 from tools.resolve_bundles import (
-    DEFAULT_COMPONENT_BINDINGS,
-    DEFAULT_SKILLS_REGISTRY,
     ResolvedComponent,
     load_component_bindings,
     load_system_manifest,
     resolve_module,
 )
-from tools.source_pins import DEFAULT_SOURCE_PINS, verify_source_pins
+from tools.source_pins import verify_source_pins
 
 
 CLI_SCHEMA = "ellmos.open-ocean.module-command.v1"
@@ -1276,11 +1274,3 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
     except Exception as exc:
         return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="failed",
                        message=f"Modulaktion fail-closed abgebrochen: {type(exc).__name__}: {exc}"), 4
-
-
-def module_input_defaults() -> dict[str, Path]:
-    return {
-        "component_bindings": DEFAULT_COMPONENT_BINDINGS,
-        "source_pins": DEFAULT_SOURCE_PINS,
-        "skills_registry": DEFAULT_SKILLS_REGISTRY,
-    }

@@ -1651,6 +1651,7 @@ def test_module_command_gets_the_workspace_path_as_given(monkeypatch):
     assert ocean.main([
         "module", "install", "x", "--bundles-root", "b", "--system-manifest", "s",
         "--modules-catalog", "c", "--workspace", str(given),
+        "--source-pins", "pins", "--skills-registry", "registry", "--component-bindings", "bindings",
     ]) == 0
     assert seen["workspace"] == given
 
@@ -1671,6 +1672,60 @@ def test_up_no_apply_guard_remains_unchanged(fixture, capsys):
     assert code == 3
     assert "benötigt --apply" in output.err
     assert not workspace.exists()
+
+
+MODULE_PATH_OPTIONS = (
+    "--bundles-root", "--system-manifest", "--modules-catalog", "--component-bindings",
+    "--source-pins", "--skills-registry", "--workspace",
+)
+
+
+@pytest.mark.parametrize("action", ["list", "install", "remove"])
+@pytest.mark.parametrize("option", MODULE_PATH_OPTIONS)
+@pytest.mark.parametrize("value", [None, "", " \t "])
+def test_module_requires_explicit_nonblank_paths(tmp_path, monkeypatch, capsys, action, option, value):
+    def unexpected_execution(*args, **kwargs):
+        pytest.fail("invalid paths must fail before module execution")
+
+    monkeypatch.setattr(ocean, "execute_module_command", unexpected_execution)
+    monkeypatch.setattr(ocean, "execute_module_list", unexpected_execution)
+    args = ["module", action]
+    if action != "list":
+        args.extend(["fixture-module", "--apply"])
+    for flag in MODULE_PATH_OPTIONS:
+        if flag != option:
+            args.extend([flag, str(tmp_path / flag[2:])])
+        elif value is not None:
+            args.append(f"{flag}={value}")
+    with pytest.raises(SystemExit) as exc:
+        ocean.main([*args, "--json"])
+    output = capsys.readouterr()
+    report = json.loads(output.out)
+    assert exc.value.code == 2 and output.err == ""
+    assert report["schema"] == module_cli.CLI_SCHEMA
+    assert report["action"] == action and report["result"] == "failed"
+    assert option in report["message"] and report["changes"] == []
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("action", ["list", "install", "remove"])
+def test_module_parser_preserves_explicit_profile_paths(action):
+    parser = ocean.build_parser()
+    args = ["module", action]
+    if action != "list":
+        args.append("fixture-module")
+    paths = {
+        "--bundles-root": ".", "--system-manifest": "fixture/system.json",
+        "--modules-catalog": "fixture/catalog.json", "--skills-registry": "fixture/skills.json",
+        "--component-bindings": "architecture/ocean-full-dev.component-bindings.v1.json",
+        "--source-pins": "architecture/ocean-full-dev.source-pins.v1.json",
+        "--workspace": "fixture workspace",
+    }
+    for flag, path in paths.items():
+        args.extend([flag, path])
+    parsed = parser.parse_args(args)
+    for flag, path in paths.items():
+        assert getattr(parsed, flag[2:].replace("-", "_")) == Path(path)
 
 
 def test_module_parser_error_with_json_returns_command_receipt(capsys):

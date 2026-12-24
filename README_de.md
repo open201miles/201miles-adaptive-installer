@@ -185,6 +185,8 @@ sequenceDiagram
     Dev-->>Operator: Ergebnis des Rollbacks melden
 ```
 
+Gib für `module list`, `module install` und `module remove` alle sieben Pfade ausdrücklich an (`--bundles-root`, `--system-manifest`, `--modules-catalog`, `--component-bindings`, `--source-pins`, `--skills-registry`, `--workspace`).
+
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
 
 `ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück und verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau. Er setzt keine Schreibsperre und führt selbst weder einen Fetch noch einen Klon aus; seine Git-Aufrufe laufen ohne optionale Sperren und ohne Lazy Fetch. Ist eine Workspace-Sperre aktiv, enthält der Bericht `blocked` mit dem Grund `workspace-locked`, weil install und remove dann mit Exit 6 abbrechen würden. Nicht auflösbare Katalogeinträge überspringt er einzeln. Installationen mit gültigem Beleg zeigt er auch dann an, wenn die Installationsplanung sie überspringen würde.

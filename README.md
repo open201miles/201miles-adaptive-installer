@@ -184,6 +184,8 @@ sequenceDiagram
     Dev-->>Operator: Return the rollback result
 ```
 
+For `module list`, `module install`, and `module remove`, pass all seven paths explicitly (`--bundles-root`, `--system-manifest`, `--modules-catalog`, `--component-bindings`, `--source-pins`, `--skills-registry`, `--workspace`).
+
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
 
 `ocean module list --json` uses the same workspace and source options, without a catalog ID. It returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It runs the same local source-pin checks as an install preview. The command takes no write lock and performs no fetch or clone of its own; its Git calls run with optional locks and lazy fetch disabled. While a workspace lock is active, the report carries `blocked` with reason `workspace-locked`, because install and remove would stop with exit 6. It skips unresolvable catalog entries individually and includes receipt-backed placements even when the install plan would skip them.
