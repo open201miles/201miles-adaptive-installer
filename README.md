@@ -451,7 +451,7 @@ Python 3.12 and Git are required for this route. Run all commands in the directo
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 9ed341716abd3aa2d8f12cc2b82a649b2efdaae0
+git -C ../bundles checkout 6194e49b96e7f6c6e7055c793aaa90799d67b73f
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
