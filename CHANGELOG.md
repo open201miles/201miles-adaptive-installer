@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-19
 
+- The source pins and both READMEs now name recipe commit `6194e49`. It raises the mile201 host, USMC and lock-master; the shared GUI stays at 0.2.45. `ocean update` brings an existing workspace there.
+
 - `ocean plan`, `up` and `module install|remove` require the public `marker` source contract to match the copy shipped with the installer and verify its catalog digest before using the catalog. For missing, non-regular or unreadable catalogs, they report the selected path and the reason in German.
 
 - `ocean module install` and `remove` accept `--expect-commit` in preview and check it again under the write lock on apply. Exit code 10 reports a commit mismatch before any module changes.
