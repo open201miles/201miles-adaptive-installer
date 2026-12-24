@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 # Here, not in source_pins, so the packaged desktop backend can match it without loading source_pins.
 UNPINNED_CATALOG_WARNING = "Warnung: Der Modulkatalog ist im Quellenvertrag nicht gepinnt."
+STAGE_LEFT_WARNING = "Warnung: Ein temporärer Ordner konnte nicht entfernt werden: "
 
 
 class CatalogHandoffError(ValueError):
