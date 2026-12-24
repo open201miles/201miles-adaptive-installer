@@ -25,11 +25,10 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub has few macOS runners: pull requests get the commit status schleuse/mac from our own Mac, main runs here.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Require complete package test matrix
@@ -85,10 +84,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub has few macOS runners: pull requests get the commit status schleuse/mac from our own Mac, main runs here.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         python-version: ["3.10", "3.11", "3.12", "3.13"]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -132,11 +130,10 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # GitHub has few macOS runners: pull requests get the commit status schleuse/mac from our own Mac, main runs here.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3, 4, 5]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -177,7 +174,8 @@ jobs:
       fail-fast: false
       matrix:
         # macos-latest: the real runtime start must keep working on a fresh Mac (agenda A15, T-20261205-266430447)
-        os: [ubuntu-latest, macos-latest]
+        # GitHub has few macOS runners: pull requests get the commit status schleuse/mac from our own Mac, main runs here.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository

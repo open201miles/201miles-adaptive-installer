@@ -39,10 +39,10 @@ def test_ci_workflow_integrity():
     assert "ruff check" in content
     assert "compileall" in content
     assert "pytest" in content
-    # All three matrices must skip the same macOS cells, or a package shard misses its test plan.
-    excludes = re.findall(r"exclude: .*", content)
-    assert len(excludes) == 3 and len(set(excludes)) == 1
-    assert "github.event_name == 'pull_request'" in excludes[0]
+    # All three matrices must drop macOS in the same runs, or a package shard misses its test plan.
+    systems = re.findall(r"^        os: .*windows-latest.*", content, re.M)
+    assert len(systems) == 3 and len(set(systems)) == 1
+    assert "github.event_name == 'pull_request'" in systems[0]
     # The regular, slow, package-plan, and package-shard jobs install separately.
     assert content.count('python -m pip install -e ".[test,gui]"') == 4
 
