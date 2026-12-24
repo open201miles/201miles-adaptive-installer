@@ -15,11 +15,8 @@ documents pinned Astro releases, native read-only adapters and open runtime gate
 [![Version](https://img.shields.io/badge/version-0.1.2-blue.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/open201miles/201miles-adaptive-installer/actions/workflows/ci.yml/badge.svg)](https://github.com/open201miles/201miles-adaptive-installer/actions/workflows/ci.yml)
-[![Pytest](https://img.shields.io/badge/pytest-360%20passed-brightgreen.svg)](tests/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational.svg)](https://github.com/open201miles/201miles-adaptive-installer)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Security Policy](https://img.shields.io/badge/security-48h%20SLA%20%7C%205d%20Triage-blue.svg)](SECURITY.md)
-[![Privacy](https://img.shields.io/badge/privacy-100%25%20Local--First%20%7C%20Zero--Egress-brightgreen.svg)](SECURITY.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![LLM Ready](https://img.shields.io/badge/LLM--Ready-llms.txt-orange.svg)](llms.txt)
 [![Changelog](https://img.shields.io/badge/changelog-v0.1.2-orange.svg)](CHANGELOG.md)
@@ -696,11 +693,9 @@ update both. Security issues go through the channel below, not public issues.
 
 Security and data integrity are governed by [`SECURITY.md`](SECURITY.md):
 - **48-Hour Response SLA**: All vulnerability reports acknowledged within 48 hours.
-- **5-Business-Day Triage Guarantee**: Detailed impact analysis and mitigation timeline within 5 working days.
+- **5-Business-Day Triage Goal**: Detailed impact analysis and mitigation timeline within 5 working days.
 - **Official Security Contacts**:
-  - `security@ellmos.ai`
-  - `security@open-bricks.org`
-  - Fallback: `support@lukasgeiger.com`, `lukas@open-bricks.org`
+  - `kontakt@lukas-geiger-ai.de`
 - **Advisory Channel**: [GitHub Security Advisories](https://github.com/open201miles/201miles-adaptive-installer/security/advisories)
 
 ---

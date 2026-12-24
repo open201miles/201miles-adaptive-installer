@@ -62,7 +62,7 @@ INLINE_CODE = re.compile(r"`[^`\n]+`")
 # deliberate mention of the old name.
 ALLOWED = (
     r"https://github\.com/ellmos-ai/(?:bach|rinnsal)\b",  # not moved yet; no new home to link to
-    r"security@ellmos\.ai",  # published security contact
+    r"kontakt@lukas-geiger-ai\.de",  # published security contact
     r"\bellmos[-.](?!ai\b)[a-z0-9][a-z0-9.-]*",  # module IDs, schemas, file names (ellmos-module.v2.json)
     r"\bopen-ocean(?=[./][a-z])",  # file, schema and path names (open-ocean.skeleton.v1.json)
     r"(?:formerly|früher|ehem\.) BACH",  # the one place where the old name is named on purpose
