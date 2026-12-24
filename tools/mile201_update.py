@@ -15,11 +15,36 @@ from typing import Any
 
 from tools import desktop_update as promotion
 from tools import ocean_lifecycle as lifecycle
+from tools.fetch_place import is_git_sha
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
 from tools.ocean_pyenv import (
     ENV_DIR, PyenvError, _base_python, _own_leftover, _read_receipt, download_wheels, ensure_env, module_sources,
     read_lock,
 )
+
+
+class OptionalModuleLoss(lifecycle.LifecycleError):
+    """The candidate would drop an installed module before promotion."""
+
+    def __init__(self, lost: list[str], unavailable: list[str], changed: list[str]) -> None:
+        super().__init__("Update gestoppt. Bisher verfügbare Module würden fehlen: " + ", ".join(lost))
+        self.report = {"status": "blocked", "changed": changed, "optional_unavailable": unavailable,
+                       "would_lose": lost}
+
+
+def _optional_state(plan: dict[str, Any], *, preview: bool = False) -> tuple[set[str], set[str]]:
+    transaction = plan.get("transaction") or {}
+    components = transaction.get("components", [])
+    optional = {item["ref"] for item in components if item.get("requirement") == "optional"}
+    resolved = {item["ref"] for item in components if item.get("status") == "resolved"}
+    missing = set(transaction.get("optional_unavailable") or [])
+    missing.update(item["ref"] for item in transaction.get("fetch", [])
+                   if item.get("action") == "optional-unavailable")
+    # A planned checkout has not yet been attempted. Only apply can establish
+    # loss or recovery when the plan has no definitive availability signal.
+    if not preview:
+        missing.update(optional - resolved)
+    return resolved, missing & {item["ref"] for item in components}
 
 
 def _composition(plan: dict[str, Any]) -> tuple[Any, bool, dict[str, Any]]:
@@ -28,7 +53,20 @@ def _composition(plan: dict[str, Any]) -> tuple[Any, bool, dict[str, Any]]:
     if (plan.get("runtime") or {}).get("id") != "mile201" or any(item.get("kind") != "module" for item in components):
         raise lifecycle.LifecycleError("'ocean update' gibt es nur für mile201-Zusammenstellungen, die nur aus Modulen bestehen.")
     details = {item["ref"]: item.get("detail") or {} for item in components}
-    pins = {ref: (item.get("binding") or {}).get("commit") or item.get("source_commit") for ref, item in details.items()}
+    # As in ocean_pyenv.module_sources, an unbound Git module can carry
+    # its only commit pin in the first matching fetch record.
+    fetches = plan["transaction"].get("fetch", [])
+    pins = {}
+    for ref, item in details.items():
+        pin = (item.get("binding") or {}).get("commit") or item.get("source_commit")
+        if not pin and item.get("binding") is None:
+            sha = next((
+                entry["detail"].get("sha") for entry in fetches
+                if isinstance(entry, dict) and entry.get("ref") == ref and isinstance(entry.get("detail"), dict)
+            ), None)
+            if is_git_sha(sha):
+                pin = sha
+        pins[ref] = pin
     return plan["composition"]["id"], any("archive_sha256" in item for item in details.values()), pins
 
 
@@ -54,7 +92,9 @@ def _stage(
     candidate = stage / "workspace"
     (stage / "profile").mkdir()
     transaction, _catalog, _digest = lifecycle._run_transaction_with_catalog_capture(
-        modules_catalog=modules_catalog, transaction_options={**options, "workspace": candidate, "apply": True},
+        modules_catalog=modules_catalog, transaction_options={
+            **options, "workspace": candidate, "apply": True, "update_guard": stage / ".checkout-pending",
+        },
     )
     plan = lifecycle.lifecycle_plan(transaction)
     lifecycle._assert_composition_complete(plan, candidate)
@@ -115,6 +155,17 @@ def update_from_paths(
         raise lifecycle.LifecycleError(f"Update nicht möglich: {exc}", exit_code=getattr(exc, "exit_code", 4)) from exc
 
 
+def _checkout_pending(stage: Path) -> bool:
+    """Only a definitely absent guard permits cleanup of an unfinished transaction."""
+    try:
+        (stage / ".checkout-pending").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _update(
     workspace: Path, modules_catalog: Path, options: dict[str, Any], environment: dict[str, Any],
     health_timeout: float, *, apply: bool,
@@ -146,20 +197,41 @@ def _update(
 
     prefix = f".ocean-update-{hashlib.sha256(str(workspace).encode('utf-8')).hexdigest()[:12]}-"
 
-    def changed(plan: dict[str, Any]) -> list[str]:
+    available, old_missing = _optional_state(install["plan"])
+    # The installed modules passed _verify_installed. A stale warning in
+    # their report cannot authorize dropping a verified checkout.
+    old_missing -= available
+
+    def changes(plan: dict[str, Any]) -> dict[str, Any]:
         new_id, _gui, new_pins = _composition(plan)
         if new_id != composition_id:
             raise lifecycle.LifecycleError(f"Das Rezept beschreibt '{new_id}', installiert ist '{composition_id}'.")
-        return sorted(ref for ref in old_pins.keys() | new_pins.keys() if old_pins.get(ref) != new_pins.get(ref))
+        resolved, missing = _optional_state(plan, preview=not apply)
+        difference = old_pins.keys() ^ new_pins.keys()
+        difference.update(ref for ref in old_pins.keys() & new_pins.keys() if old_pins[ref] != new_pins[ref])
+        # Removed declarations are recipe changes, not failed fetches.
+        lost = available & missing
+        recovered = (resolved - missing) & old_missing
+        changed = sorted(difference | lost | recovered)
+        if apply and lost:
+            raise OptionalModuleLoss(sorted(lost), sorted(missing | lost), changed)
+        report: dict[str, Any] = {"changed": changed}
+        if missing:
+            report["optional_unavailable"] = sorted(missing)
+        return report
 
     if not apply:
         plan = lifecycle.plan_from_paths(
             modules_catalog=modules_catalog, workspace=workspace.parent / f"{prefix}plan", **options,
         )
-        return {"status": "planned", "workspace": str(workspace), "changed": changed(plan), "plan": plan}
+        return {"status": "planned", "workspace": str(workspace), **changes(plan), "plan": plan}
 
     # Left behind by a kill before the journal existed. A backup with items is a replaced version nobody could archive.
     for leftover in [*workspace.parent.glob(prefix + "*"), *profile.glob(".update-backup-*")]:
+        # The child may have left an unverified checkout. Never rely on
+        # successfully writing a retention notice after the failure.
+        if _checkout_pending(leftover):
+            continue
         if not any(leftover.glob("item-*")):
             promotion.discard(leftover)
     bridge = lifecycle._read_json(workspace / "ocean.gui-bridge.json", missing={})
@@ -172,11 +244,16 @@ def _update(
             ensure_env(workspace, apply=True, **environment)
 
     stage = Path(tempfile.mkdtemp(prefix=prefix, dir=workspace.parent))
+    candidate_ready = False
+    preserve_stage = False
     try:
         candidate, plan = _stage(
             stage, modules_catalog=modules_catalog, options=options, launch=launch, previous_bridge=bridge,
         )
-        difference = changed(plan)
+        # Only _stage's successful return proves the report, composition,
+        # projection and install record were all accepted.
+        candidate_ready = True
+        difference = changes(plan)
         if environment["lock_path"] is not None:
             ensure_env(candidate, **environment)  # dry run: lock, build requirements, interpreter, module pins
             if environment["wheelhouse"] is None:
@@ -205,7 +282,23 @@ def _update(
                 lifecycle.start_installed_runtime(workspace)
             raise
         status = "rolled-back" if result.get("update_rolled_back") else "updated"
-        return {**result, "status": status, "changed": difference}
+        if status == "rolled-back":
+            difference = {"changed": []}
+            if old_missing:
+                difference["optional_unavailable"] = sorted(old_missing)
+        return {**result, "status": status, **difference}
+    except lifecycle.LifecycleError as exc:
+        preserve_stage = exc.preserve_workspace
+        if not candidate_ready and not preserve_stage and _checkout_pending(stage):
+            preserve_stage = True
+            raise lifecycle.LifecycleError(
+                f"{exc}\nUpdate-Kandidat zur Prüfung erhalten. Fundort: {stage}",
+                exit_code=exc.exit_code, preserve_workspace=True,
+            ) from exc
+        raise
     finally:
-        if stage.exists() and not journal.exists():
+        # Interrupts, I/O errors and incomplete child output need no parsed
+        # report to protect an armed candidate.
+        if (not preserve_stage and (candidate_ready or not _checkout_pending(stage))
+                and stage.exists() and not journal.exists()):
             promotion.discard(stage)

@@ -409,6 +409,9 @@
         "--bundles-root",
         "--system-manifest",
         "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
         "--workspace"
       ]
     },
@@ -431,6 +434,9 @@
         "--bundles-root",
         "--system-manifest",
         "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
         "--workspace"
       ]
     },
@@ -457,6 +463,9 @@
         "--bundles-root",
         "--system-manifest",
         "--modules-catalog",
+        "--component-bindings",
+        "--source-pins",
+        "--skills-registry",
         "--workspace"
       ]
     },
@@ -671,5 +680,5 @@
       "bound": true
     }
   ],
-  "sha256": "7f21bb679f9fbc0306a9f795763298d6ab378ac1849b3daab3c2ea749ee66de6"
+  "sha256": "aaec34b5e8e42bf8bdc243dbd377c227fc25cbbec0ba8fe66e7483238e7ad5ae"
 }

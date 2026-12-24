@@ -29,22 +29,22 @@ from tools.fetch_place import (
     FetchError,
     _run_git_workspace_proof,
     _safe_catalog_id,
+    checkout_failure_message,
     force_rmtree,
     plan_and_fetch,
+    preserves_checkout,
     resolve_pin_for_module,
     verify_fetched_workspace_module,
 )
 from tools.ocean_lifecycle import START_LOCK, LifecycleError, _start_lock
 from tools.ocean_pyenv import workspace_python
 from tools.resolve_bundles import (
-    DEFAULT_COMPONENT_BINDINGS,
-    DEFAULT_SKILLS_REGISTRY,
     ResolvedComponent,
     load_component_bindings,
     load_system_manifest,
     resolve_module,
 )
-from tools.source_pins import DEFAULT_SOURCE_PINS, verify_source_pins
+from tools.source_pins import verify_source_pins
 
 
 CLI_SCHEMA = "ellmos.open-ocean.module-command.v1"
@@ -559,9 +559,9 @@ def _verify_module_sources(args: Any) -> tuple[dict[str, Any], dict[str, Any]]:
             print(UNPINNED_CATALOG_WARNING, file=sys.stderr)
         catalog = parse_catalog(catalog_bytes, args.modules_catalog)
         bindings = load_component_bindings(args.component_bindings)
+        binding_hash = source_verification.module_binding_hash(args.bundles_root, args.component_bindings)
     except Exception as exc:
         raise ModuleCommandError(f"Quellen oder Pins sind ungültig: {exc}", exit_code=3) from exc
-    binding_hash = source_verification.receipt["recipe"]["component_bindings_content_hash"]
     if bindings.get("content_hash") != binding_hash:
         raise ModuleCommandError("Component-Bindings stimmen nicht mit dem geprüften Source-Pin überein.",
                                  exit_code=3)
@@ -868,7 +868,9 @@ def _install_apply(
     tree_sha256: str | None = None
     git_meta_sha256: str | None = None
     promoted = False
-    preserve_staging = False
+    # Until Fetch/Place returns a usable result, cleanup authority is unknown.
+    preserve_staging = True
+    checking_checkout = False
     try:
         _check_workspace_locks(workspace)
         outcomes = plan_and_fetch([component], catalog, stage_root, apply=True)
@@ -876,36 +878,46 @@ def _install_apply(
         if outcome is None or outcome.action != "fetched":
             detail = outcome.detail if outcome is not None else {}
             reason = detail.get("reason") or detail.get("error") or outcome.action if outcome else "Fetch/Place lieferte kein Ergebnis"
-            preserve_staging = bool(
-                outcome is not None and (
-                    outcome.action in {"skipped-present-in-workspace", "preserved"}
-                    or detail.get("never_overwritten") is True
-                    or detail.get("cleanup") == "preserved-checkout"
-                    or detail.get("preserved") is True
-                )
-            )
+            preserve_staging = outcome is None or outcome.action == "failed" or preserves_checkout(outcome)
             if preserve_staging:
                 raise ModuleCommandError(
-                    f"Fetch/Place hat einen Checkout ausdrücklich erhalten. Fundort: {stage_root}",
+                    f"{checkout_failure_message(detail.get('phase') or 'staging')}. "
+                    f"Keine Bereinigung. Fundort: {detail.get('dest') or stage_root}",
                     exit_code=5, result="preserved",
                 )
             raise ModuleCommandError(f"Fetch/Place fehlgeschlagen: {reason}", exit_code=4)
         if outcome.detail.get("sha") != pin or outcome.detail.get("head") != pin:
-            raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3)
-        _unredirected_directory(stage_target)
+            try:
+                stage_target.lstat()
+            except FileNotFoundError:
+                raise ModuleCommandError("Fetch/Place lieferte einen abweichenden Commit-Pin.", exit_code=3) from None
+            except OSError:
+                pass
+            raise ModuleCommandError(f"Commit-Pin nicht bestätigt. Fundort: {stage_target}",
+                                     exit_code=5, result="preserved")
+        # From here through the second proof and both hashes, a checkout
+        # exists and every failure leaves it untouched for inspection.
+        checking_checkout = True
+        created = getattr(outcome, "created_identity", None)
+        if not created or not created[1] or _unredirected_directory(stage_target) != created:
+            raise ModuleCommandError(f"Staging-Identität unklar. Fundort: {stage_root}",
+                                     exit_code=5, result="preserved")
         _assert_tree_has_no_reparse_points(stage_target)
         verify_fetched_workspace_module(stage_target, stage_root, module_id, repository, pin)
         tree_sha256 = _tree_sha256(stage_target)
         git_meta_sha256 = _git_meta_sha256(stage_target)
         module_identity = _unredirected_directory(stage_target)
-        if module_identity is None:
-            raise ModuleCommandError("Temporäres Modulverzeichnis ist verschwunden.", exit_code=4)
+        if module_identity != created:
+            raise ModuleCommandError(f"Staging-Identität verändert. Fundort: {stage_root}",
+                                     exit_code=5, result="preserved")
+        checking_checkout = False
         if target.exists() or target.is_symlink():
-            raise ModuleCommandError("Ziel ist während der Installation entstanden; fremde Inhalte bleiben erhalten.",
+            raise ModuleCommandError(f"Ziel ist während der Installation entstanden. Staging erhalten. Fundort: {stage_target}",
                                      exit_code=5, result="preserved")
         _check_workspace_locks(workspace)
         # Capture the mkdtemp-owned checkout identity before os.replace; never
         # authorize rollback with an identity observed after promotion.
+        preserve_staging = False
         os.replace(stage_target, target)
         promoted = True
         current_identity = _unredirected_directory(target)
@@ -994,15 +1006,22 @@ def _install_apply(
                     f"Rollback fehlgeschlagen; Modul bleibt erhalten: {rollback_error}. Fundort: {target}",
                     exit_code=8, result="preserved",
                 ) from exc
+        if not promoted and preserve_staging and checking_checkout:
+            raise ModuleCommandError(
+                f"Staging-Prüfung fehlgeschlagen. Keine Bereinigung. Fundort: {stage_target}",
+                exit_code=5, result="preserved",
+            ) from exc
         if isinstance(exc, ModuleCommandError):
             raise
         raise ModuleCommandError(f"Installation fehlgeschlagen: {exc}", exit_code=4) from exc
     finally:
         try:
-            if (not preserve_staging and stage_root.exists()
+            if (not preserve_staging and stage_identity and stage_identity[1] and stage_root.exists()
                     and _unredirected_directory(stage_root) == stage_identity):
                 _check_workspace_locks(workspace)
-                force_rmtree(stage_root)
+                remaining = _unredirected_directory(stage_target, allow_missing=True)
+                if remaining is None or (not promoted and module_identity and remaining == module_identity):
+                    force_rmtree(stage_root)
         except (ModuleCommandError, OSError):
             pass
 
@@ -1255,11 +1274,3 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
     except Exception as exc:
         return _report(module_id, action, target, receipt_path, pin=pin, repository=repository, result="failed",
                        message=f"Modulaktion fail-closed abgebrochen: {type(exc).__name__}: {exc}"), 4
-
-
-def module_input_defaults() -> dict[str, Path]:
-    return {
-        "component_bindings": DEFAULT_COMPONENT_BINDINGS,
-        "source_pins": DEFAULT_SOURCE_PINS,
-        "skills_registry": DEFAULT_SKILLS_REGISTRY,
-    }

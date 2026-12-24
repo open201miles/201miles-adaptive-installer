@@ -15,11 +15,8 @@ documents pinned Astro releases, native read-only adapters and open runtime gate
 [![Version](https://img.shields.io/badge/version-0.1.2-blue.svg)](pyproject.toml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/open201miles/201miles-adaptive-installer/actions/workflows/ci.yml/badge.svg)](https://github.com/open201miles/201miles-adaptive-installer/actions/workflows/ci.yml)
-[![Pytest](https://img.shields.io/badge/pytest-360%20passed-brightgreen.svg)](tests/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational.svg)](https://github.com/open201miles/201miles-adaptive-installer)
 [![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Security Policy](https://img.shields.io/badge/security-48h%20SLA%20%7C%205d%20Triage-blue.svg)](SECURITY.md)
-[![Privacy](https://img.shields.io/badge/privacy-100%25%20Local--First%20%7C%20Zero--Egress-brightgreen.svg)](SECURITY.md)
 [![License MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![LLM Ready](https://img.shields.io/badge/LLM--Ready-llms.txt-orange.svg)](llms.txt)
 [![Changelog](https://img.shields.io/badge/changelog-v0.1.2-orange.svg)](CHANGELOG.md)
@@ -184,6 +181,8 @@ sequenceDiagram
     Dev-->>Operator: Return the rollback result
 ```
 
+For `module list`, `module install`, and `module remove`, pass all seven paths explicitly (`--bundles-root`, `--system-manifest`, `--modules-catalog`, `--component-bindings`, `--source-pins`, `--skills-registry`, `--workspace`).
+
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
 
 `ocean module list --json` uses the same workspace and source options, without a catalog ID. It returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It runs the same local source-pin checks as an install preview. The command takes no write lock and performs no fetch or clone of its own; its Git calls run with optional locks and lazy fetch disabled. While a workspace lock is active, the report carries `blocked` with reason `workspace-locked`, because install and remove would stop with exit 6. It skips unresolvable catalog entries individually and includes receipt-backed placements even when the install plan would skip them.
@@ -215,8 +214,8 @@ The JSON command result uses `ellmos.open-ocean.module-command.v1`. Its persiste
 | 0 | `planned`, `noop`, `installed`, `removed` | Preview, no-op or completed operation. |
 | 2 | `failed` | Invalid arguments or unknown catalog ID. |
 | 3 | `failed` | Source, binding or pin validation failed; local `resolved_source` entries are currently unsupported. |
-| 4 | `failed` | Fetch or other operation failed. |
-| 5 | `preserved` | Foreign content or local Git state was retained. |
+| 4 | `failed` | An operation failed without a reported preservation decision. |
+| 5 | `preserved` | A failed fetch or verification left a checkout for inspection, or foreign content or local Git state was retained. Check `message` for the location. |
 | 6 | `blocked` | A workspace lock or active lifecycle start lock was found. |
 | 7 | `failed` | Workspace or module path safety check failed. |
 | 8 | `preserved` | Removal/rollback could not safely finish; inspect `quarantine_path` or `message`. |
@@ -472,6 +471,9 @@ python ocean.py plan --bundles-root ../bundles \
 ```
 
 The plan also says how many required components `up` still has to download.
+`plan --json` lists known gaps under `transaction.preflight.blocking_required_components`.
+Planning does not contact Git remotes. `planned` means the pin is declared and its reachability is unchecked.
+During apply the installer fetches new Git sources into temporary storage. A failed required fetch stops the run before placement or activation. Missing optional sources are reported separately (`optional_unavailable` in the transaction).
 
 Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. On a new computer, `up --apply` ends with exit code 4: the modules are in place, but mile201 cannot start yet because its Python packages (FastAPI and others) are missing. The message names `ocean env` as the next step. Build the workspace environment from the marker recipe lock and start the runtime:
 
@@ -691,11 +693,9 @@ update both. Security issues go through the channel below, not public issues.
 
 Security and data integrity are governed by [`SECURITY.md`](SECURITY.md):
 - **48-Hour Response SLA**: All vulnerability reports acknowledged within 48 hours.
-- **5-Business-Day Triage Guarantee**: Detailed impact analysis and mitigation timeline within 5 working days.
+- **5-Business-Day Triage Goal**: Detailed impact analysis and mitigation timeline within 5 working days.
 - **Official Security Contacts**:
-  - `security@ellmos.ai`
-  - `security@open-bricks.org`
-  - Fallback: `support@lukasgeiger.com`, `lukas@open-bricks.org`
+  - `kontakt@lukas-geiger-ai.de`
 - **Advisory Channel**: [GitHub Security Advisories](https://github.com/open201miles/201miles-adaptive-installer/security/advisories)
 
 ---
