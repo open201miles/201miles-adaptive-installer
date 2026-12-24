@@ -19,7 +19,6 @@ jobs:
     needs:
       - package-tests
       - package-test-shards
-    if: always()
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -28,14 +27,10 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
+        # Few macOS runners are available: pull requests test only the newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.10"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Require complete package test matrix
-        if: ${{ always() && (needs.package-tests.result != 'success' || needs.package-test-shards.result != 'success') }}
-        run: exit 1
-
       - name: Check out repository
         uses: actions/checkout@v4
 
@@ -79,6 +74,21 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
 
+  # GitHub does not count a skipped job as a failure. This job turns red if a matrix did not run or did not pass.
+  complete-matrix:
+    name: Complete test matrix
+    needs:
+      - package-tests
+      - package-test-shards
+      - tests
+    if: always()
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every matrix to succeed
+        if: needs.package-tests.result != 'success' || needs.package-test-shards.result != 'success' || needs.tests.result != 'success'
+        run: exit 1
+
   package-tests:
     name: Package test plan (${{ matrix.os }}, Python ${{ matrix.python-version }})
     timeout-minutes: 10
@@ -87,8 +97,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
+        # Few macOS runners are available: pull requests test only the newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.10"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -135,8 +145,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         shard: [0, 1, 2, 3, 4, 5]
-        # Few macOS runners are available: pull requests test the oldest and newest Python there, main tests all.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
+        # Few macOS runners are available: pull requests test only the newest Python there, main tests all.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.10"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository

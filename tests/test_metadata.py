@@ -43,6 +43,13 @@ def test_ci_workflow_integrity():
     excludes = re.findall(r"exclude: .*", content)
     assert len(excludes) == 3 and len(set(excludes)) == 1
     assert "github.event_name == 'pull_request'" in excludes[0]
+    # The test matrix waits for its preliminary jobs. If it is skipped, one job must still turn red.
+    jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:(?:    .*)?\n)+)", content.split("\njobs:\n", 1)[1], re.M))
+    assert "always()" not in jobs["tests"].split("    steps:", 1)[0]
+    gate = jobs["complete-matrix"]
+    assert "    if: always()\n" in gate and "run: exit 1" in gate
+    for job in ("package-tests", "package-test-shards", "tests"):
+        assert f"      - {job}\n" in gate and f"needs.{job}.result != 'success'" in gate
     # The regular, slow, package-plan, and package-shard jobs install separately.
     assert content.count('python -m pip install -e ".[test,gui]"') == 4
 
