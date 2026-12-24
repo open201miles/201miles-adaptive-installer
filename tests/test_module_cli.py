@@ -17,6 +17,7 @@ import pytest
 import ocean
 import tools.module_cli as module_cli
 import tools.ocean_lifecycle as lifecycle
+import tools.source_pins as source_pins
 from tools.ocean_dev import main as ocean_dev_main
 from tools.resolve_bundles import canonical_hash
 from tools.source_pins import MARKER_SOURCE_PINS
@@ -231,6 +232,71 @@ def _pin_catalog(fixture) -> str:
     contract["content_hash"] = canonical_hash(contract)
     path.write_text(json.dumps(contract), encoding="utf-8")
     return expected
+
+
+@pytest.mark.parametrize("case", ["valid", "outside", "rehashed", "untracked", "registry"])
+def test_marker_module_overlay_is_bound_to_recipe_commit(fixture, capsys, monkeypatch, case):
+    recipe = Path(fixture["recipe"])
+    marker = recipe / "marker"
+    marker.mkdir()
+    overlay = marker / "component-bindings.json"
+    original = Path(fixture["bindings"])
+    overlay.write_bytes(original.read_bytes())
+    registry = marker / "registry-bindings.json"
+    document = {
+        "schema": "ellmos.component-registry-bindings.v1",
+        "sources": json.loads(original.read_bytes())["sources"],
+    }
+    document["content_hash"] = canonical_hash(document)
+    registry.write_text(json.dumps(document), encoding="utf-8")
+    catalog = marker / "modules.catalog.json"
+    catalog.write_bytes(Path(fixture["catalog"]).read_bytes())
+    fixture.update(bindings=overlay, catalog=catalog)
+    repository = "https://github.com/open201miles/201miles-bundles"
+    _git(recipe, "remote", "set-url", "origin", repository)
+    if case == "untracked":
+        (recipe / ".gitignore").write_text("marker/component-bindings.json\n", encoding="utf-8")
+    _git(recipe, "add", ".")
+    _git(recipe, "commit", "-m", "Separate registry and module overlay")
+    path = Path(fixture["source_pins"])
+    pins = json.loads(path.read_bytes())
+    pins["recipe"].update(
+        repository=repository, commit=_git(recipe, "rev-parse", "HEAD"),
+        component_bindings={"path": "marker/registry-bindings.json", "content_hash": document["content_hash"]},
+        modules_catalog={"path": "marker/modules.catalog.json", "sha256": hashlib.sha256(catalog.read_bytes()).hexdigest()},
+    )
+    pins["content_hash"] = canonical_hash(pins)
+    path.write_text(json.dumps(pins), encoding="utf-8")
+    monkeypatch.setattr(source_pins, "MARKER_SOURCE_PINS", path)
+    if case == "outside":
+        external = path.parent / "external.json"
+        external.write_bytes(overlay.read_bytes())
+        fixture["bindings"] = external
+    elif case == "registry":
+        fixture["bindings"] = registry
+    elif case == "rehashed":
+        _git(recipe, "update-index", "--assume-unchanged", "marker/component-bindings.json")
+        altered = json.loads(overlay.read_bytes())
+        altered["id"] = "different-overlay"
+        altered["content_hash"] = canonical_hash(altered)
+        overlay.write_text(json.dumps(altered), encoding="utf-8")
+    assert not _git(recipe, "status", "--porcelain")
+    code, report = _invoke_json(fixture, capsys, "list")
+    if case == "valid":
+        assert code == 0, report
+        assert report["modules"][0]["state"] == "absent"
+        code, preview = _invoke_json(fixture, capsys)
+        assert code == 0 and preview["pin"]["value"] == fixture["module_pin"]
+    else:
+        assert code == 3, report
+        assert not report["modules"]
+        assert {
+            "rehashed": "Component-Bindings stimmen nicht",
+            "outside": "Expected module bindings",
+            "untracked": "Cannot read pinned module bindings",
+            "registry": "unsupported component-binding schema",
+        }[case] in report["message"]
+    assert list(Path(fixture["workspace"]).iterdir()) == []
 
 
 @pytest.mark.parametrize("command", ["plan", "up", "install", "remove"])
@@ -460,14 +526,100 @@ def test_up_transaction_preserves_checkout_at_wrong_commit(fixture, capsys, appl
     args = [*_composition_args(fixture), "--json"]
     if apply:
         args.append("--apply")
-    assert ocean_dev_main(args) == 0
+    assert ocean_dev_main(args) == (4 if apply else 0)
     report = json.loads(capsys.readouterr().out)
+    assert report["preflight"]["state"] == "blocked"
     assert report["components"][0]["status"] == "unresolved"
     outcome = report["fetch"][0]
     assert outcome["action"] == "skipped-present-in-workspace"
     assert "HEAD does not match the catalog commit pin" in outcome["detail"]["reason"]
     assert not (workspace / "ocean-dev.activation-log.json").exists()
     assert _git(installed, "rev-parse", "HEAD") == wrong_head
+
+
+@pytest.mark.parametrize("command", ["up", "update"])
+@pytest.mark.parametrize("phase", ["fetch", "init", "checkout", "head", "identity", "provider-verification"])
+def test_failed_checkout_reaches_lifecycle_caller(monkeypatch, command, phase):
+    from tools import fetch_place, mile201_update
+
+    path = Path("synthetic")
+    dest = path / "stage" / "modules" / "fixture-module"
+    error = fetch_place.SourceUnavailable("sensitive stderr") if phase == "fetch" else fetch_place._CheckoutFailure(phase)
+    outcome = fetch_place._checkout_failure("module:fixture-module", dest, error)
+    if phase == "fetch":
+        assert "git fetch" in outcome.detail["error"]
+    else:
+        outcome.detail["error"] = "sensitive stderr"
+    payload = {"fetch": [outcome.as_dict(), {"ref": "module:other", "action": "planned",
+                                            "detail": {"dest": "unrelated-workspace"}}],
+               "activate": [], "preflight": {"blocking_required_components": [
+                   {"ref": outcome.ref, "reason": "fetch-failed"}]}}
+    monkeypatch.setattr(lifecycle, "finish_interrupted_update", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: None)
+    monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *_: None)
+    monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda *_: b'{"modules":[]}')
+    monkeypatch.setattr(Path, "touch", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "resolve", lambda p, **kw: p)
+    monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 4, json.dumps(payload).encode(), b"sensitive stderr"))
+    options = dict(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path, gui_archive=None)
+    pattern = "module:fixture-module.*git fetch" if phase == "fetch" else "module:fixture-module"
+    with pytest.raises(lifecycle.LifecycleError, match=pattern) as stopped:
+        if command == "update":
+            mile201_update._stage(path, modules_catalog=path, options=options, launch={}, previous_bridge={})
+        else:
+            lifecycle.up_from_paths(**options, workspace=path, modules_catalog=path, host="localhost", port=8810)
+    message = str(stopped.value)
+    assert stopped.value.exit_code == 4
+    assert "module:fixture-module" in message and str(dest) in message
+    assert "unrelated-workspace" not in message and "sensitive stderr" not in message
+    expected = {"fetch": "git fetch", "head": "HEAD"}.get(phase, phase)
+    assert expected in message and "Keine Bereinigung" in message
+
+
+def test_nonretained_failure_keeps_original_reason_and_omits_other_modules():
+    report = {"fetch": [
+        {"ref": "module:mile201", "action": "failed", "detail": {"error": "does not match pinned commit"}},
+        {"ref": "module:other", "action": "planned", "detail": {"dest": "unrelated-workspace"}},
+    ], "activate": []}
+    proc = subprocess.CompletedProcess([], 4, json.dumps(report), "unrelated stderr")
+    assert lifecycle._transaction_failure(proc).strip() == "- module:mile201: does not match pinned commit"
+
+
+def test_optional_retained_checkout_is_visible_without_failing_transaction(monkeypatch, capsys):
+    path = Path("synthetic")
+    payload = {"optional_unavailable": ["module:demo"], "fetch": [
+        {"ref": "module:demo", "action": "optional-unavailable",
+         "detail": {"cleanup": "preserved-checkout", "phase": "fetch", "dest": "fixture-stage",
+                    "error": "sensitive stderr"}}]}
+    monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 0, json.dumps(payload).encode(), b""))
+    assert lifecycle.run_transaction(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path,
+                                     workspace=path, modules_catalog=path, apply=True) == payload
+    message = capsys.readouterr().err
+    assert "git fetch" in message and "fixture-stage" in message and "sensitive stderr" not in message
+
+
+def test_update_candidate_stops_on_required_fetch_failure(fixture, tmp_path):
+    from tools import mile201_update
+
+    # Real update staging, subprocess and file:// Git remote, with a syntactically
+    # correct pin that is absent from the source repository.
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    original = fixture["workspace"] / "existing"
+    original.write_bytes(b"old")
+    catalog = fixture["catalog"]
+    catalog.write_bytes(catalog.read_bytes().replace(fixture["module_pin"].encode(), b"a" * 40))
+    options = dict(bundles_root=fixture["recipe"], system_manifest=fixture["system"],
+                   skills_registry=fixture["skills_registry"], source_pins=fixture["source_pins"],
+                   component_bindings=fixture["bindings"], gui_archive=None)
+    with pytest.raises(lifecycle.LifecycleError, match="module:fixture-module.*git fetch") as stopped:
+        mile201_update._stage(stage, modules_catalog=catalog, options=options, launch={}, previous_bridge={})
+    assert stopped.value.exit_code == 4
+    assert not (stage / "workspace").exists()
+    assert original.read_bytes() == b"old"
 
 
 def _bind_fixture_to_provider(fixture):
@@ -812,10 +964,11 @@ def test_wrong_commit_pin_is_rejected_without_leaving_placement(fixture, capsys)
 
     code, report = _invoke_json(fixture, capsys, apply=True)
 
-    assert code == 4
-    assert report["result"] == "failed"
+    assert code == 5
+    assert report["result"] == "preserved"
     assert not (Path(fixture["workspace"]) / "modules" / "fixture-module").exists()
-    assert not list(Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*"))
+    stage, = Path(fixture["workspace"]).glob("modules/.ocean-module-stage-*")
+    assert str(stage) in report["message"]
 
 
 def test_component_binding_pin_is_used_for_install(fixture, capsys):
@@ -1175,6 +1328,123 @@ def test_remove_preserves_changed_fetch_head(fixture, capsys):
     assert code == 5
     assert report["result"] == "preserved"
     assert fetch_head.is_file()
+
+
+@pytest.mark.parametrize("phase", ["init", "fetch", "checkout"])
+def test_fetch_failure_preserves_module_cli_stage(monkeypatch, phase):
+    from tools import fetch_place
+
+    workspace = Path("workspace")
+    target, receipt = module_cli._module_paths(workspace, "sample")
+    stage = workspace / "modules" / "stage"
+    pin = "a" * 40
+    repository = "https://example.invalid/sample"
+    component = SimpleNamespace(ref="module:sample", kind="module", status="unresolved", detail={
+        "catalog_id": "sample", "source_type": "git-repository", "repository": repository,
+    })
+    catalog = {"modules": [{"id": "sample", "commit_sha": pin, "source_of_truth": {
+        "type": "git-repository", "repository": repository,
+    }}]}
+    monkeypatch.setattr(module_cli, "_check_workspace_locks", lambda path: None)
+    monkeypatch.setattr(module_cli, "_read_receipt", lambda *a: None)
+    monkeypatch.setattr(module_cli, "_unredirected_directory", lambda path: (1, 2))
+    monkeypatch.setattr(module_cli.tempfile, "mkdtemp", lambda **kw: str(stage))
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "resolve", lambda path, **kw: path)
+    monkeypatch.setattr(Path, "exists", lambda path: path == stage)
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(fetch_place, "_unredirected_directory_identity", lambda path: (1, 3))
+    monkeypatch.setattr(fetch_place, "_run_git", lambda args, cwd: subprocess.CompletedProcess(
+        args, int(args[0] == phase), "", "sensitive stderr"))
+    for module in (module_cli, fetch_place):
+        monkeypatch.setattr(module, "force_rmtree", lambda path: pytest.fail("cleanup attempted"))
+    with pytest.raises(module_cli.ModuleCommandError) as caught:
+        module_cli._install_apply(SimpleNamespace(workspace=workspace), "sample", target, receipt, pin,
+                                  repository, component, catalog)
+    assert caught.value.result == "preserved"
+    assert f"git {phase}" in str(caught.value) and str(stage / "modules" / "sample") in str(caught.value)
+    assert "sensitive stderr" not in str(caught.value)
+
+
+@pytest.mark.parametrize("failure", ["proof", "tree", "meta", "reparse", "identity", "pin"])
+def test_secondary_checkout_failure_reports_preserved_location(monkeypatch, failure):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    workspace = Path("workspace")
+    stage = workspace / "modules" / "stage"
+    checkout = stage / "modules" / "sample"
+    pin = "a" * 40
+    args = SimpleNamespace(catalog_id="sample", module_action="install", workspace=workspace, apply=True)
+    for name in ("_assert_resolved_workspace", "_check_workspace_locks", "_assert_start_lock_path"):
+        monkeypatch.setattr(module_cli, name, lambda path: None)
+    monkeypatch.setattr(module_cli, "_resolve_workspace_once", lambda p: p)
+    monkeypatch.setattr(module_cli, "_module_write_lock", lambda p: nullcontext())
+    monkeypatch.setattr(module_cli, "_read_receipt", lambda *a: None)
+    monkeypatch.setattr(module_cli, "_verify_inputs", lambda *a: ({}, pin, "fixture", object()))
+    monkeypatch.setattr(module_cli.tempfile, "mkdtemp", lambda **kw: str(stage))
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "exists", lambda path: path in (stage, checkout))
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(Path, "lstat", lambda path: SimpleNamespace())
+    result = SimpleNamespace(action="fetched", detail={"sha": pin, "head": None if failure == "pin" else pin},
+                             created_identity=(1, 2))
+    monkeypatch.setattr(module_cli, "plan_and_fetch", lambda *a, **kw: [result])
+    monkeypatch.setattr(module_cli, "_unredirected_directory",
+                        lambda path, **kw: (1, 3) if failure == "identity" and path == checkout else (1, 2))
+    for phase, name, error in (
+        ("proof", "verify_fetched_workspace_module", module_cli.FetchError("private stderr")),
+        ("tree", "_tree_sha256", OSError("private stderr")),
+        ("meta", "_git_meta_sha256", module_cli.ModuleCommandError("private stderr", exit_code=5, result="preserved")),
+        ("reparse", "_assert_tree_has_no_reparse_points", module_cli.ModuleCommandError("private stderr", exit_code=7)),
+    ):
+        monkeypatch.setattr(module_cli, name, Mock(side_effect=error if phase == failure else None))
+    monkeypatch.setattr(module_cli, "force_rmtree", lambda path: pytest.fail("cleanup attempted"))
+    monkeypatch.setattr(module_cli.os, "replace", lambda *a: pytest.fail("promotion attempted"))
+    report, code = module_cli.execute_module_command(args)
+    assert code == 5 and report["result"] == "preserved"
+    assert str(checkout) in report["message"] and "private stderr" not in report["message"]
+    assert report["changes"] == []
+
+
+@pytest.mark.parametrize("failure", ["unknown", "changed", "rejected"])
+def test_failed_provider_proof_protects_real_stage(tmp_path, monkeypatch, failure):
+    from tools import fetch_place
+
+    module_id = "fixture-module"
+    workspace = tmp_path.resolve()
+    target, receipt = module_cli._module_paths(workspace, module_id)
+    pin = "a" * 40
+    repository = "https://example.invalid/fixture"
+    component = SimpleNamespace(ref="module:" + module_id, kind="module", status="unresolved", detail={
+        "catalog_id": module_id, "source_type": "git-repository", "repository": repository,
+        "binding": {"commit": pin, "placement_id": module_id, "repository": repository},
+    })
+    placed = []
+
+    def place(ref, repo, sha, dest, **kwargs):
+        dest.mkdir(parents=True)
+        placed.append(dest)
+        identity = fetch_place._unredirected_directory_identity(dest)
+        if failure == "unknown":
+            identity = None
+        elif failure == "changed":
+            identity = (identity[0], identity[1] + 1)
+        return fetch_place.FetchOutcome(ref, "fetched", created_identity=identity)
+
+    def verify(*args):
+        assert failure == "rejected"
+        raise fetch_place.FetchError("synthetic proof failure")
+
+    monkeypatch.setattr(fetch_place, "_place_checkout", place)
+    monkeypatch.setattr(fetch_place, "verify_bound_provider", verify)
+    monkeypatch.setattr(module_cli, "force_rmtree", lambda path: pytest.fail("staging cleanup attempted"))
+    with pytest.raises(module_cli.ModuleCommandError) as caught:
+        module_cli._install_apply(SimpleNamespace(workspace=workspace), module_id, target, receipt, pin,
+                                  repository, component, {"modules": [{"id": module_id}]})
+    assert caught.value.exit_code == 5 and caught.value.result == "preserved"
+    assert placed[0].is_dir() and str(placed[0].parent.parent) in str(caught.value)
+    assert not target.exists() and not receipt.exists()
 
 
 def test_install_preserves_staging_checkout_when_fetch_place_marks_it_retained(

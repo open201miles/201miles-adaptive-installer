@@ -41,7 +41,10 @@ from urllib.parse import urlsplit
 from tools.install_binding import binding_for_runtime, new_install_binding
 from tools.module_binding import bound_module_dir
 from tools.ocean_pyenv import env_command, required_module_install_problems, workspace_python
-from tools.fetch_place import FetchError, verify_bound_provider, verify_fetched_workspace_module
+from tools.fetch_place import (
+    FetchError, FetchOutcome, checkout_failure_message, existing_checkout_reason, preserves_checkout,
+    verify_bound_provider, verify_fetched_workspace_module,
+)
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
@@ -75,9 +78,10 @@ DEFAULT_CHAT_BASE_URL = "http://127.0.0.1:11434/v1"  # Ollama
 class LifecycleError(RuntimeError):
     """The composition cannot safely advance to the requested lifecycle state."""
 
-    def __init__(self, message: str, *, exit_code: int = 4) -> None:
+    def __init__(self, message: str, *, exit_code: int = 4, preserve_workspace: bool = False) -> None:
         super().__init__(message)
         self.exit_code = exit_code
+        self.preserve_workspace = preserve_workspace
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,52 @@ class RuntimeProvider:
         }
 
 
+class UnsafeUpdateCheckout(LifecycleError):
+    """The candidate cannot safely be promoted or discarded."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"Update gestoppt. {reason}. Keine Bereinigung. Fundort: {path}",
+                         preserve_workspace=True)
+        self.report = {"status": "blocked", "preserve_workspace": True, "dest": str(path), "reason": reason}
+
+
+def _check_update_checkout(item: dict[str, Any], workspace: Path) -> None:
+    detail = item.get("detail", {})
+    if not isinstance(detail, dict):
+        raise UnsafeUpdateCheckout(workspace, "Unvollständiger Checkout-Bericht")
+    outcome = FetchOutcome(item.get("ref", ""), item["action"], detail)
+    unavailable = outcome.action == "optional-unavailable"
+    protected = preserves_checkout(outcome)
+    if not unavailable and not protected and "dest" not in detail:
+        return
+
+    # Only an ordinary fetch failure in the separate scratch tree may
+    # retain a checkout without protecting the entire update candidate.
+    raw = detail.get("dest")
+    dest = workspace
+    if isinstance(raw, str) and raw.isprintable() and "://" not in raw and ".." not in Path(raw).parts:
+        path = Path(raw)
+        if path.is_absolute() and path.is_relative_to(workspace.parent):
+            dest = path
+            if (not protected and outcome.action in {"placed", "fetched"}
+                    and path.parent == workspace / "modules"):
+                try:
+                    if path.resolve(strict=False) == path:
+                        return
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        elif (unavailable and detail.get("phase") == "fetch" and not detail.get("never_overwritten")
+              and not detail.get("preserved") and detail.get("cleanup") == "preserved-checkout"
+              and path.is_absolute() and path.parent.name == "modules"
+              and path.parent.parent.name.startswith("ocean-fetch-")):
+            try:
+                if path.resolve(strict=False) == path and not path.is_relative_to(workspace.parent.resolve()):
+                    return
+            except (OSError, RuntimeError, ValueError):
+                pass
+    raise UnsafeUpdateCheckout(dest, existing_checkout_reason(detail.get("reason")))
+
+
 def run_transaction(
     *,
     bundles_root: Path,
@@ -114,6 +164,7 @@ def run_transaction(
     gui_source_commit: str | None = None,
     gui_archive_sha256: str | None = None,
     catalog_bytes: bytes | None = None,
+    update_guard: Path | None = None,
 ) -> dict[str, Any]:
     """Run the existing transaction CLI and return its JSON report."""
     command = [
@@ -140,6 +191,10 @@ def run_transaction(
         command.append("--apply")
     if catalog_bytes is not None:
         command.append("--catalog-stdin")
+    if update_guard is not None:
+        # Arm before dispatch: even a crash or a full disk after publication
+        # must not turn an uncertain checkout into an ordinary leftover.
+        update_guard.touch(exist_ok=False)
     completed = subprocess.run(
         command,
         cwd=TOOLS_DIR.parent,
@@ -156,10 +211,13 @@ def run_transaction(
     )
     if proc.returncode != 0:
         hint = _other_recipe_hint(workspace, source_pins, gui_archive_sha256)
+        retained: list[Path] = []
+        failure = _transaction_failure(proc, retained=retained)
         raise LifecycleError(
             (hint + "\n" if hint else "")
-            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {_transaction_failure(proc)}",
+            + f"Installer-Transaktion fehlgeschlagen (Exit {proc.returncode}): {failure}",
             exit_code=proc.returncode,
+            preserve_workspace=any(path.is_relative_to(workspace) for path in retained),
         )
     try:
         report = json.loads(proc.stdout)
@@ -167,23 +225,62 @@ def run_transaction(
         raise LifecycleError(f"Installer-Transaktion lieferte kein gültiges JSON: {exc}") from exc
     if not isinstance(report, dict):
         raise LifecycleError("Installer-Transaktion lieferte kein JSON-Objekt")
+    if update_guard is not None:
+        for field in ("fetch", "activate"):
+            entries = report.get(field)
+            if not isinstance(entries, list):
+                raise UnsafeUpdateCheckout(workspace, f"Unvollständiger Update-Bericht ({field})")
+            for item in entries:
+                if not isinstance(item, dict) or not isinstance(item.get("action"), str) or not item["action"]:
+                    raise UnsafeUpdateCheckout(workspace, f"Unvollständiger Update-Bericht ({field})")
+                _check_update_checkout(item, workspace)
+                if item["action"] == "failed":
+                    raise UnsafeUpdateCheckout(workspace, f"Widersprüchlicher Update-Bericht ({field})")
+    if report.get("optional_unavailable"):
+        print("Optionale Module nicht verfügbar: " + ", ".join(report["optional_unavailable"]), file=sys.stderr)
+        for item in report.get("fetch", []):
+            if item.get("action") == "optional-unavailable":
+                notice = _retained_checkout_notice(item.get("detail") or {})
+                if notice:
+                    print(f"- {item.get('ref')}: {notice}", file=sys.stderr)
     return report
 
 
-def _transaction_failure(proc: subprocess.CompletedProcess[str]) -> str:
+def _retained_checkout_notice(detail: dict[str, Any]) -> str | None:
+    if detail.get("never_overwritten"):
+        reason = existing_checkout_reason(detail.get("reason"))
+    elif detail.get("cleanup") == "preserved-checkout":
+        reason = checkout_failure_message(detail.get("phase") or "staging")
+    else:
+        return None
+    dest = detail.get("dest")
+    safe = isinstance(dest, str) and dest.isprintable() and "://" not in dest and ".." not in Path(dest).parts
+    return f"{reason}. Keine Bereinigung." + (f" Fundort: {dest}" if safe else "")
+
+
+def _transaction_failure(proc: subprocess.CompletedProcess[str], *, retained: list[Path] | None = None) -> str:
     """Only the failed entries of a transaction report, never the whole plan."""
     try:
         report = json.loads(proc.stdout)
         blocked = (report.get("preflight") or {}).get("blocking_required_components") or []
         reasons = {item["ref"]: item["reason"] for item in blocked}
-        for item in [*report["fetch"], *report["activate"]]:
+        for item in [*report.get("fetch", []), *report.get("activate", [])]:
+            detail = item.get("detail") or {}
+            if item.get("action") not in {"failed", "skipped-present-in-workspace", "optional-unavailable"}:
+                continue
+            notice = _retained_checkout_notice(detail)
+            if retained is not None and detail.get("dest") and notice:
+                retained.append(Path(detail["dest"]))
             if item.get("action") == "failed":
-                reasons[item.get("ref")] = (item.get("detail") or {}).get("error") or "failed"
+                reasons[item.get("ref")] = notice or detail.get("error") or "failed"
+            elif notice:
+                reasons[item.get("ref")] = notice
     except (ValueError, KeyError, TypeError, AttributeError):
         reasons = {}
     if reasons:
         return "".join(f"\n- {ref}: {reason}" for ref, reason in reasons.items())
-    return proc.stderr.strip() or proc.stdout.strip() or "transaction failed without output"
+    # Truncated JSON can contain the entire plan, including unrelated paths.
+    return proc.stderr.strip() or "transaction failed without a usable report"
 
 
 def _other_recipe_hint(workspace: Path, source_pins: Path, gui_archive_sha256: str | None) -> str | None:

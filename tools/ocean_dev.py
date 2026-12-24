@@ -57,7 +57,11 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import stat
 import sys
+import tempfile
+from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -70,7 +74,10 @@ from bach_catalog_handoff import (  # noqa: E402
     parse_catalog,
     read_catalog_bytes,
 )
-from fetch_place import FetchError, force_rmtree, place_gui_release, plan_and_fetch  # noqa: E402
+from fetch_place import (  # noqa: E402
+    FetchError, FetchOutcome, _unredirected_directory_identity, force_rmtree, place_gui_release,
+    checkout_failure_message, existing_checkout_reason, plan_and_fetch, preserves_checkout,
+)
 from gui_release import GuiReleaseError, verify_gui_archive  # noqa: E402
 from host_adapters import known_adapters  # noqa: E402
 from repository_renames import canonical_provider_url  # noqa: E402
@@ -114,7 +121,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
-from source_pins import SourcePinError, verify_source_pins  # noqa: E402
+from source_pins import SourcePinError, SourcePinVerification, verify_source_pins  # noqa: E402
 
 DEFAULT_WORKSPACE = Path.home() / "ocean-dev"
 
@@ -163,6 +170,7 @@ def _skills_source_root(skills_registry: Path) -> Path:
 def resolve_and_verify(
     args: argparse.Namespace,
     *,
+    source_pin_verification: SourcePinVerification | None = None,
     verified_skills_registry: dict[str, Any] | None = None,
     catalog: dict[str, Any] | None = None,
 ) -> tuple[list[Any], list[Any], str, dict[str, str] | None, dict[str, Any]]:
@@ -177,6 +185,13 @@ def resolve_and_verify(
         ring=args.ring,
     )
     component_bindings = load_component_bindings(args.component_bindings)
+    # Private desktop pins describe the registry itself. Only marker supplies
+    # a second overlay, and --no-component-bindings consumes no overlay at all.
+    if (source_pin_verification is not None and source_pin_verification.separate_marker_overlay
+            and args.component_bindings is not None):
+        expected = source_pin_verification.module_binding_hash(args.bundles_root, args.component_bindings)
+        if component_bindings.get("content_hash") != expected:
+            raise ResolveError("Module bindings do not match the pinned marker recipe")
 
     verifications = []
     component_lists = []
@@ -246,7 +261,7 @@ def required_component_preflight(
     activate_by_ref = {outcome.get("ref"): outcome.get("action") for outcome in activate_outcomes}
     blockers: list[dict[str, str]] = []
     allowed_module_actions = {
-        "planned", "present", "present-in-workspace", "present-pinned-provider", "skipped-present-in-workspace", "placed",
+        "planned", "present", "present-in-workspace", "present-pinned-provider", "placed",
     }
     allowed_skill_actions = {"planned", "skipped-already-present", "activated", "skipped-exists"}
 
@@ -609,7 +624,21 @@ def render_text(report: dict[str, Any]) -> str:
     lines.append("")
     lines.append(f"Fetch+Place ({len(report['fetch'])} module component(s)):")
     for o in report["fetch"]:
-        reason = o["detail"].get("reason") if o["action"] == "skipped-present-in-workspace" else None
+        reason = None
+        if o["detail"].get("never_overwritten") and o["action"] in ("failed", "skipped-present-in-workspace"):
+            reason = existing_checkout_reason(o["detail"].get("reason")) + ". No cleanup attempted."
+            dest = o["detail"].get("dest")
+            if isinstance(dest, str) and dest.isprintable() and "://" not in dest and ".." not in Path(dest).parts:
+                reason += f" Inspect {dest} before retrying."
+        elif o["action"] == "failed" and o["detail"].get("phase") == "provider-verification":
+            reason = "Provider verification failed. No cleanup attempted. Check the target folder before retrying."
+        if o["detail"].get("cleanup") == "preserved-checkout":
+            phase = o["detail"].get("phase", "staging")
+            reason = f"{checkout_failure_message(phase)}. No cleanup attempted."
+            if o["detail"].get("dest"):
+                reason += f" Inspect {o['detail']['dest']} before retrying."
+        elif o["detail"].get("phase") == "staging":
+            reason = "Cannot create staging directory."
         lines.append(f"  [{o['action']:>26}] {o['ref']}" + (f" — {reason}" if reason else ""))
     lines.append("")
     lines.append(f"Activate ({len(report['activate'])} skill component(s)), host={report['host']}, target={report['skills_dir']}:")
@@ -618,7 +647,106 @@ def render_text(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _check_stage_entries(stage: Path) -> None:
+    """Reject links and Windows reparse points before path-based tree removal."""
+    pending = [stage]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if (stat.S_ISLNK(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise FetchError("redirected staging entry")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+
+
+def _stage_sources(
+    stack: ExitStack, components: list[ResolvedComponent], catalog: Path | dict[str, Any],
+    prospective: list[FetchOutcome],
+) -> dict[str, FetchOutcome]:
+    """Fetch once into a disposable workspace. Never give it activation or rollback ownership."""
+    pending = {item.ref: item for item in prospective if item.action == "planned" and "sha" in item.detail}
+    if not pending:
+        return {}
+    # A TemporaryDirectory finalizer would also remove retained checkouts.
+    try:
+        stage = Path(tempfile.mkdtemp(prefix="ocean-fetch-"))
+    except OSError:
+        for plan in pending.values():
+            plan.action = "failed"
+            plan.detail.pop("dest", None)
+            plan.detail.update({"phase": "staging", "error": "cannot create staging directory"})
+        return {}
+    try:
+        # Canonicalize the temporary parent (e.g. /var on macOS), never a
+        # replacement link at the directory we just created.
+        stage = stage.parent.resolve(strict=True) / stage.name
+        identity = _unredirected_directory_identity(stage)
+        if not identity or not identity[1]:
+            raise FetchError("unknown staging identity")
+    except (OSError, FetchError):
+        for plan in pending.values():
+            plan.action = "failed"
+            plan.detail.update({"error": "staging identity unavailable", "phase": "identity",
+                                "cleanup": "preserved-checkout", "dest": str(stage)})
+        return {}
+    selected = [deepcopy(c) for c in components if c.ref in pending]
+    optional = {c.ref for c in selected if c.requirement == "optional"}
+    staged = {item.ref: item for item in plan_and_fetch(selected, catalog, stage, apply=True)}
+
+    def cleanup_owned_stage() -> None:
+        try:
+            if _unredirected_directory_identity(stage) != identity:
+                return
+            # fd-based rmtree unlinks symlinks without traversing them. On
+            # path-based platforms also reject junctions and other reparse points.
+            if not shutil.rmtree.avoids_symlink_attacks:
+                _check_stage_entries(stage)
+            for result in staged.values():
+                if preserves_checkout(result):
+                    return
+                if result.action == "fetched":
+                    expected = result.created_identity
+                    if (not expected or not expected[1]
+                            or _unredirected_directory_identity(Path(result.detail["dest"])) != expected):
+                        return
+            if _unredirected_directory_identity(stage) != identity:
+                return
+            # Never chmod checkout entries, including hard links. Leave
+            # read-only remnants rather than retrying through an unsafe path.
+            shutil.rmtree(stage)
+        except (OSError, FetchError):
+            print("Staging directory could not be safely removed.", file=sys.stderr)
+
+    if staged.keys() == pending.keys() and all(
+        o.action == "fetched" and not preserves_checkout(o) for o in staged.values()
+    ):
+        stack.callback(cleanup_owned_stage)
+    for ref, plan in pending.items():
+        result = staged.get(ref) or FetchOutcome(ref, "failed", {"error": "missing staged module"})
+        if result.action != "fetched":
+            # Only a missing optional fetch may be skipped. A failed
+            # identity check or an unsafe destination still aborts the transaction.
+            skip = ref in optional and result.detail.get("phase") == "fetch"
+            plan.action = "optional-unavailable" if skip else "failed"
+            # Replace the prospective workspace destination with the real
+            # staging location. Never claim a module path we did not observe.
+            plan.detail.update({
+                "phase": result.detail.get("phase", "staging"),
+                "cleanup": "preserved-checkout",
+                "dest": result.detail.get("dest") or str(stage),
+                "error": "optional-source-unavailable" if skip else result.detail.get("error") or result.action,
+            })
+    return staged
+
+
 def _main(argv: list[str] | None = None, *, emitter=print) -> int:
+    with ExitStack() as stack:
+        return _transaction(argv, emitter=emitter, stack=stack)
+
+
+def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bundles-root", type=Path,
                         help="bundle export checkout or private recipe projection (required unless --rollback)")
@@ -766,15 +894,23 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             emitter(f"ERROR: {exc}", file=sys.stderr)
             return 3
 
+    source_pin_verification = None
     source_pin_receipt = None
     verified_skills_registry = None
     catalog = None
     try:
-        catalog_bytes = None
-        if args.catalog_stdin:
-            catalog_bytes = sys.stdin.buffer.read()
-        elif args.source_pins is not None:
-            catalog_bytes = read_catalog_bytes(args.modules_catalog)
+        # Direct CLI calls without source pins must also resolve, stage and
+        # place against the same snapshot, even if the file changes.
+        missing_catalog = None
+        try:
+            catalog_bytes = sys.stdin.buffer.read() if args.catalog_stdin else read_catalog_bytes(args.modules_catalog)
+        except CatalogHandoffError as exc:
+            if args.source_pins is not None or not isinstance(exc.__cause__, FileNotFoundError):
+                raise
+            # An unpinned skills-only bundle does not consume a module catalog.
+            # Keep the missing snapshot fixed, even if a file appears later.
+            missing_catalog = exc
+            catalog_bytes = None
         if args.source_pins is not None:
             source_pin_verification = verify_source_pins(
                 args.source_pins,
@@ -787,8 +923,7 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             verified_skills_registry = source_pin_verification.skills_registry
             if args.apply and "modules_catalog" not in source_pin_receipt["recipe"]:
                 emitter(UNPINNED_CATALOG_WARNING, file=sys.stderr)
-        if catalog_bytes is not None:
-            catalog = parse_catalog(catalog_bytes, args.modules_catalog)
+        catalog = {"modules": []} if missing_catalog else parse_catalog(catalog_bytes, args.modules_catalog)
         (
             verifications,
             components,
@@ -797,14 +932,17 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             component_bindings,
         ) = resolve_and_verify(
             args,
+            source_pin_verification=source_pin_verification,
             verified_skills_registry=verified_skills_registry,
             catalog=catalog,
         )
+        if missing_catalog is not None and any(c.kind == "module" for c in components):
+            raise missing_catalog
     except (OSError, CatalogHandoffError, ResolveError, SourcePinError) as exc:
         emitter(f"ERROR: {exc}", file=sys.stderr)
         return 3
 
-    fetch_catalog = args.modules_catalog if catalog is None else catalog
+    fetch_catalog = catalog
     if not all(v.ok for v in verifications):
         for v in verifications:
             if not v.ok:
@@ -862,6 +1000,8 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             components = [comp for comp in components if comp.ref != gui_component.ref]
     skills_source_root = _skills_source_root(args.skills_registry)
     log_path = args.activation_log or (args.workspace / "ocean-dev.activation-log.json")
+    prepared = None
+    unavailable: dict[str, FetchOutcome] = {}
     if args.apply:
         # Fetch/Place resolves verified existing checkouts even during preflight.
         # Apply must verify them again from the original Resolve state.
@@ -877,12 +1017,29 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             required_components, prospective_fetch, prospective_activate,
             package_refs=set(package_plan["component_refs"]) if package_plan is not None else set(),
         )
+        if not blockers:
+            try:
+                preflight_activation_log(log_path, prospective_fetch, prospective_activate)
+                if package_plan is not None:
+                    existing = _read_activation_log_entries(log_path)
+                    if any(entry["type"] == "python-packages" for entry in existing):
+                        raise ActivationLogError("existing package transaction requires verify/rollback, never repeat apply")
+                    if any(entry["ref"] not in observed_components for entry in existing):
+                        raise ActivationLogError("prior journal exceeds exact approved component scope")
+            except ActivationLogError as exc:
+                emitter(f"ERROR: {exc}", file=sys.stderr)
+                return 4
+            prepared = _stage_sources(stack, components, fetch_catalog, prospective_fetch)
+            unavailable = {o.ref: o for o in prospective_fetch if o.action == "optional-unavailable"}
+            blockers = [{"ref": o.ref, "kind": "module", "reason": "fetch-failed"}
+                        for o in prospective_fetch if o.action == "failed"]
         if blockers:
             preflight_report = {
                 "schema": "ellmos.open-ocean-up-report.v1",
                 "ring": selection,
                 "apply": True,
                 "host": adapter.name,
+                "skills_dir": str(skills_dir),
                 "verify": {
                     "bundles_checked": len(verifications), "all_ok": all(v.ok for v in verifications),
                     "results": [v.as_dict() for v in verifications],
@@ -923,23 +1080,35 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
             emitter(bounded_json(preflight_report, limit=16 * 1024 * 1024).decode()
                     if args.json else render_text(preflight_report))
             return 4
-        try:
-            preflight_activation_log(log_path, prospective_fetch, prospective_activate)
-            if package_plan is not None:
-                existing = _read_activation_log_entries(log_path)
-                if any(entry["type"] == "python-packages" for entry in existing):
-                    raise ActivationLogError("existing package transaction requires verify/rollback, never repeat apply")
-                if any(entry["ref"] not in observed_components for entry in existing):
-                    raise ActivationLogError("prior journal exceeds exact approved component scope")
-        except ActivationLogError as exc:
-            emitter(f"ERROR: {exc}", file=sys.stderr)
-            return 4
 
     if args.python_package_request and package_plan is not None:
         package_write_artifact(args.python_package_plan_output, package_plan)
 
-    fetch_outcomes = plan_and_fetch(components, fetch_catalog, args.workspace, apply=args.apply)
-    if gui_release:
+    fetch_outcomes = plan_and_fetch(
+        [c for c in components if c.ref not in unavailable], fetch_catalog, args.workspace,
+        apply=args.apply, prepared=prepared,
+    )
+    fetch_outcomes.extend(unavailable.values())
+    if args.apply:
+        # GUI archives and wheels are placed separately. For every other
+        # required module demand a successful, resolved placement before any
+        # activation, including when a result disappeared after staging.
+        required = {c.ref: c for c in components if c.kind == "module" and c.requirement == "required"}
+        accepted = {"present", "present-in-workspace", "present-pinned-provider", "placed", "fetched"}
+        for outcome in fetch_outcomes:
+            component = required.get(outcome.ref)
+            if component is None or outcome.action == "failed":
+                continue
+            if outcome.action not in accepted:
+                outcome.detail["error"] = outcome.detail.get("reason") or f"required module: {outcome.action}"
+                outcome.action = "failed"
+        observed = {outcome.ref for outcome in fetch_outcomes}
+        for ref, component in required.items():
+            if ref not in observed or (component.status != "resolved"
+                                       and not any(o.ref == ref and o.action == "failed" for o in fetch_outcomes)):
+                fetch_outcomes.append(FetchOutcome(ref, "failed", {"error": "missing or unresolved required module"}))
+    placement_failed = any(o.action == "failed" for o in fetch_outcomes)
+    if gui_release and not placement_failed:
         try:
             outcome = place_gui_release(gui_release, args.workspace, apply=args.apply)
             fetch_outcomes.append(outcome)
@@ -956,7 +1125,9 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
                 write_activation_log(log_path, fetch_outcomes, [])
             emitter(f"ERROR: {exc}", file=sys.stderr)
             return 4
-    activate_outcomes = activate_skills(components, adapter, skills_source_root, apply=args.apply)
+    activate_outcomes = [] if placement_failed else activate_skills(
+        components, adapter, skills_source_root, apply=args.apply,
+    )
 
     if args.apply:
         try:
@@ -1005,6 +1176,19 @@ def _main(argv: list[str] | None = None, *, emitter=print) -> int:
         "fetch": [o.as_dict() for o in fetch_outcomes],
         "activate": activate_outcomes,
     }
+    if not args.apply:
+        missing = required_component_preflight(
+            required_components, fetch_outcomes, activate_outcomes,
+            package_refs=set(package_plan["component_refs"]) if package_plan is not None else set(),
+        )
+        report["preflight"] = {"state": "blocked" if missing else "planned",
+                               "blocking_required_components": missing, "remote_availability": "unchecked"}
+    optional = {c.ref for c in components if c.requirement == "optional"}
+    missing_optional = sorted(o.ref for o in fetch_outcomes if o.ref in optional and o.action in {
+        "optional-unavailable", "no-catalog-entry", "unfetchable-source-type", "unpinnable",
+    })
+    if missing_optional:
+        report["optional_unavailable"] = missing_optional
     if composition_metadata is not None:
         report["composition"] = composition_metadata
     if expected_components is not None:

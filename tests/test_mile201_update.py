@@ -519,6 +519,299 @@ def test_foreign_or_changed_module_content_is_refused_by_name(installed, change)
     assert events == [] and path.read_text(encoding="utf-8") == "my work"
 
 
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("failure", [
+    "verification", "existing", "protected", "copy", "source-swap", "empty", "truncated", "missing-activate",
+    "invalid-success", "missing-activate-success", "io", "interrupt", "unreadable-guard", "stage-io", "ready",
+])
+def test_failed_final_verification_survives_update_and_next_scan(monkeypatch, bound, failure):
+    """Run both update layers and the real placement/report code, without filesystem or Git writes."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from tools import fetch_place as fetch
+
+    workspace = ROOT / "synthetic" / "active"
+    stages, retained, discarded = [], set(), []
+    pin = "a" * 40
+    repository = "https://example.invalid/demo"
+    ref = "module:demo"
+    catalog = {"modules": [{"id": "demo", "commit_sha": pin, "source_of_truth": {
+        "type": "git-repository", "repository": repository,
+    }}]}
+    options = dict(bundles_root=ROOT, system_manifest=ROOT, skills_registry=ROOT, source_pins=ROOT, gui_archive=None)
+
+    def allocate(prefix, dir):
+        stages.append(dir / f"{prefix}{len(stages)}")
+        return str(stages[-1])
+
+    def scan(path, pattern):
+        if path == workspace.parent:
+            return [stage for stage in stages if stage.match(pattern)]
+        return []
+
+    def probe(path):
+        if failure == "unreadable-guard" and path in retained:
+            raise PermissionError()
+        if path not in retained:
+            raise FileNotFoundError()
+        return SimpleNamespace()
+
+    def transaction(args, **kwargs):
+        candidate = Path(args[args.index("--workspace") + 1])
+        assert candidate.parent / ".checkout-pending" in retained
+        detail = {"catalog_id": "demo", "source_type": "git-repository", "repository": repository}
+        if bound:
+            detail["binding"] = {"commit": pin, "placement_id": "demo", "repository": repository}
+        comp = SimpleNamespace(ref=ref, status="unresolved", kind="module", detail=detail)
+        prepared = fetch.FetchOutcome(ref, "fetched", {"repository": repository, "sha": pin, "dest": "source"},
+                                      created_identity=(1, 2))
+        outcome, = fetch.plan_and_fetch([comp], catalog, candidate, apply=True, prepared={ref: prepared})
+        if failure in ("existing", "protected"):
+            from tools.ocean_dev import required_component_preflight
+
+            comp.requirement = "required"
+            assert outcome.detail["never_overwritten"]
+            assert "sensitive" not in json.dumps(outcome.as_dict())
+            copy.assert_not_called()
+            outcome.detail["error"] = "sensitive raw error"
+            if failure == "protected":
+                payload = {"fetch": [outcome.as_dict()], "activate": []}
+                return subprocess.CompletedProcess(args, 0, json.dumps(payload).encode(), b"")
+            blocked = required_component_preflight([comp], [outcome], [])
+            assert blocked and blocked[0]["ref"] == ref
+            payload = {"fetch": [outcome.as_dict()], "activate": [],
+                       "preflight": {"blocking_required_components": blocked}}
+            return subprocess.CompletedProcess(args, 4, json.dumps(payload).encode(), b"")
+        assert outcome.action == "failed"
+        if failure == "copy":
+            assert "cleanup" not in outcome.detail and "dest" not in outcome.detail
+        else:
+            assert outcome.detail["cleanup"] == "preserved-checkout"
+            if failure == "source-swap":
+                assert outcome.detail["phase"] == "prepared-identity" and outcome.detail["dest"] == "source"
+                copy.assert_not_called()
+            else:
+                assert outcome.detail["phase"] == ("provider-verification" if bound else "checkout-verification")
+        result = {"fetch": [outcome.as_dict()], "activate": []}
+        if failure == "interrupt":
+            raise KeyboardInterrupt()
+        if failure == "io":
+            raise OSError("transaction interrupted")
+        if failure in ("missing-activate", "missing-activate-success"):
+            result.pop("activate")
+        if failure == "missing-activate-success":
+            result["fetch"] = []
+        outputs = {"empty": b"", "truncated": b'{"fetch":[', "invalid-success": b"not-json"}
+        code = 0 if failure.endswith("-success") else 4
+        return subprocess.CompletedProcess(args, code, outputs.get(failure, json.dumps(result).encode()), b"")
+
+    monkeypatch.setattr(update, "_verify_installed", lambda *a: None)
+    monkeypatch.setattr(update, "_composition", lambda plan: ("demo", False, {}))
+    monkeypatch.setattr(lifecycle, "_read_json_snapshot", lambda p: ({"plan": {}, "runtime_launch": {}}, b""))
+    monkeypatch.setattr(lifecycle, "_read_json", lambda *a, **kw: {})
+    monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *a: None)
+    monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda p: b"{}")
+    monkeypatch.setattr(lifecycle.subprocess, "run", transaction)
+    copy = Mock(return_value=(1, 2), side_effect=OSError("interrupted") if failure == "copy" else None)
+    monkeypatch.setattr(fetch, "_copy_exclusive", copy)
+    monkeypatch.setattr(fetch, "_unredirected_directory_identity",
+                        lambda p: (1, 3) if failure == "source-swap" else (1, 2))
+    for name in ("verify_bound_provider", "verify_fetched_workspace_module"):
+        reason = "synthetic proof rejection"
+        if failure in ("existing", "protected"):
+            reason = ("bound provider HEAD sensitive does not match pinned commit" if bound
+                      else "fetched module HEAD does not match the catalog commit pin")
+        monkeypatch.setattr(fetch, name, Mock(side_effect=fetch.FetchError(reason)))
+    monkeypatch.setattr(promotion, "discard", discarded.append)
+    monkeypatch.setattr(update.tempfile, "mkdtemp", allocate)
+    monkeypatch.setattr(update.os.path, "lexists", lambda path: False)
+    monkeypatch.setattr(Path, "resolve", lambda path, **kw: path)
+    monkeypatch.setattr(Path, "is_symlink", lambda path: False)
+    monkeypatch.setattr(Path, "exists", lambda path: path in stages or (failure in ("existing", "protected") and path.name == "demo"))
+    monkeypatch.setattr(Path, "glob", scan)
+    monkeypatch.setattr(Path, "lstat", probe)
+    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
+    monkeypatch.setattr(Path, "touch", lambda path, **kw: retained.add(path))
+    if failure in ("stage-io", "ready"):
+        def stage_boundary(stage, **kwargs):
+            retained.add(stage / ".checkout-pending")
+            if failure == "stage-io":
+                raise OSError("interrupted projection")
+            return stage / "workspace", {}
+
+        monkeypatch.setattr(update, "_stage", stage_boundary)
+        monkeypatch.setattr(update, "module_sources", Mock(side_effect=lifecycle.LifecycleError("after handoff")))
+
+    for attempt in range(2):
+        expected = {"interrupt": KeyboardInterrupt, "stage-io": OSError}.get(failure, lifecycle.LifecycleError)
+        with pytest.raises(expected) as stopped:
+            update._update(workspace, ROOT / "catalog", options, {"lock_path": None}, 1, apply=True)
+        target = str(stages[-1] / "workspace" / "modules" / "demo")
+        if failure == "ready":
+            assert str(stopped.value) == "after handoff"
+            assert discarded == [stages[-1]]
+            return
+        if failure not in ("interrupt", "stage-io"):
+            assert stopped.value.preserve_workspace
+            assert str(stages[-1]) in str(stopped.value)
+        if failure == "missing-activate-success":
+            assert "(activate)" in str(stopped.value)
+        if failure in ("copy", "source-swap"):
+            assert target not in str(stopped.value)
+            assert ("Fundort: source" in str(stopped.value)) == (failure == "source-swap")
+        if failure in ("verification", "missing-activate", "existing"):
+            assert target in str(stopped.value)
+        if failure in ("existing", "protected"):
+            assert target in str(stopped.value)
+            assert "HEAD" in str(stopped.value) and "sensitive" not in str(stopped.value)
+        assert stages[-1] / ".checkout-pending" in retained
+        if not attempt:
+            orphan = stages[0].with_name(stages[0].name + "-orphan")
+            stages.append(orphan)
+    assert discarded == [orphan]
+
+
+@pytest.mark.parametrize("before,after,expected", [
+    ("resolved", "offline", "blocked"),
+    ("resolved", "unresolved", "blocked"),
+    ("resolved", "removed", "updated"),
+    ("resolved", "removed-stale", "updated"),
+    ("unresolved", "removed", "updated"),
+    ("resolved", "protected", "blocked"),
+    ("unresolved", "protected", "blocked"),
+    ("unresolved", "internal", "blocked"),
+    ("unresolved", "malformed", "blocked"),
+    ("unresolved", "hidden", "blocked"),
+    ("unresolved", "outside", "blocked"),
+    ("unresolved", "placed", "updated"),
+    ("unresolved", "fetched", "updated"),
+    ("resolved", "conflict", "blocked"),
+    ("resolved", "fetch-only", "blocked"),
+    ("conflict", "offline", "blocked"),
+    ("unresolved", "offline", "updated"),
+    ("unresolved", "resolved", "updated"),
+    ("resolved", "resolved", "updated"),
+    ("resolved", "planned", "planned"),
+    ("git", "git-change", "planned"),
+    ("git", "git-change", "updated"),
+    ("git", "git-same", "planned"),
+    ("git", "git-same", "updated"),
+    ("git", "offline", "blocked"),
+    ("resolved", "bound", "updated"),
+    ("source", "source", "planned"),
+])
+def test_optional_availability_in_update_json(monkeypatch, capsys, before, after, expected):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    import ocean
+
+    workspace = ROOT / "synthetic" / "active"
+    ref = "module:llm-note"
+
+    def plan(state):
+        optional = {"kind": "module", "ref": ref, "requirement": "optional",
+                    "status": "resolved" if state in ("resolved", "conflict", "fetch-only", "placed", "fetched") else "unresolved",
+                    "detail": {"binding": {"commit": "a" * 40}}}
+        transaction = {"components": [] if state.startswith("removed") else [optional]}
+        if state in ("git", "git-change", "git-same", "bound", "source"):
+            preview = expected == "planned" and state != "git"
+            optional["status"] = "unresolved" if preview else "resolved"
+            if state != "bound":
+                optional["detail"] = {"source_commit": "a" * 40} if state == "source" else {}
+            sha = "b" * 40 if state in ("git-change", "bound") or (state == "source" and preview) else "a" * 40
+            transaction["fetch"] = [
+                {"ref": "module:other", "action": "fetched", "detail": {"sha": "c" * 40}},
+                {"ref": ref, "action": "planned" if preview else "fetched", "detail": {"sha": sha}},
+            ]
+        if state in ("offline", "conflict", "removed-stale"):
+            transaction["optional_unavailable"] = [ref]
+        if state in ("offline", "fetch-only"):
+            transaction["fetch"] = [{"ref": ref, "action": "optional-unavailable"}]
+        return {"runtime": {"id": "mile201"}, "composition": {"id": "marker"}, "transaction": transaction}
+
+    installed = {"plan": plan(before), "runtime_launch": {}}
+    stop = Mock()
+    promote = Mock(return_value={})
+    monkeypatch.setattr(lifecycle, "_read_json_snapshot", lambda p: (installed, b""))
+    monkeypatch.setattr(lifecycle, "_read_json", lambda *a, **kw: {})
+    monkeypatch.setattr(lifecycle, "status_for_workspace", lambda p: {"runtime": {"control": "stopped"}})
+    monkeypatch.setattr(lifecycle, "_start_lock", lambda p: nullcontext())
+    monkeypatch.setattr(lifecycle, "plan_from_paths", lambda **kw: plan(after))
+    monkeypatch.setattr(update, "_verify_installed", lambda *a: None)
+    def stage_candidate(stage, **kw):
+        candidate = stage / "workspace"
+        result = plan(after)
+        if after in ("protected", "internal", "malformed", "offline", "hidden", "outside", "placed", "fetched"):
+            target = candidate / "modules" / "llm-note"
+            if after == "offline":
+                target = ROOT / "ocean-fetch-temp" / "modules" / "llm-note"
+            detail = {"phase": "fetch", "cleanup": "preserved-checkout", "dest": str(target)}
+            action = "optional-unavailable"
+            if after == "protected":
+                detail = {"dest": str(target), "never_overwritten": True, "error": "sensitive"}
+                action = "skipped-present-in-workspace"
+            if after in ("placed", "fetched", "hidden", "outside"):
+                detail = {"dest": str(target)}
+                action = "placed" if after == "placed" else "fetched"
+                if after == "hidden":
+                    detail["preserved"] = True
+                if after == "outside":
+                    detail["dest"] = str(ROOT / "outside" / "modules" / "llm-note")
+            if after == "malformed":
+                detail["dest"] = "https://sensitive.invalid"
+            transaction = dict(result["transaction"], fetch=[{"ref": ref, "action": action, "detail": detail}],
+                               activate=[])
+            monkeypatch.setattr(lifecycle.subprocess, "run", Mock(return_value=subprocess.CompletedProcess(
+                [], 0, json.dumps(transaction).encode(), b"")))
+            result["transaction"] = lifecycle.run_transaction(
+                bundles_root=ROOT, system_manifest=ROOT, modules_catalog=ROOT, skills_registry=ROOT,
+                workspace=candidate, source_pins=ROOT, apply=True, update_guard=stage / ".checkout-pending")
+        return candidate, result
+
+    monkeypatch.setattr(Path, "touch", Mock())
+    monkeypatch.setattr(update, "_stage", stage_candidate)
+    monkeypatch.setattr(update, "module_sources", lambda p: None)
+    monkeypatch.setattr(update.tempfile, "mkdtemp", lambda **kw: str(ROOT / "synthetic-stage"))
+    monkeypatch.setattr(update.os.path, "lexists", lambda path: False)
+    monkeypatch.setattr(promotion, "discard", Mock())
+    monkeypatch.setattr(promotion, "_assert_runtime_stopped", stop)
+    monkeypatch.setattr(promotion, "promote_staged_generation", promote)
+    monkeypatch.setattr(Path, "glob", lambda *a: [])
+    monkeypatch.setattr(Path, "exists", lambda path: path.name == "synthetic-stage")
+    monkeypatch.setattr(update, "update_from_paths", lambda **kw: update._update(
+        workspace, ROOT / "catalog", {"gui_archive": None}, {"lock_path": None}, 1, apply=kw["apply"]))
+    args = ["update", "--workspace", str(workspace), "--bundles-root", ".", "--system-manifest", "system",
+            "--modules-catalog", "catalog", "--skills-registry", "registry", "--source-pins", "pins", "--json"]
+    if expected != "planned":
+        args.append("--apply")
+    code = ocean.main(args)
+    output = capsys.readouterr()
+    assert "sensitive" not in output.out + output.err
+    report = json.loads(output.out)
+    assert report["status"] == expected
+    assert code == (4 if expected == "blocked" else 0)
+    assert stop.called == promote.called == (expected == "updated")
+    if after in ("protected", "internal", "malformed", "hidden", "outside"):
+        promotion.discard.assert_not_called()
+        assert report["preserve_workspace"] is True
+        dest = ROOT / "synthetic-stage" / "workspace"
+        if after not in ("malformed", "outside"):
+            dest = dest / "modules" / "llm-note"
+        assert report["dest"] == str(dest) and str(dest) in output.err
+        return
+    if expected == "blocked":
+        assert report["would_lose"] == [ref]
+    if expected == "blocked" or after == "offline":
+        assert report["optional_unavailable"] == [ref]
+    else:
+        assert "optional_unavailable" not in report
+    changed = expected == "blocked" or after == "git-change" or after.startswith("removed") or (
+        before == "unresolved" and after in ("resolved", "placed", "fetched"))
+    assert report["changed"] == ([ref] if changed else [])
+
+
 def test_the_plan_changes_nothing(installed, monkeypatch):
     workspace, events = installed
     planned = lifecycle.lifecycle_plan(_transaction(workspace.parent / "elsewhere", "new"))

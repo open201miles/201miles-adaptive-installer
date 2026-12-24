@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tools.ocean_dev import ActivationLogError, main, write_activation_log
+import fetch_place  # Same module as the direct transaction CLI.
 from tools.resolve_bundles import canonical_hash
 
 
@@ -33,6 +34,208 @@ def _component(kind: str, name: str, requirement: str = "recommended") -> dict:
         "type": kind, "ref": {"ref": f"{kind}:{name}", "version": "v4-shadow"},
         "role": "declared-component", "requirement": requirement, "provides": [], "consumes": [],
     }
+
+
+class StageCleanupTests(unittest.TestCase):
+    def run_stage(self, identities, *, retained=False, fd_safe=True, entry=None, denied=False):
+        from tools import ocean_dev as dev
+
+        comp = SimpleNamespace(ref="module:fixture", requirement="required")
+        plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": "a" * 40})
+        stage = Path("synthetic-stage")
+        checkout = stage / "modules" / "fixture"
+        result = fetch_place.FetchOutcome(comp.ref, "fetched", {"dest": str(checkout)}, created_identity=(1, 2))
+        if retained:
+            result = fetch_place.FetchOutcome(comp.ref, "failed", {"cleanup": "preserved-checkout"})
+        with dev.ExitStack() as mocks:
+            def patch(obj, name, **kw):
+                return mocks.enter_context(mock.patch.object(obj, name, **kw))
+
+            patch(dev.tempfile, "mkdtemp", return_value=str(stage))
+            patch(Path, "resolve", return_value=stage.parent)
+            patch(dev, "_unredirected_directory_identity", side_effect=identities)
+            patch(dev, "plan_and_fetch", return_value=[result])
+            scan = patch(dev.os, "scandir")
+            scan.return_value.__enter__.return_value = [entry] if entry else []
+            cleanup = patch(dev.shutil, "rmtree", side_effect=PermissionError if denied else None)
+            cleanup.avoids_symlink_attacks = fd_safe
+            forced = patch(dev, "force_rmtree")
+            chmod = patch(dev.os, "chmod")
+            path_chmod = patch(Path, "chmod")
+            with dev.ExitStack() as stack:
+                dev._stage_sources(stack, [comp], {}, [plan])
+            forced.assert_not_called()
+            chmod.assert_not_called()
+            path_chmod.assert_not_called()
+            if retained:
+                self.assertEqual(plan.action, "failed")
+            return cleanup
+
+    def test_missing_stage_does_not_report_workspace_as_failure_location(self):
+        from tools import ocean_dev as dev
+
+        plan = fetch_place.FetchOutcome("module:demo", "planned", {"sha": "a" * 40, "dest": "workspace-target"})
+        with mock.patch.object(dev.tempfile, "mkdtemp", side_effect=PermissionError()), \
+                mock.patch.object(dev.shutil, "rmtree") as cleanup, dev.ExitStack() as stack:
+            dev._stage_sources(stack, [], {}, [plan])
+        cleanup.assert_not_called()
+        self.assertEqual(plan.action, "failed")
+        self.assertNotIn("dest", plan.detail)
+
+    def test_failed_git_never_loses_staging_evidence(self):
+        from tools import ocean_dev as dev
+
+        pin = "a" * 40
+        repository = "https://example.invalid/sample"
+        catalog = {"modules": [{"id": "sample", "commit_sha": pin, "source_of_truth": {
+            "type": "git-repository", "repository": repository,
+        }}]}
+        for bound in (False, True):
+            phases = ("init", "remote", "fetch", "checkout", "rev-parse", "head", "identity", "git-launch", "swap")
+            for phase in phases:
+                detail = {"catalog_id": "sample", "source_type": "git-repository", "repository": repository}
+                if bound:
+                    detail["binding"] = {"commit": pin, "placement_id": "sample", "repository": repository}
+                comp = SimpleNamespace(ref="module:sample", kind="module", status="unresolved",
+                                       requirement="optional", detail=detail)
+                plan = fetch_place.FetchOutcome(comp.ref, "planned", {"sha": pin, "dest": "workspace-target"})
+
+                swapped = False
+
+                def git(args, cwd):
+                    nonlocal swapped
+                    if phase == "swap" and args[0] == "fetch":
+                        swapped = True
+                        return subprocess.CompletedProcess(args, 1)
+                    if phase == "git-launch":
+                        raise OSError("no git")
+                    return subprocess.CompletedProcess(args, int(args[0] == phase), "b" * 40, "private stderr")
+
+                def identity(path):
+                    if phase == "identity":
+                        raise PermissionError()
+                    return (1, 3) if swapped else (1, 2)
+
+                with self.subTest(bound=bound, phase=phase), dev.ExitStack() as mocks:
+                    def patch(obj, name, **kw):
+                        return mocks.enter_context(mock.patch.object(obj, name, **kw))
+
+                    patch(dev.tempfile, "mkdtemp", return_value="stage")
+                    patch(dev, "_unredirected_directory_identity", return_value=(1, 1))
+                    patch(Path, "resolve", autospec=True, side_effect=lambda path, **kw: path)
+                    patch(Path, "mkdir")
+                    patch(Path, "is_symlink", return_value=False)
+                    patch(Path, "exists", return_value=False)
+                    patch(fetch_place, "_run_git", side_effect=git)
+                    patch(fetch_place, "_unredirected_directory_identity", side_effect=identity)
+                    early = patch(fetch_place, "force_rmtree")
+                    late = patch(dev.shutil, "rmtree")
+                    with dev.ExitStack() as stack:
+                        dev._stage_sources(stack, [comp], catalog, [plan])
+                    early.assert_not_called()
+                    late.assert_not_called()
+                    self.assertEqual(plan.action, "optional-unavailable" if phase == "fetch" else "failed")
+                    self.assertEqual(plan.detail["phase"], "identity" if phase == "swap" else phase)
+                    self.assertEqual(plan.detail["cleanup"], "preserved-checkout")
+                    self.assertEqual(plan.detail["dest"], str(Path("stage/modules/sample")))
+                    self.assertNotIn("private stderr", str(plan.detail))
+
+    def test_shared_stage_cleanup_needs_known_unchanged_identities(self):
+        root, module, other = (1, 1), (1, 2), (1, 3)
+        for observed in ([(1, 0)], [root, other], [root, root, other],
+                         [root, root, module, other], [root, PermissionError()]):
+            self.run_stage(observed).assert_not_called()
+        self.run_stage([root, root, module, root]).assert_called_once_with(Path("synthetic-stage"))
+
+    def test_retained_provider_protects_shared_stage(self):
+        self.run_stage([(1, 1)], retained=True).assert_not_called()
+
+    def test_path_based_cleanup_rejects_links_and_reparse_points(self):
+        import stat
+
+        for mode, attributes in ((stat.S_IFLNK, 0), (stat.S_IFDIR, 0x400), (stat.S_IFREG, 0x400)):
+            entry = mock.Mock()
+            entry.stat.return_value = SimpleNamespace(st_mode=mode, st_file_attributes=attributes)
+            self.run_stage([(1, 1), (1, 1)], fd_safe=False, entry=entry).assert_not_called()
+            entry.stat.assert_called_once_with(follow_symlinks=False)
+
+    def test_readonly_hard_link_does_not_trigger_permission_retry(self):
+        import stat
+
+        entry = mock.Mock()
+        entry.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=2)
+        cleanup = self.run_stage([(1, 1), (1, 1), (1, 2), (1, 1)], fd_safe=False, entry=entry, denied=True)
+        cleanup.assert_called_once_with(Path("synthetic-stage"))
+
+
+class MarkerTransactionTests(unittest.TestCase):
+    def test_overlay_checked_before_resolution_only_for_public_marker(self):
+        from tools import ocean_dev
+
+        args = SimpleNamespace(skeleton=None, system_manifest=None, ring=None,
+                               bundles_root=Path("recipe"), component_bindings=Path("overlay"))
+        pins = SimpleNamespace(separate_marker_overlay=True, module_binding_hash=mock.Mock(return_value="pin"))
+        bindings = {"content_hash": "different", "bindings": {}}
+        with mock.patch.object(ocean_dev, "load_bundle_selection", return_value=([], "fixture", None)), \
+                mock.patch.object(ocean_dev, "load_component_bindings", return_value=bindings):
+            with self.assertRaisesRegex(ocean_dev.ResolveError, "pinned marker"):
+                ocean_dev.resolve_and_verify(args, source_pin_verification=pins)
+            pins.module_binding_hash.assert_called_once_with(args.bundles_root, args.component_bindings)
+            bindings["content_hash"] = "pin"
+            self.assertIs(ocean_dev.resolve_and_verify(args, source_pin_verification=pins)[-1], bindings)
+            pins.separate_marker_overlay = False
+            pins.module_binding_hash.reset_mock()
+            bindings["content_hash"] = "desktop"
+            ocean_dev.resolve_and_verify(args, source_pin_verification=pins)
+            pins.module_binding_hash.assert_not_called()
+
+
+def test_reused_local_module_is_not_owned_by_rollback(tmp_path):
+    source = tmp_path / "source"
+    dest = tmp_path / "modules" / "demo"
+    for folder in (source, dest):
+        folder.mkdir(parents=True)
+        (folder / "demo.py").write_text("x = 1", encoding="utf-8")
+    comp = SimpleNamespace(ref="module:demo", detail={"catalog_id": "demo", "local_path": str(source)})
+    with mock.patch.object(fetch_place, "_copy_exclusive") as copy:
+        outcome = fetch_place._place_resolved_module(comp, dest.parent, apply=True)
+        copy.assert_not_called()
+    assert outcome.action == "present-in-workspace"
+    assert Path(comp.detail["local_path"]) == dest.resolve()
+    log = tmp_path / "activation.json"
+    write_activation_log(log, [outcome], [])
+    assert not log.exists()
+
+
+class ProviderFailureReportTests(unittest.TestCase):
+    def test_existing_checkout_diagnostic_limits_reason_and_location(self):
+        from tools.ocean_dev import render_text
+
+        for action in ("failed", "skipped-present-in-workspace"):
+            for dest in ("workspace/modules/demo", "https://sensitive.invalid/x", "path\nsensitive"):
+                detail = {"phase": "provider-verification", "reason": "sensitive reason", "error": "sensitive error",
+                          "never_overwritten": True, "dest": dest}
+                report = render_text({
+                    "ring": 1, "apply": True, "host": "synthetic", "skills_dir": "test", "activate": [],
+                    "verify": {"bundles_checked": 0, "all_ok": True, "results": []},
+                    "fetch": [{"ref": "module:demo", "action": action, "detail": detail}],
+                })
+                self.assertIn("No cleanup attempted", report)
+                self.assertNotIn("sensitive", report)
+                self.assertEqual(dest in report, dest == "workspace/modules/demo")
+
+    def test_retained_provider_diagnostic_does_not_echo_raw_errors(self):
+        from tools.ocean_dev import render_text
+
+        report = render_text({
+            "ring": 1, "apply": True, "host": "synthetic", "skills_dir": "test", "activate": [],
+            "verify": {"bundles_checked": 0, "all_ok": True, "results": []},
+            "fetch": [{"ref": "module:sample", "action": "failed",
+                       "detail": {"phase": "provider-verification", "error": "raw error"}}],
+        })
+        self.assertIn("No cleanup attempted", report)
+        self.assertIn("before retrying", report)
+        self.assertNotIn("raw error", report)
 
 
 class OceanDevIntegrationTests(unittest.TestCase):
@@ -167,6 +370,7 @@ class OceanDevIntegrationTests(unittest.TestCase):
         self.assertEqual(dry_code, 0)
         dry_report = json.loads(dry_run_output[-1])
         self.assertEqual(dry_report["fetch"][0]["action"], "no-catalog-entry")
+        self.assertEqual(dry_report["preflight"]["blocking_required_components"][0]["ref"], "module:present-module")
         self.assertFalse(self.workspace.exists())
 
         apply_output = []
@@ -191,6 +395,128 @@ class OceanDevIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(safe_report_path.read_text(encoding="utf-8"))["diagnostic_report"]["state"],
                          "written")
         self.assertFalse(self.workspace.exists())
+
+    def _add_remote(self, requirement):
+        catalog = json.loads(self.catalog_path.read_text(encoding="utf-8"))
+        catalog["modules"].append({
+            "id": "remote", "commit_sha": "a" * 40, "visibility": "public",
+            "source_of_truth": {"type": "git-repository", "repository": "https://example.invalid/remote"},
+        })
+        self.catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+        manifest = _bundle("b1", [_component("module", "present-module", "required"),
+                                  _component("module", "remote", requirement), _component("skill", "decide")])
+        path = self.bundles_root / "manifests/bundles/b1/bundle.v1.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        skeleton = json.loads(self.skeleton.read_text(encoding="utf-8"))
+        skeleton["bundle_refs"][0]["content_hash"] = manifest["content_hash"]
+        self.skeleton.write_text(json.dumps(skeleton), encoding="utf-8")
+
+    def _run_report(self, apply=True):
+        output = []
+        code = main(self._common_args(apply=apply), emitter=output.append)
+        return code, json.loads(output[-1])
+
+    def test_only_unpinned_skills_can_apply_without_catalog(self):
+        self.catalog_path = self.root / "missing.json"
+        errors = []
+
+        def capture(message, **kwargs):
+            errors.append(message)
+
+        self.assertEqual(main(self._common_args(apply=True), emitter=capture), 3)
+        self.assertIn(str(self.catalog_path), errors[-1])
+        self.assertFalse(self.workspace.exists())
+        manifest = _bundle("b1", [_component("skill", "decide", "required")])
+        path = self.bundles_root / "manifests/bundles/b1/bundle.v1.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        skeleton = json.loads(self.skeleton.read_text(encoding="utf-8"))
+        skeleton["bundle_refs"][0]["content_hash"] = manifest["content_hash"]
+        self.skeleton.write_text(json.dumps(skeleton), encoding="utf-8")
+        self.assertEqual(main(self._common_args(apply=True) + ["--source-pins", "pins.json"], emitter=capture), 3)
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(self._run_report(apply=False)[0], 0)
+        self.assertEqual(self._run_report()[0], 0)
+        self.assertTrue(list(self.workspace.rglob("SKILL.md")))
+
+    def test_direct_apply_uses_one_catalog_and_blocks_incomplete_placement(self):
+        from tools import ocean_dev
+
+        self._add_remote("required")
+        original = self.catalog_path.read_bytes()
+        for action in ("unpinnable", "missing", "present"):
+            self.catalog_path.write_bytes(original)
+
+            def stage(stack, components, catalog, prospective):
+                self.catalog_path.write_text('{"modules":[]}', encoding="utf-8")
+                return {}
+
+            def place(components, catalog, workspace, *, apply, **kwargs):
+                self.assertEqual(catalog, json.loads(original))
+                if not apply:
+                    return fetch_place.plan_and_fetch(components, catalog, workspace, apply=False)
+                outcomes = [fetch_place.FetchOutcome("module:present-module", "present")]
+                if action != "missing":
+                    outcomes.append(fetch_place.FetchOutcome("module:remote", action))
+                return outcomes
+
+            with mock.patch.object(ocean_dev, "_stage_sources", side_effect=stage), \
+                    mock.patch.object(ocean_dev, "plan_and_fetch", side_effect=place), \
+                    mock.patch.object(ocean_dev, "activate_skills", wraps=ocean_dev.activate_skills) as skills:
+                code, report = self._run_report()
+            self.assertEqual(code, 4)
+            self.assertEqual(skills.call_count, 1)
+            self.assertFalse(skills.call_args.kwargs["apply"])
+
+    def test_missing_pin_is_offline_in_plan_and_blocks_before_any_placement(self):
+        self._add_remote("required")
+        with mock.patch.object(fetch_place, "_run_git", side_effect=fetch_place.SourceUnavailable("offline")) as git:
+            code, plan = self._run_report(apply=False)
+            self.assertEqual(code, 0)
+            self.assertEqual(plan["preflight"]["remote_availability"], "unchecked")
+            git.assert_not_called()
+            code, result = self._run_report()
+        self.assertEqual(code, 4)
+        self.assertEqual(result["preflight"]["blocking_required_components"], [
+            {"ref": "module:remote", "kind": "module", "reason": "fetch-failed"}])
+        self.assertFalse(self.workspace.exists())
+        self.assertNotIn("activated", [item["action"] for item in result["activate"]])
+
+    def test_unavailable_optional_source_has_no_receipt_and_does_not_block_install(self):
+        self._add_remote("optional")
+        with mock.patch.object(fetch_place, "_run_git", side_effect=fetch_place.SourceUnavailable("offline")):
+            code, result = self._run_report()
+        self.assertEqual(code, 0)
+        self.assertEqual(result["optional_unavailable"], ["module:remote"])
+        self.assertIn("optional-unavailable", [item["action"] for item in result["fetch"]])
+        self.assertFalse((self.workspace / "modules/remote").exists())
+        self.assertTrue((self.workspace / "skills/decide/SKILL.md").is_file())
+        entries = json.loads((self.workspace / "ocean-dev.activation-log.json").read_text())["entries"]
+        self.assertEqual({e["ref"] for e in entries}, {"module:present-module", "skill:decide"})
+
+    def test_optional_checkout_head_and_identity_failures_are_fatal(self):
+        self._add_remote("optional")
+        for failure in ("init", "checkout", "head", "identity"):
+            def git(args, cwd):
+                invalid = args[0] == failure
+                head = "b" * 40 if failure == "head" else "a" * 40
+                return subprocess.CompletedProcess(args, int(invalid), head, "synthetic")
+
+            with self.subTest(failure=failure), mock.patch.object(fetch_place, "_run_git", side_effect=git):
+                code, report = self._run_report()
+                self.assertEqual(code, 4)
+                self.assertEqual(report["preflight"]["state"], "blocked")
+                self.assertFalse(self.workspace.exists())
+
+    def test_no_lazy_fetch_during_checkout_and_recipe_inspection(self):
+        from tools import source_pins
+
+        with mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "ok", "")) as run:
+            fetch_place._run_git_workspace_proof(["status"], self.root)
+            fetch_place._run_git(["rev-parse", "HEAD"], self.root)
+            source_pins._git(self.root, "status")
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
+            self.assertEqual(call.kwargs["env"]["GIT_ALLOW_PROTOCOL"], "")
 
     def test_apply_stops_before_writes_for_unresolved_required_skill(self):
         manifest_path = self.bundles_root / "manifests" / "bundles" / "b1" / "bundle.v1.json"
@@ -534,6 +860,102 @@ class OceanDevRealGitFetchIntegrationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def _apply_args(self):
+        return [
+            "--bundles-root", str(self.bundles_root), "--ring", "1", "--skeleton", str(self.skeleton),
+            "--modules-catalog", str(self.catalog_path), "--skills-registry", str(self.registry_path),
+            "--workspace", str(self.workspace), "--json", "--apply",
+        ]
+
+    def test_partial_clone_inspection_never_fetches_the_missing_blob(self):
+        self._git(["config", "uploadpack.allowFilter", "true"], cwd=self.origin)
+        partial = self.root / "partial"
+        self._git(["clone", "--no-checkout", "--filter=blob:none", self.origin.as_uri(), str(partial)], cwd=self.root)
+        def missing():
+            return self._git(["rev-list", "--objects", "--missing=print", "HEAD"], cwd=partial).stdout.splitlines()
+        before = missing()
+        self.assertTrue(any(line.startswith("?") for line in before))
+        for inspect in (fetch_place._run_git_workspace_proof, fetch_place._run_git):
+            self.assertNotEqual(inspect(["show", "HEAD:marker.txt"], cwd=partial).returncode, 0)
+        self.assertEqual(missing(), before)
+
+    def test_required_checkout_displaced_between_preflight_and_place_blocks_activation(self):
+        target = self.workspace / "modules/fetchable-module"
+        stage = fetch_place.fetch_module_at_sha
+
+        def displace(*args, **kwargs):
+            result = stage(*args, **kwargs)
+            if not kwargs["dry_run"]:
+                target.mkdir(parents=True)
+                (target / "foreign").write_bytes(b"keep")
+            return result
+
+        output = []
+        with mock.patch.object(fetch_place, "fetch_module_at_sha", side_effect=displace):
+            self.assertEqual(main(self._apply_args(), emitter=output.append), 4)
+        self.assertEqual((target / "foreign").read_bytes(), b"keep")
+        self.assertFalse((self.workspace / "skills").exists())
+        self.assertFalse((self.workspace / "ocean-dev.activation-log.json").exists())
+
+    def test_interrupted_copy_leaves_no_checkout_and_retry_succeeds(self):
+        target = self.workspace / "modules/fetchable-module"
+
+        def interrupt(source, candidate, **kwargs):
+            candidate.mkdir()
+            (candidate / "partial").write_bytes(b"not the complete checkout")
+            raise OSError("copy interrupted")
+
+        output = []
+        with mock.patch.object(fetch_place.shutil, "copytree", side_effect=interrupt):
+            self.assertEqual(main(self._apply_args(), emitter=output.append), 4)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.workspace / "skills").exists())
+        self.assertFalse((self.workspace / "ocean-dev.activation-log.json").exists())
+        self.assertEqual(main(self._apply_args(), emitter=output.append), 0)
+        self.assertTrue((target / "marker.txt").exists())
+
+    def test_racing_empty_directory_is_never_replaced_or_claimed(self):
+        target = self.workspace / "modules/fetchable-module"
+        publish = fetch_place._publish_exclusive
+
+        def race(candidate, dest):
+            self.assertEqual(dest, target.resolve())
+            target.mkdir()
+            publish(candidate, dest)
+
+        output = []
+        with mock.patch.object(fetch_place, "_publish_exclusive", side_effect=race):
+            self.assertEqual(main(self._apply_args(), emitter=output.append), 4)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(main(self._apply_args(), emitter=output.append), 4)
+        self.assertEqual(json.loads(output[-1])["preflight"]["state"], "blocked")
+        self.assertFalse((self.workspace / "skills").exists())
+        self.assertFalse((self.workspace / "ocean-dev.activation-log.json").exists())
+
+    def test_previous_target_survives_failure_then_retry_uses_the_staged_pin_once(self):
+        args = self._apply_args()
+        self.workspace.mkdir()
+        original = self.workspace / "keep"
+        original.write_bytes(b"old")
+        catalog = self.catalog_path.read_bytes()
+        self.catalog_path.write_bytes(catalog.replace(self.sha.encode(), b"a" * 40))
+        output = []
+        self.assertEqual(main(args, emitter=output.append), 4)
+        self.assertEqual(list(self.workspace.iterdir()), [original])
+        self.catalog_path.write_bytes(catalog)
+        with mock.patch.object(fetch_place, "_run_git", wraps=fetch_place._run_git) as git:
+            self.assertEqual(main(args, emitter=output.append), 0)
+            self.assertEqual(main(args, emitter=output.append), 0)
+        fetches = [call for call in git.call_args_list if call.args[0][0] == "fetch"]
+        self.assertEqual(len(fetches), 1)
+        self.assertFalse(fetches[0].kwargs["cwd"].is_relative_to(self.workspace))
+        placed = json.loads(output[-2])["fetch"][0]
+        dest = self.workspace / "modules/fetchable-module"
+        self.assertEqual(Path(placed["detail"]["verification"]["workspace_path"]), dest.resolve())
+        self.assertEqual(json.loads(output[-1])["fetch"][0]["action"], "present-in-workspace")
+        self.assertEqual((dest / "marker.txt").read_text(), "x")
+        self.assertEqual(original.read_bytes(), b"old")
 
     def test_one_apply_fetches_and_activates_then_one_rollback_removes_both(self):
         code = main([
