@@ -110,10 +110,7 @@ def test_security_policy_contract():
     assert "0.1.x" in content
     assert "48 hours" in content or "48 Stunden" in content
     assert "5 business days" in content or "5-Werktage" in content
-    assert "security@ellmos.ai" in content
-    assert "security@open-bricks.org" in content
-    assert "support@lukasgeiger.com" in content
-    assert "lukas@open-bricks.org" in content
+    assert "kontakt@lukas-geiger-ai.de" in content
     assert "https://github.com/open201miles/201miles-adaptive-installer/security/advisories" in content
 
 
