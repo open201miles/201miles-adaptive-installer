@@ -48,6 +48,7 @@ from tools.fetch_place import (
 from tools.runtime_supervisor import _child_environment
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
+    STAGE_LEFT_WARNING,
     UNPINNED_CATALOG_WARNING,
     CatalogHandoffError,
     parse_catalog,
@@ -219,6 +220,9 @@ def run_transaction(
             exit_code=proc.returncode,
             preserve_workspace=any(path.is_relative_to(workspace) for path in retained),
         )
+    for line in stderr.splitlines():
+        if line.startswith(STAGE_LEFT_WARNING):
+            print(line, file=sys.stderr)
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:

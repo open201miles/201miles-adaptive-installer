@@ -6,6 +6,8 @@
 
 - `ocean plan`, `up` und `module install|remove` gleichen den öffentlichen Quellenvertrag für `marker` mit der mitgelieferten Fassung ab und prüfen den SHA-256-Pin vor der Verwendung des Modulkatalogs. Bei fehlenden, nicht regulären oder unlesbaren Katalogdateien nennen sie den ausgewählten Pfad und den Grund auf Deutsch.
 
+- Unter Windows entfernt der Installer seinen temporären Ordner `ocean-fetch-…` jetzt nach der Installation. Bisher blieben dort jedes Mal rund 44 MB liegen, weil Git Dateien schreibgeschützt anlegt. Lässt sich der Ordner nicht entfernen, nennen `ocean up` und `ocean update` jetzt seinen Ort.
+
 - `ocean module install` und `remove` prüfen `--expect-commit` in der Vorschau und bei der Ausführung unter der Schreibsperre. Bei einem abweichenden Commit bricht der Vorgang mit Exit-Code 10 vor jeder Moduländerung ab.
 
 - `ocean up` und `ocean plan` erkennen vorhandene Modul-Checkouts, die ihrer Git-Bindung entsprechen. Beim Rückgängigmachen von `up` bleiben diese Checkouts erhalten.

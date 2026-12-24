@@ -6,6 +6,8 @@
 
 - `ocean plan`, `up` and `module install|remove` require the public `marker` source contract to match the copy shipped with the installer and verify its catalog digest before using the catalog. For missing, non-regular or unreadable catalogs, they report the selected path and the reason in German.
 
+- On Windows, the installer now removes its temporary `ocean-fetch-…` folder after an installation. Before, Git's read-only files kept about 44 MB there each time. If the folder cannot be removed, `ocean up` and `ocean update` now say where it is.
+
 - `ocean module install` and `remove` accept `--expect-commit` in preview and check it again under the write lock on apply. Exit code 10 reports a commit mismatch before any module changes.
 
 - `ocean up` and `ocean plan` now recognize existing module checkouts that match their Git pins. Rolling back `up` preserves these checkouts.
