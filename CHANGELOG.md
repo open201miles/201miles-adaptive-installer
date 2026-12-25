@@ -2,7 +2,7 @@
 
 ## Unreleased — 2026-12-19
 
-- The source pins and both READMEs now name recipe commit `98316ee` and the shared GUI 0.2.46. The recipe raises the mile201 host, assistant-core, USMC and lock-master and brings the page for calendar and routines. `ocean update` brings an existing workspace there.
+- The source pins and both READMEs now name recipe commit `07a7ab7` and the shared GUI 0.2.46. The recipe raises the mile201 host, assistant-core, USMC and lock-master and brings the page for calendar and routines. `ocean update` brings an existing workspace there.
 
 - `ocean plan`, `up` and `module install|remove` require the public `marker` source contract to match the copy shipped with the installer and verify its catalog digest before using the catalog. For missing, non-regular or unreadable catalogs, they report the selected path and the reason in German.
 
