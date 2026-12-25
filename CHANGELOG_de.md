@@ -2,7 +2,7 @@
 
 ## Unreleased — 2026-12-19
 
-- Die Quellen-Pins und beide READMEs nennen jetzt den Rezept-Commit `971c52d` und die gemeinsame Oberfläche 0.2.46. Das Rezept hebt den mile201-Host, assistant-core, USMC und lock-master an und bringt die Seite für Kalender und Routinen mit. `ocean update` bringt einen bestehenden Arbeitsbereich dorthin.
+- Die Quellen-Pins und beide READMEs nennen jetzt den Rezept-Commit `8beb77a` und die gemeinsame Oberfläche 0.2.47. Das Rezept hebt den mile201-Host auf `3b27bd94` an und bringt die kombinierte Verlaufsseite, Texte in zehn Sprachen für Kalender und Verlauf, angeglichene Menübezeichnungen, das real konfigurierte Chat-Modell auf den Tray-Routen sowie lesende `/maintenance`-Statusrouten mit. `ocean update` bringt einen bestehenden Arbeitsbereich dorthin.
 
 - `ocean plan`, `up` und `module install|remove` gleichen den öffentlichen Quellenvertrag für `marker` mit der mitgelieferten Fassung ab und prüfen den SHA-256-Pin vor der Verwendung des Modulkatalogs. Bei fehlenden, nicht regulären oder unlesbaren Katalogdateien nennen sie den ausgewählten Pfad und den Grund auf Deutsch.
 
