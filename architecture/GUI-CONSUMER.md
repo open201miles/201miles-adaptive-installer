@@ -1,15 +1,15 @@
 # Gemeinsame GUI: mile201-Verbrauchervertrag
 
-Stand: 2026-12-06. Implementierter Kandidat, keine Produktionsinstallation und
+Stand: 2026-12-24. Implementierter Kandidat, keine Produktionsinstallation und
 kein Laufzeit-, Browser- oder Geräteabnahmebeleg. Der adaptive Installer bleibt Version 0.1.2.
 
 ## Release und Herkunft
 
 `architecture/gui-consumer.v1.json` bindet den gepinnten Stand
-[GUI 0.2.45](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.45)
-an den gemeinsamen Quellencommit `bf29149bf161addf3c7ee4bd0d3b1199e9ece26c` und den Archiv-SHA-256
-`10b3e9ef5ec6e52695b728799ec5b4555d60b0f1648f17e950cbf20600ab78c9`.
-Das Archiv enthält 52 HTML-Seiten und 553 im Distmanifest deklarierte
+[GUI 0.2.46](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.46)
+an den gemeinsamen Quellencommit `587e29666bfaa34b3315e01b5ede7a831cb4bff3` und den Archiv-SHA-256
+`87cd3539504aba9d92c0553cd60e7f0154eec26f62eb8e2b0c16634f3299dd3c`.
+Das Archiv enthält 52 HTML-Seiten und 572 im Distmanifest deklarierte
 Dateien. Der Pin behält `status=pinned_artifact_only` und `activation_ready=false`:
 Archivprüfung, Platzierung, Backendadapter und Geräteabnahme benötigen jeweils
 ihren eigenen Beleg. Die vorhandenen Consumer prüfen das veröffentlichte Artefakt;
