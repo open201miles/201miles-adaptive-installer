@@ -452,7 +452,7 @@ Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner d
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 07a7ab74b7ffecad3d1f2c8bf7301caa3cb7894f
+git -C ../bundles checkout 971c52d8ba82a6bd84519df47c5590e11f8d1815
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
