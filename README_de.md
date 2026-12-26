@@ -441,6 +441,14 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 
 ---
 
+## Hilfe der installierten Module
+
+Im Installer-Verzeichnis prüft `python -m tools.workspace_docs --workspace PFAD` den Stand des lokalen Modulverzeichnisses. Mit `--write` erstellt oder erneuert der Befehl `mile201-modules.generated.md` im Arbeitsbereich. Der Rückgabewert 0 bedeutet, dass die erzeugte Datei mit der Messung übereinstimmt. Bei 2 fehlt sie, weicht ab oder konnte nicht geprüft werden.
+
+Wer beim regulären Aufruf von `ocean start` die Variable `MILE201_DOC_REFRESH=1` setzt, erhält dieselbe Prüfung und Pflege unter der bestehenden Startsperre, auch wenn der Dienst bereits läuft. `--json` meldet das Ergebnis unter `documentation`. Ohne diese Einstellung bleibt das Verhalten unverändert. Eine manuell geänderte Datei bleibt bei `conflict` erhalten. Sichere eigene Notizen getrennt.
+
+Die Tabelle bezieht sich auf den letzten Installationsbeleg. Sie führt System, Bundles, Modulstände und die tatsächlich lesbaren deutschen und englischen README-Dateien auf. Die letzte Spalte prüft die Felder `languages`, `docs.readme` und `docs.doc_de` unabhängig vom Dateibestand. Eine ausgelieferte Oberfläche erscheint als Archiv. Die Prüfung umfasst weder die inhaltliche Richtigkeit einer Übersetzung noch den Betriebszustand der Module. Sie ändert keine Modulquellen und versendet keine Daten.
+
 ## Schnellstart und CLI-Nutzung
 
 Mit Python 3.10 oder neuer kannst du die Befehle aus dem Quellcode prüfen. Die Belegprüfung

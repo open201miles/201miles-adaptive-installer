@@ -439,6 +439,14 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 
 ---
 
+## Installed module help
+
+From the installer directory, run `python -m tools.workspace_docs --workspace PATH` to check the local index. Add `--write` to create or refresh `mile201-modules.generated.md` in the workspace. Exit code 0 means the file matches the observations. Code 2 means it is missing, differs or could not be verified.
+
+Set `MILE201_DOC_REFRESH=1` on a regular `ocean start` invocation to opt into the same maintenance under the existing start lock, including reuse of a healthy service. Use `--json` to see the `documentation` result. The default behavior is unchanged. Manual edits cause a `conflict` and are preserved. Keep personal notes separately.
+
+The table covers the last installation receipt, including the system, bundles, module revisions and readable German and English README files. The last column checks the `languages`, `docs.readme` and `docs.doc_de` declarations separately. Packaged GUI releases are listed as archives. Translation quality and live module health need separate checks. No module source is modified or data transmitted.
+
 ## Quickstart & Usage
 
 Use Python 3.10+ to inspect the source checkout. Receipt verification in `ocean inspect` also
