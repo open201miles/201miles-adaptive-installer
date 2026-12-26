@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import importlib.util
 import json
@@ -11,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from tools.module_cli import CLI_SCHEMA, execute_module_command, execute_module_
 from tools.ocean_lifecycle import (
     DEFAULT_HEALTH_TIMEOUT,
     LifecycleError,
+    _workspace_owned_path,
     UnsafeUpdateCheckout,
     down_for_workspace,
     pair_device_for_workspace,
@@ -100,11 +103,8 @@ class _TeeWriter:
     """Writes to both an original stream and a log file, tolerating either
     one being unusable. Exists for one reason: under the headless launcher
     that starts OCEAN at logon (pythonw.exe, no console -- see
-    EllmosOceanFullUserStart), sys.stderr is a silent sink. A startup
-    failure -- the handled LifecycleError print() in main() below, or an
-    unhandled traceback via Python's default excepthook, which also writes
-    to sys.stderr -- would otherwise vanish, leaving only a bare process
-    exit code with no diagnostic (T-20260902-313385481)."""
+    EllmosOceanFullUserStart), sys.stderr is a silent sink. Startup failures
+    would otherwise vanish (T-20260902-313385481)."""
 
     def __init__(self, original, log_handle) -> None:
         self._original = original
@@ -131,19 +131,40 @@ class _TeeWriter:
                 pass
 
 
-def _attach_stderr_log(workspace: Path) -> None:
-    """Tee sys.stderr into <workspace>/logs/runtime.log -- the same file
-    tools/runtime_supervisor.py already redirects the supervised runtime
-    child's own stdout/stderr to -- so a headless 'ocean.py start' failure
-    is findable after the fact. Scoped to the 'start' command only: that is
-    the one Scheduled Tasks actually invoke unattended (via pythonw.exe);
-    every other command still runs interactively with a real console."""
-    log_path = workspace / "logs" / "runtime.log"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_handle = log_path.open("a", encoding="utf-8", errors="replace")
-    log_handle.write(f"\n=== ocean.py start stderr @ {datetime.now(timezone.utc).isoformat()} ===\n")
-    log_handle.flush()
-    sys.stderr = _TeeWriter(sys.stderr, log_handle)
+@contextlib.contextmanager
+def _attach_stderr_log(workspace: Path):
+    """Capture a headless CLI launch only while the lifecycle holds its lock."""
+    log_handle = None
+    try:
+        try:
+            path = _workspace_owned_path(workspace, workspace / "logs" / "runtime.log", "Startprotokoll")
+            if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+                raise OSError("unsafe log target")
+            path.parent.mkdir(exist_ok=True)
+            log_handle = path.open("a", encoding="utf-8", errors="replace")
+            log_handle.write(f"\n=== ocean.py start stderr @ {datetime.now(timezone.utc).isoformat()} ===\n")
+            log_handle.flush()
+        except (OSError, RuntimeError):
+            raise LifecycleError(
+                "Das Startprotokoll logs/runtime.log ist nicht beschreibbar. Prüfe Pfad und Schreibrechte.",
+                exit_code=4,
+            ) from None
+
+        with contextlib.redirect_stderr(_TeeWriter(sys.stderr, log_handle)):
+            print("Module werden geprüft, dann startet mile201. Das kann eine Minute dauern.", file=sys.stderr)
+            # main() and the default exception hook run after stderr is restored.
+            try:
+                yield
+            except LifecycleError as exc:
+                print(str(exc), file=_TeeWriter(None, log_handle))
+                raise
+            except Exception:
+                traceback.print_exc(file=_TeeWriter(None, log_handle))
+                raise
+    finally:
+        if log_handle is not None:
+            with contextlib.suppress(OSError):
+                log_handle.close()
 
 
 def _add_composition_arguments(parser: argparse.ArgumentParser) -> None:
@@ -257,6 +278,8 @@ def build_parser() -> argparse.ArgumentParser:
     start = commands.add_parser(
         "start",
         help="installierten mile201-Stand oder eine deklarierte Modulrolle starten",
+        epilog="Beim Start einer installierten Laufzeit gilt Exit-Code 4, wenn die Workspace-Sperre "
+        "belegt ist oder das Startprotokoll logs/runtime.log nicht geschrieben werden kann.",
     )
     start.add_argument("role", nargs="?", help="optionale Rollen-ID für das Konsolenstartfenster")
     start.add_argument("--workspace", type=Path)
@@ -668,8 +691,8 @@ def _print_started(report: dict, args: argparse.Namespace) -> None:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return
     print(report["runtime"]["url"])
-    if report["runtime"]["id"] == "mile201":
-        # stderr, so that scripts still read only the address from stdout
+    if report["runtime"]["id"] == "mile201" and sys.stderr is not None:
+        # print(file=None) would append the pairing hint to the URL on stdout.
         print(f'Neuen Browser anmelden: ocean pair --workspace "{args.workspace}"', file=sys.stderr)
 
 
@@ -872,11 +895,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.workspace is None:
             print("[FEHLER] 'ocean start' ohne Rolle benötigt --workspace.", file=sys.stderr)
             return 2
-        _attach_stderr_log(args.workspace)
-        print("Module werden geprüft, dann startet mile201. Das kann eine Minute dauern.", file=sys.stderr, flush=True)
         try:
             report = start_installed_runtime(
                 args.workspace,
+                startup_log=_attach_stderr_log(args.workspace),
                 host=args.host,
                 port=args.port,
                 health_timeout=args.health_timeout,
@@ -884,7 +906,8 @@ def main(argv: list[str] | None = None) -> int:
                 chat_base_url=args.chat_base_url,
             )
         except LifecycleError as exc:
-            print(str(exc), file=sys.stderr)
+            if sys.stderr is not None:  # pythonw.exe must not send diagnostics to JSON stdout.
+                print(str(exc), file=sys.stderr)
             return exc.exit_code
         _print_started(report, args)
         return 0

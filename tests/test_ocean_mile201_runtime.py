@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import ocean
 from tools import ocean_lifecycle as lifecycle
 from tools.fetch_place import place_gui_release
 from tools.gui_consumer import MANIFEST, verify_gui_archive
@@ -71,7 +72,8 @@ def runtime(tmp_path, monkeypatch):
     }
 
     def observe_provider(path, candidate_binding):
-        assert path == root and candidate_binding is binding
+        # Installed starts read the same binding back from the JSON snapshot.
+        assert path == root and candidate_binding == binding
         return proof.copy()
 
     monkeypatch.setattr(lifecycle, "verify_bound_provider", observe_provider)
@@ -242,13 +244,101 @@ def installed(runtime, monkeypatch):
     live = {"control": "stopped", "health": "unavailable", "id": "mile201", "url": "http://127.0.0.1:8765"}
     commands = []
 
-    def fake_start(_provider, _components, _workspace, _manifest, **_options):
-        commands.append(build_spec(runtime)["command"])
+    def fake_start(launch, _workspace, **_options):
+        commands.append(launch["command"])
         return {"status": "running", "runtime_url": live["url"], "instance_id": "test"}
 
     monkeypatch.setattr(lifecycle, "status_for_workspace", lambda _workspace: {"runtime": live})
-    monkeypatch.setattr(lifecycle, "_start_runtime_locked", fake_start)
+    monkeypatch.setattr(lifecycle, "_tcp_endpoint_open", lambda *_args: False)
+    monkeypatch.setattr(lifecycle, "_start_runtime_launch_locked", fake_start)
     return workspace, live, commands
+
+
+@pytest.mark.parametrize("fault", ["logs-file", "log-directory", "hard-link", "permission"])
+def test_cli_start_log_error_precedes_chat_and_launch(installed, monkeypatch, capsys, fault):
+    workspace, _live, commands = installed
+    log = workspace / "logs" / "runtime.log"
+    if fault == "logs-file":
+        log.parent.write_bytes(b"keep")
+    elif fault == "log-directory":
+        log.mkdir(parents=True)
+    elif fault == "hard-link":
+        log.parent.mkdir()
+        log.hardlink_to(workspace / lifecycle.INSTALL_STATE)
+        original = log.read_bytes()
+    else:
+        original_open = Path.open
+
+        def deny_log(path, *args, **kwargs):
+            if path == log:
+                raise PermissionError("private-token")
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", deny_log)
+    assert ocean.main(["start", "--workspace", str(workspace), "--chat-model", "new", "--json"]) == 4
+    output = capsys.readouterr()
+    assert not output.out and "logs/runtime.log" in output.err
+    assert "private-token" not in output.err and "Traceback" not in output.err
+    assert not commands and not (workspace / lifecycle.MILE201_CHAT_CONFIG).exists()
+    if fault == "logs-file":
+        assert log.parent.read_bytes() == b"keep"
+    elif fault == "hard-link":
+        assert log.read_bytes() == original
+    with lifecycle._start_lock(workspace):
+        pass
+
+
+def test_cli_start_log_only_for_a_new_admitted_launch(installed, monkeypatch, capsys):
+    workspace, live, commands = installed
+    args = ["start", "--workspace", str(workspace), "--json"]
+    log = workspace / "logs" / "runtime.log"
+    live.update(control="running", health="ok")
+    assert ocean.main(args) == 0 and json.loads(capsys.readouterr().out)["reused"]
+    live.update(control="stopped", health="unavailable")
+    monkeypatch.setattr(lifecycle, "_tcp_endpoint_open", lambda *_args: True)
+    assert ocean.main(args) == 4 and "belegt" in capsys.readouterr().err
+    assert not log.parent.exists() and not commands
+    monkeypatch.setattr(lifecycle, "_tcp_endpoint_open", lambda *_args: False)
+    log.parent.mkdir()
+    log.write_bytes(b"earlier start")
+    stderr = sys.stderr
+    assert ocean.main(args) == 0 and sys.stderr is stderr
+    assert not json.loads(capsys.readouterr().out)["reused"] and len(commands) == 1
+    contents = log.read_bytes()
+    assert contents.startswith(b"earlier start") and contents.count(b"ocean.py start stderr") == 1
+
+
+@pytest.mark.parametrize("reused", [False, True])
+@pytest.mark.parametrize("headless", [False, True])
+def test_cli_start_only_prints_the_url_to_stdout(installed, monkeypatch, capsys, reused, headless):
+    workspace, live, commands = installed
+    if reused:
+        live.update(control="running", health="ok")
+    if headless:
+        monkeypatch.setattr(sys, "stderr", None)
+    assert ocean.main(["start", "--workspace", str(workspace)]) == 0
+    output = capsys.readouterr()
+    assert output.out == f"{live['url']}\n"
+    assert ("ocean pair --workspace" in output.err) is (not headless)
+    assert len(commands) == (0 if reused else 1)
+
+
+@pytest.mark.parametrize("headless", [False, True])
+def test_cli_start_log_preserves_launch_diagnostics_and_exit_code(installed, monkeypatch, capsys, headless):
+    workspace, _live, commands = installed
+
+    def fail(*args, **kwargs):
+        raise lifecycle.LifecycleError("Start fehlgeschlagen", exit_code=5)
+
+    monkeypatch.setattr(lifecycle, "_start_runtime_launch_locked", fail)
+    if headless:
+        monkeypatch.setattr(sys, "stderr", None)
+    stderr = sys.stderr
+    assert ocean.main(["start", "--workspace", str(workspace), "--json"]) == 5
+    assert sys.stderr is stderr and not commands
+    output = capsys.readouterr()
+    assert not output.out and output.err.count("Start fehlgeschlagen") == (0 if headless else 1)
+    assert (workspace / "logs" / "runtime.log").read_text(encoding="utf-8").count("Start fehlgeschlagen") == 1
 
 
 def test_start_saves_the_chat_model_for_every_later_start(installed):

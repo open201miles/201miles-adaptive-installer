@@ -992,6 +992,27 @@ def test_cli_rejects_an_unopenable_start_lock_without_a_traceback(tmp_path, comm
         assert not (workspace / filename).exists()
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_blocked_cli_start_leaves_the_log_untouched(tmp_path, existing):
+    log = tmp_path / "logs" / "runtime.log"
+    if existing:
+        log.parent.mkdir()
+        log.write_bytes(b"earlier start")
+    with _start_lock(tmp_path):
+        result = _run_ocean("start", "--workspace", str(tmp_path), "--json")
+    assert result.returncode == 4 and "läuft bereits" in result.stderr
+    if existing:
+        assert log.read_bytes() == b"earlier start"
+    else:
+        assert not log.parent.exists()
+
+
+def test_cli_start_does_not_create_a_missing_workspace_for_logging(tmp_path):
+    workspace = tmp_path / "missing"
+    result = _run_ocean("start", "--workspace", str(workspace))
+    assert result.returncode == 3 and not workspace.exists()
+
+
 def test_checked_start_lock_preserves_errors_from_its_body(tmp_path):
     error = PermissionError("inside transaction")
     with pytest.raises(PermissionError) as caught:
