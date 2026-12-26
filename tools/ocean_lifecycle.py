@@ -1790,6 +1790,41 @@ def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
     return _chat_settings(saved.get("base_url"), saved.get("model"))
 
 
+def _module_installer_env() -> dict[str, str]:
+    """Only an operator-selected, local configuration can enable module actions."""
+    from tools.source_pins import MARKER_SOURCE_PINS, verify_source_pins
+
+    key = "MILE201_MODULE_INSTALLER_CONFIG"
+    raw = os.environ.get(key)
+    if not raw:
+        return {}
+    try:
+        path = Path(raw)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError
+        path = path.resolve(strict=True)
+        config = json.loads(path.read_text(encoding="utf-8"))
+        installer = Path(config["installer"])
+        bundles = Path(config["bundles_root"])
+        registry = Path(config["skills_registry"])
+        if (not all(p.is_absolute() for p in (installer, bundles, registry))
+                or installer.name != "ocean.py"
+                or installer.resolve(strict=True) != TOOLS_DIR.parent / "ocean.py"):
+            raise ValueError
+        marker = bundles / "marker"
+        catalog = marker / "modules.catalog.json"
+        if not all((marker / name).is_file() for name in ("system.v1.json", "component-bindings.json")):
+            raise ValueError
+        # The CLI repeats pin verification for each list, preview and apply.
+        verified = verify_source_pins(MARKER_SOURCE_PINS, bundles, registry,
+                                      catalog_bytes=read_catalog_bytes(catalog), catalog_path=catalog)
+        verified.module_binding_hash(bundles, marker / "component-bindings.json")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        warnings.warn(f"{key}: Modulquellen nicht bestätigt. Modulaktionen bleiben deaktiviert.", stacklevel=2)
+        return {}
+    return {key: str(path)}
+
+
 def _mile201_runtime_spec(
     provider: RuntimeProvider, components: list[dict[str, Any]], workspace: Path, host: str, port: int,
 ) -> dict[str, Any]:
@@ -1828,10 +1863,12 @@ def _mile201_runtime_spec(
 
     source_root = _workspace_owned_path(workspace_root, module_root / "src", "mile201-Quellcode")
     gui_args = _mile201_gui_arguments(components, workspace_root)
-    return _mile201_source_runtime_spec(
+    launch = _mile201_source_runtime_spec(
         source_root, workspace_root, provider.id, host, port, gui_args,
         executable=_host_python(workspace_root), components=components,
     )
+    launch["env"].update(_module_installer_env())
+    return launch
 
 
 def _mile201_source_runtime_spec(
@@ -2247,14 +2284,21 @@ def _start_runtime_locked(
     startup_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     install_binding: dict[str, Any] | None = None,
     fetch_receipts: list[dict[str, Any]] | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
+    new_chat: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     _assert_runtime_start_available(workspace, host=host, port=port)
-    launch = _runtime_spec_for_provider(
-        provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
-    )
-    return _start_runtime_launch_locked(
-        launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
-    )
+    # A refused start must not append to the CLI log. A log setup failure
+    # must leave the saved chat configuration intact.
+    with startup_log if startup_log is not None else contextlib.nullcontext():
+        if new_chat is not None:
+            _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
+        launch = _runtime_spec_for_provider(
+            provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
+        )
+        return _start_runtime_launch_locked(
+            launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
+        )
 
 
 def _start_runtime_launch_locked(
@@ -2572,6 +2616,18 @@ def finish_interrupted_update(workspace: Path) -> None:
         raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
 
 
+def _refresh_documentation(workspace: Path) -> dict[str, Any]:
+    """Opt in on a regular start. Never abort a healthy runtime for a documentation error."""
+    if os.environ.get("MILE201_DOC_REFRESH") != "1":
+        return {}
+    try:
+        from tools.workspace_docs import refresh
+
+        return {"documentation": refresh(workspace, write=True)}
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return {"documentation": {"state": "unavailable"}}
+
+
 def start_installed_runtime(
     workspace: Path,
     *,
@@ -2580,6 +2636,7 @@ def start_installed_runtime(
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     chat_model: str | None = None,
     chat_base_url: str | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
     _validate_startup_timeout(health_timeout)
@@ -2587,10 +2644,12 @@ def start_installed_runtime(
         raise LifecycleError(f"Die mile201-Sandbox fehlt: {workspace}", exit_code=3)
     finish_interrupted_update(workspace)
     with _checked_start_lock(workspace):
-        return _start_installed_runtime_locked(
+        result = _start_installed_runtime_locked(
             workspace, host=host, port=port, health_timeout=health_timeout,
-            chat_model=chat_model, chat_base_url=chat_base_url,
+            chat_model=chat_model, chat_base_url=chat_base_url, startup_log=startup_log,
         )
+        docs = _refresh_documentation(workspace)
+        return {**result, **docs} if docs else result
 
 
 def _start_installed_runtime_locked(
@@ -2601,6 +2660,7 @@ def _start_installed_runtime_locked(
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     chat_model: str | None = None,
     chat_base_url: str | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
 ) -> dict[str, Any]:
     """Start an installed snapshot while the caller owns ``_start_lock``.
 
@@ -2654,10 +2714,8 @@ def _start_installed_runtime_locked(
             new_chat = None
 
     live = status_for_workspace(workspace)
-    if new_chat is not None:
-        if live["runtime"]["control"] == "running":
-            raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
-        _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
+    if new_chat is not None and live["runtime"]["control"] == "running":
+        raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
         current_url = str(live["runtime"].get("url") or "")
         try:
@@ -2694,6 +2752,8 @@ def _start_installed_runtime_locked(
         startup_timeout=health_timeout,
         install_binding=install_binding,
         fetch_receipts=transaction.get("fetch"),
+        startup_log=startup_log,
+        new_chat=new_chat,
     )
     return {
         "schema": "ellmos.open-ocean-lifecycle-start.v1",

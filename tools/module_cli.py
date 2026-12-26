@@ -36,7 +36,7 @@ from tools.fetch_place import (
     resolve_pin_for_module,
     verify_fetched_workspace_module,
 )
-from tools.ocean_lifecycle import START_LOCK, LifecycleError, _start_lock
+from tools.ocean_lifecycle import INSTALL_STATE, RUNTIME_SPEC, RUNTIME_STATE, START_LOCK, LifecycleError, _start_lock
 from tools.ocean_pyenv import workspace_python
 from tools.resolve_bundles import (
     ResolvedComponent,
@@ -628,6 +628,85 @@ def _check_install_receipt(receipt_path: Path, receipt: dict[str, Any] | None) -
                                  exit_code=5, result="preserved")
 
 
+def _unique_install_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError
+        result[key] = value
+    return result
+
+
+def _module_identities(item: dict[str, Any]) -> set[str]:
+    """The placement and its catalog provider can differ only through an explicit binding."""
+    kind, ref = item["kind"], item["ref"]
+    if not isinstance(ref, str) or not isinstance(kind, str) or kind not in {"module", "skill", "access_surface"}:
+        raise ValueError
+    prefix, separator, name = ref.partition(":")
+    if prefix != kind or not separator or not name or name.strip() != name:
+        raise ValueError
+    detail = item.get("detail", {})
+    if not isinstance(detail, dict):
+        raise ValueError
+    if kind != "module":
+        if "catalog_id" in detail or "placement_id" in detail:
+            raise ValueError
+        return set()
+    if not _safe_catalog_id(name) or detail.get("placement_id", name) != name:
+        raise ValueError
+    binding = detail.get("binding")
+    if binding is None:
+        catalog = detail.get("catalog_id", name)
+        if not isinstance(catalog, str) or catalog.casefold() != name.casefold():
+            raise ValueError
+    else:
+        if not isinstance(binding, dict) or binding.get("placement_id") != name:
+            raise ValueError
+        catalog = binding["catalog_id"]
+        if detail.get("catalog_id", catalog) != catalog:
+            raise ValueError
+    if not _safe_catalog_id(catalog) or catalog.strip() != catalog:
+        raise ValueError
+    return {name.casefold(), catalog.casefold()}
+
+
+def _required_module_ids(workspace: Path) -> set[str]:
+    """A single-module receipt never overrides the installed composition."""
+    path = workspace / INSTALL_STATE
+    try:
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            for marker in (RUNTIME_SPEC, RUNTIME_STATE):
+                try:
+                    (workspace / marker).lstat()
+                except FileNotFoundError:
+                    continue
+                raise ValueError from None
+            return set()  # Standalone workspace without an installed composition.
+        if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & _REPARSE_FLAG:
+            raise ValueError
+        state = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_install_fields)
+        components = state["plan"]["transaction"]["components"]
+        if (state["schema"] != "ellmos.open-ocean-install-state.v1"
+                or not isinstance(state["workspace"], str) or Path(state["workspace"]) != workspace
+                or not isinstance(components, list) or not components):
+            raise ValueError
+        required = set()
+        for item in components:
+            identities = _module_identities(item)
+            if item.get("requirement") != "optional" or "mile201" in identities:
+                required.update(identities)
+        return required
+    except (OSError, KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise ModuleCommandError("Pflichtmodule der Installation sind nicht überprüfbar.", exit_code=3) from exc
+
+
+def _check_optional_module(workspace: Path, module_id: str) -> None:
+    if module_id.casefold() in _required_module_ids(workspace):
+        raise ModuleCommandError("Pflichtmodule nur über das Systemupdate ändern.", exit_code=7)
+
+
 def _list_module_state(
     args: Any, workspace: Path, entry: dict[str, Any], component: ResolvedComponent,
     pin: str, target: Path, receipt_path: Path, target_relative: str,
@@ -689,6 +768,7 @@ def _list_modules(args: Any) -> tuple[dict[str, Any], int]:
         _unredirected_directory(workspace / "modules", allow_missing=True)
         _unredirected_directory(workspace / RECEIPT_DIRNAME, allow_missing=True)
         catalog, bindings = _verify_module_sources(args)
+        required = _required_module_ids(workspace)
         entries = [row for row in catalog["modules"] if isinstance(row, dict) and _safe_catalog_id(row.get("id"))]
         id_counts = Counter(entry["id"] for entry in entries)
         modules = []
@@ -708,6 +788,8 @@ def _list_modules(args: Any) -> tuple[dict[str, Any], int]:
             if status is None:
                 continue
             state, pin, reason = status
+            if module_id.casefold() in required:
+                state, reason = "blocked", "required-by-installation"
             module = {
                 "id": module_id, "state": state, "target": target_relative,
                 "pin": {"kind": "git-commit", "value": pin},
@@ -915,6 +997,7 @@ def _install_apply(
             raise ModuleCommandError(f"Ziel ist während der Installation entstanden. Staging erhalten. Fundort: {stage_target}",
                                      exit_code=5, result="preserved")
         _check_workspace_locks(workspace)
+        _check_optional_module(workspace, module_id)
         # Capture the mkdtemp-owned checkout identity before os.replace; never
         # authorize rollback with an identity observed after promotion.
         preserve_staging = False
@@ -1039,6 +1122,7 @@ def _remove_apply(
     _validate_owned_placement(target=target, workspace=workspace, module_id=module_id, receipt=receipt)
     modules_root = workspace / "modules"
     _check_workspace_locks(workspace)
+    _check_optional_module(workspace, module_id)
     quarantine = Path(tempfile.mkdtemp(prefix=".ocean-module-remove-", dir=modules_root))
     quarantine_identity = _unredirected_directory(quarantine)
     quarantine_target = quarantine / "modules" / module_id
@@ -1061,6 +1145,7 @@ def _remove_apply(
         if target.exists() or target.is_symlink():
             _validate_owned_placement(target=target, workspace=workspace, module_id=module_id, receipt=receipt)
             _check_workspace_locks(workspace)
+            _check_optional_module(workspace, module_id)
             os.replace(target, quarantine_target)
             moved = True
         current_identity = _unredirected_directory(quarantine_target)
@@ -1091,6 +1176,7 @@ def _remove_apply(
             )
         _assert_no_local_git_state(quarantine_target, pin)
         _check_workspace_locks(workspace)
+        _check_optional_module(workspace, module_id)
         try:
             force_rmtree(quarantine_target)
         except OSError as exc:
@@ -1175,6 +1261,7 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
             nonlocal pin, repository
             _assert_resolved_workspace(workspace)
             _check_workspace_locks(workspace)
+            _check_optional_module(workspace, module_id)
             modules_root = workspace / "modules"
             receipt_root = workspace / RECEIPT_DIRNAME
             _unredirected_directory(modules_root, allow_missing=True)
