@@ -54,3 +54,38 @@ def test_project_installed_module_help_reads_manifest_docs(tmp_path: Path):
     assert m["id"] == "demo-mod"
     assert m["entry"] == "docs/INDEX.md"
     assert m["languages"] == ["de", "en", "es"]
+
+
+def test_projection_reads_existing_german_entry(tmp_path: Path):
+    manifest = tmp_path / "ellmos-module.v2.json"
+    (tmp_path / "README_de.md").write_text("# Hilfe", encoding="utf-8")
+    data = {"id": "demo", "languages": ["en", "de"],
+            "docs": {"readme": "GUIDE.md", "doc_de": "README_de.md"}}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    module = project_installed_module_help(tmp_path)["modules"][0]
+    assert module["entry"] == "GUIDE.md"
+    assert module["entry_de"] == "README_de.md"
+    assert module["languages"] == ["en", "de"]
+
+    data["docs"]["doc_de"] = "missing.md"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    assert "entry_de" not in project_installed_module_help(tmp_path)["modules"][0]
+
+
+def test_language_entries_do_not_guess_files_or_accept_paths_outside_the_module(tmp_path: Path):
+    root = tmp_path / "module"
+    root.mkdir()
+    manifest = root / "ellmos-module.v2.json"
+    (tmp_path / "private.md").write_text("private", encoding="utf-8")
+    (root / "README.md").write_text("# English", encoding="utf-8")
+    for candidate in ("../private.md", str(tmp_path / "private.md"), "..\\private.md", ".", "README.md\0"):
+        data = {"id": "demo", "docs": {"doc_de": candidate}}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        item = project_installed_module_help(root)["modules"][0]
+        assert "entry_de" not in item
+        assert item["languages"] == []
+    data = {"id": "demo", "docs": {"languages": ["", None], "entry": 4}, "languages": ["en", "en"]}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    item = project_installed_module_help(root)["modules"][0]
+    assert item["entry"] == "README.md"
+    assert item["languages"] == ["en"]
