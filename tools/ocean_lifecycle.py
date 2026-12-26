@@ -2616,6 +2616,18 @@ def finish_interrupted_update(workspace: Path) -> None:
         raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
 
 
+def _refresh_documentation(workspace: Path) -> dict[str, Any]:
+    """Opt in on a regular start. Never abort a healthy runtime for a documentation error."""
+    if os.environ.get("MILE201_DOC_REFRESH") != "1":
+        return {}
+    try:
+        from tools.workspace_docs import refresh
+
+        return {"documentation": refresh(workspace, write=True)}
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return {"documentation": {"state": "unavailable"}}
+
+
 def start_installed_runtime(
     workspace: Path,
     *,
@@ -2632,10 +2644,12 @@ def start_installed_runtime(
         raise LifecycleError(f"Die mile201-Sandbox fehlt: {workspace}", exit_code=3)
     finish_interrupted_update(workspace)
     with _checked_start_lock(workspace):
-        return _start_installed_runtime_locked(
+        result = _start_installed_runtime_locked(
             workspace, host=host, port=port, health_timeout=health_timeout,
             chat_model=chat_model, chat_base_url=chat_base_url, startup_log=startup_log,
         )
+        docs = _refresh_documentation(workspace)
+        return {**result, **docs} if docs else result
 
 
 def _start_installed_runtime_locked(

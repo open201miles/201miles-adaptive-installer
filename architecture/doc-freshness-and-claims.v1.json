@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "46550087d250ea664b9bcdab26d6a8938f56b61646191d80064905cc21bbbad8",
+      "source_sha256": "25c42ddd6d2c9aa17fd9eb9482ca40f8e01a1ce0b388390511795dad8a425ece",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "2ac1998afc66eaa3888788211cec03f33c0199ebd2016f79d5e93ce6c881cfc6",
+          "target_sha256": "218b40c15e28b38949b341a06533fc26efbcd99a801749fa2dae9df520345fb6",
           "verified_not_older_than_source": true
         }
       },
@@ -73,13 +73,15 @@
           "python ocean.py module remove --help",
           "python ocean.py status --help",
           "python ocean.py down --help",
-          "python tools/ocean_dev.py --help"
+          "python -m tools.workspace_docs --help",
+        "python tools/ocean_dev.py --help"
         ],
         "module_imports": [
           "tools.ocean_dev",
           "tools.resolve_bundles",
           "tools.fetch_place",
-          "tools.module_cli"
+          "tools.workspace_docs",
+        "tools.module_cli"
         ],
         "relative_repo_paths": [
           "README.md",

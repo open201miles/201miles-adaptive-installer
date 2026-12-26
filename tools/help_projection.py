@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List
 
 DOC_PRECEDENCE = (
@@ -15,17 +15,17 @@ DOC_PRECEDENCE = (
 
 def extract_manifest_docs(manifest: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize the optional `docs` block of an ellmos.module.v2 manifest."""
-    raw_docs = manifest.get("docs")
-    if isinstance(raw_docs, dict):
-        entry = str(raw_docs.get("entry") or "README.md")
-        langs = raw_docs.get("languages")
-        if not isinstance(langs, list) or not langs:
-            langs = ["de", "en"]
-        else:
-            langs = [str(x) for x in langs if isinstance(x, str) and x.strip()]
-    else:
-        entry = "README.md"
-        langs = ["de", "en"]
+    docs = manifest.get("docs")
+    if not isinstance(docs, dict):
+        docs = {}
+    entry = next((v.strip() for v in (docs.get("entry"), docs.get("readme"))
+                  if isinstance(v, str) and v.strip()), "README.md")
+    langs = []
+    for values in (docs.get("languages"), manifest.get("languages")):
+        if isinstance(values, list):
+            langs = list(dict.fromkeys(v.strip() for v in values if isinstance(v, str) and v.strip()))
+            if langs:
+                break
     return {
         "id": str(manifest.get("id") or manifest.get("name") or "unknown"),
         "version": str(manifest.get("version") or "0.0.0"),
@@ -33,6 +33,22 @@ def extract_manifest_docs(manifest: Dict[str, Any]) -> Dict[str, Any]:
         "languages": langs,
         "surfaces": list(manifest.get("surfaces") or []),
     }
+
+
+def local_entry(module_root: Path, entry: object) -> str | None:
+    """Only advertise a file in its own module, on any supported platform."""
+    if not isinstance(entry, str) or not entry or "\\" in entry or ":" in entry:
+        return None
+    if PureWindowsPath(entry).anchor or ".." in Path(entry).parts:
+        return None
+    try:
+        root = module_root.resolve(strict=True)
+        candidate = (root / entry).resolve(strict=True)
+        if candidate.is_relative_to(root) and candidate.is_file():
+            return candidate.relative_to(root).as_posix()
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
 
 
 def project_installed_module_help(workspace_root: Path) -> Dict[str, Any]:
@@ -49,6 +65,11 @@ def project_installed_module_help(workspace_root: Path) -> Dict[str, Any]:
         if not isinstance(data, dict) or not (data.get("id") or data.get("name")):
             continue
         item = extract_manifest_docs(data)
+        docs = data.get("docs")
+        if isinstance(docs, dict):
+            german = local_entry(manifest_path.parent, docs.get("doc_de"))
+            if german:
+                item["entry_de"] = german
         item["manifest_path"] = str(manifest_path.relative_to(root)).replace("\\", "/")
         modules.append(item)
     return {
