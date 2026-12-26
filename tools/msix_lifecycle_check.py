@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from tools import desktop_artifacts, msix_lifecycle_win32 as win
-from tools.desktop_backend import PUBLIC_MARKER, PUBLIC_WORKSPACE, DesktopRuntimeError
+from tools.desktop_backend import PUBLIC_MARKER, PUBLIC_WORKSPACE, DesktopRuntimeError, _package_child
 from tools.desktop_msix import ARCHITECTURES, MANIFEST_NS, _file
 from tools.gui_consumer import HEX_40, HEX_64
 from tools.ocean_lifecycle import RUNTIME_STATE
@@ -314,6 +315,78 @@ def _close(shell, evidence: dict | None, timeout: int):
     raise CycleError("Shell-Ende und geschlossene Fixture-Ports konnten nicht bestätigt werden.")
 
 
+# Run only after an owned fixture has stopped. Use the same public host API and
+# dependencies as the package, without pairing a device or running migrations.
+_RECORD_CHECK = """
+import json, sys
+from pathlib import Path
+archive, database, action, inode = sys.argv[1:]
+sys.path.insert(0, str(Path(archive) / 'src'))
+from mile201.db import Mile201DB
+if Path(sys.modules['mile201.db'].__file__) != Path(archive) / 'src/mile201/db.py':
+    sys.exit(4)
+target = Path(database)
+if target.resolve(strict=True) != target or target.stat().st_nlink != 1 or target.stat().st_ino != int(inode):
+    sys.exit(5)
+key, value = json.load(sys.stdin)
+db = Mile201DB(db_path=database)
+if action == 'seed':
+    if db.get_kv(key) is not None:
+        sys.exit(2)
+    db.set_kv(key, value)
+if db.get_kv(key) != value:
+    sys.exit(3)
+print('record-ok')
+"""
+
+
+def _check_record(python: Path, archive: Path, database: Path, record: tuple[str, str], *, seed: bool) -> None:
+    before = database.stat()
+    try:
+        result = subprocess.run(
+            [str(python), "-I", "-B", "-c", _RECORD_CHECK, str(archive), str(database), "seed" if seed else "read",
+             str(before.st_ino)],
+            cwd=python.parent, input=json.dumps(record).encode("ascii"), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=30,
+            env={key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ},
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise CycleError("Die Paketlaufzeit konnte den Prüfdatensatz nicht prüfen.") from error
+    _require(result.returncode == 0 and result.stdout.strip() == b"record-ok" and os.path.samestat(before, database.stat()),
+             "Der Prüfdatensatz konnte nicht bestätigt werden.")
+
+
+def _probe_fixture(package: FixturePackage, staged: Path, root: Path, owned: dict, evidence: dict,
+                   record: tuple[str, str], *, seed: bool) -> None:
+    family = owned["family"]
+    _require(FIXTURE.fullmatch(package.name) is not None
+             and re.fullmatch(re.escape(package.name) + r"_[a-z0-9]+", family, re.I) is not None
+             and win.registrations(package.name) == [owned] and root.name.casefold() == owned["full_name"].casefold(),
+             "Die Registrierung oder das Paketverzeichnis der Fixture hat gewechselt.")
+    workspace = _workspaces(family)["package"]
+    _require(evidence["location"] == "package" and evidence["workspace"] == workspace,
+             "Die Datenprüfung ist auf LocalState der eigenen Fixture begrenzt.")
+    database = _file(_package_child(_local_app_data(), f"Packages/{family}/LocalState/{WORKSPACE}/{DATABASE}"))
+    _require(database == workspace / DATABASE and database.stat().st_ino == evidence["database"],
+             "Die Datenbank der Fixture hat gewechselt.")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = database.with_name(database.name + suffix)
+        if os.path.lexists(sidecar):
+            _file(sidecar)
+    runtime = _package_child(root, "ocean-runtime")
+    python = _package_child(runtime, "python/python.exe")
+    host = _package_child(runtime, desktop_artifacts.HOST_ARCHIVE)
+    index = _package_child(runtime, desktop_artifacts.INDEX).read_bytes()
+    _require(hashlib.sha256(index).hexdigest() == package.index_sha256
+             and hashlib.sha256(host.read_bytes()).hexdigest() == json.loads(index)["host_archive_sha256"],
+             "Der Host der installierten Fixture stimmt nicht mit dem Paket überein.")
+    with zipfile.ZipFile(staged) as signed:
+        _require(python.read_bytes() == signed.read("ocean-runtime/python/python.exe"),
+                 "Der Interpreter stimmt nicht mit dem geprüften Paket überein.")
+    _require(database.stat().st_ino == evidence["database"], "Die Fixture-Datenbank ist nicht mehr dieselbe.")
+    _check_record(python, host, database, record, seed=seed)
+
+
 def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: Path, timeout: int,
                 report: dict) -> None:
     _require(os.name == "nt" and target.casefold() == platform.node().casefold(),
@@ -338,6 +411,7 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                      "Die für die Installation kopierten Pakete bestehen die Signaturprüfung nicht.")
             _require(not win.registrations(a.name) and not win.registrations(a.name, all_users=True),
                      "Die Fixture wurde während des Vorchecks bereits registriert.")
+            record = ("msix.fixture." + secrets.token_hex(16), secrets.token_hex(32))
             owned = family = previous = first = evidence = None
             safe_to_remove = True
             try:
@@ -360,17 +434,21 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                         _require(previous != evidence["instance_id"], "Die zweite Generation hat dieselbe Runtime-Instanz gemeldet.")
                         previous = evidence["instance_id"]
                         data = report.setdefault("data", {"location": evidence["location"]})
-                        if label == "A":
-                            first = evidence
-                        else:
-                            data["kept_after_update"] = (evidence["workspace"] == first["workspace"]
-                                                         and evidence["database"] == first["database"])
                     finally:
                         try:
                             _close(shell, evidence, timeout)
                             safe_to_remove = True
                         finally:
                             shell.release()
+                    if label == "A":
+                        first = evidence
+                    else:
+                        data["kept_after_update"] = False
+                        _require(evidence["workspace"] == first["workspace"] and evidence["database"] == first["database"],
+                                 "Das Update hat den Arbeitsbereich oder die Datenbank der Fixture ersetzt.")
+                    _probe_fixture(package, path, shell.package_root, owned, evidence, record, seed=label == "A")
+                    if label == "B":
+                        data["kept_after_update"] = True
                     report["steps"].append({"generation": label, "version": package.version, "health": "ok",
                                             "seconds_to_ready": evidence["seconds"],
                                             "database_schema": _schema_version(evidence["workspace"] / DATABASE),

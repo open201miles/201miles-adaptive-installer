@@ -19,6 +19,18 @@ Dieser Aufruf liest beide Pakete und prüft ihre Signatur mit SignTool. Er
 ändert nichts. Ist ein Paket unsigniert oder vertraut Windows der Signatur
 nicht, endet er mit Exit 2.
 
+## Store-Angaben separat prüfen
+
+Der Paketzyklus akzeptiert ausschließlich die Testidentität. Für den Store
+prüft `tools/store_readiness.py` den Paketnamen, den Herausgeber und seinen
+Anzeigenamen. Platzhalter und Fixture-Angaben sperren die Freigabe. Zusätzlich
+muss die Zuweisung im Partner Center ausdrücklich bestätigt sein.
+Datenschutz und Support benötigen jeweils eine vollständige HTTPS-Adresse
+ohne eingebettete Anmeldedaten. Die Prüfung ruft keine Website auf und kann
+die Zuweisung im Partner Center nicht selbst nachweisen. Maßgeblich ist
+`package_ready_for_review`. Die Anzahl der 15 Einzelprüfungen allein genügt
+nicht. Die Einreichung benötigt weiterhin eine eigene Freigabe.
+
 ## Den ganzen Ablauf prüfen
 
 Mit `--apply --target-host <Rechnername>` installiert der Aufruf die Pakete
@@ -37,6 +49,17 @@ jedem Schritt prüft er, dass die Registrierung noch seine eigene ist. Nach dem
 Schließen müssen beide lokalen Ports zu sein. Eine fremde oder veränderte
 Registrierung lässt er unberührt.
 
+Nach dem Schließen von A legt der Prüfer über `Mile201DB.set_kv` einen
+zufälligen Prüfwert an und liest ihn zurück. Er verwendet nur die Datenbank
+im eigenen `LocalState` der frischen Fixture. Der Paketpfad stammt aus dem
+geprüften Windows-Prozess. Der Prüfer gleicht die Registrierung, die
+Paketdateien und den Host mit dem signierten Paket ab. Nach dem Schließen
+von B muss `Mile201DB.get_kv` denselben Wert in derselben Datei finden.
+Bei einem Wechsel von Speicherort oder Datei, einem fehlenden Wert oder
+einer nicht prüfbaren Laufzeit endet der Versuch mit `held` und Exit 2.
+Es gibt keine Geräteanmeldung. Prüfschlüssel und Wert erscheinen weder
+im Bericht noch in der Befehlszeile.
+
 Der Prüfeinstieg installiert kein Zertifikat und ändert keine Rechte. Beides
 muss vorher geschehen sein.
 
@@ -49,7 +72,7 @@ muss vorher geschehen sein.
 | `runtime_generation_changes` | Ob B eine andere mile201-Version enthält als A |
 | `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, Schemaversion der Datenbank, sauber beendet |
 | `data.location` | Erwartet ist `package`: Die Daten liegen im `LocalState` des Pakets. `redirected`: Windows hat Schreibzugriffe auf `AppData` in den Paketordner umgeleitet. `profile`: Sie liegen im normalen `AppData`. |
-| `data.kept_after_update` | Ob B mit derselben Datenbank startet wie A |
+| `data.kept_after_update` | Ob B dieselbe Datenbank und den Prüfwert von A erhalten hat |
 | `data.kept_after_uninstall` | Ob die Datenbank nach dem Entfernen noch da ist |
 
 Pfade, Ports und Zugangsdaten stehen nicht im Ergebnis.
