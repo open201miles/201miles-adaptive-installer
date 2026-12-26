@@ -14,6 +14,8 @@ Pydantic and Uvicorn in the interpreter it is started with. This module builds
   hash-locked backends, then install from local hashed wheels with no dependencies or index;
   build markers use the selected base interpreter, local ``backend-path`` values are refused,
   and build HOME/TEMP stay in the workspace;
+* apply and verify run an offline dependency check in the target interpreter before
+  accepting an environment or writing a receipt. Normal runtime lookups do not run pip;
 * the default is a dry run; only ``--apply`` creates the environment and may touch the network
   (or, with ``--wheelhouse``, a local directory only);
 * an environment that was not created here is never modified or deleted, and a failed run
@@ -1132,6 +1134,22 @@ def _pip(python: Path, lock_copy: Path, *command: str) -> None:
     )
 
 
+def _check_dependencies(python: Path) -> None:
+    """Check declared runtime dependencies after both the lock and module wheels are installed."""
+    try:
+        _run(
+            [str(python), "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input", "check"],
+            300, "pip check", _pip_environment(),
+        )
+    except (PyenvError, UnicodeError):
+        # Package metadata and pip diagnostics can contain private paths or direct URLs.
+        raise PyenvError(
+            "pip check konnte die Paketabhängigkeiten nicht bestätigen. "
+            "Prüfe pip, den vollständigen Lock und die Versionen der Modulabhängigkeiten.",
+            exit_code=4,
+        ) from None
+
+
 def _install(python: Path, lock_copy: Path, wheelhouse: Path | None) -> None:
     offline = ["--no-index", "--find-links", str(wheelhouse)] if wheelhouse is not None else []
     _pip(python, lock_copy, "install", *offline)
@@ -1247,6 +1265,7 @@ def ensure_env(
         problems += _module_receipt_problems(env_dir, base, modules, module_receipt, exact_set=True)
         if problems:
             raise PyenvError("Die Umgebung weicht vom Lock ab: " + "; ".join(problems), exit_code=4)
+        _check_dependencies(base)
         if verify:
             _write_receipt(env_dir, lock, base, version, created=receipt.get("created_at"), modules=module_receipt)
         verified_modules = module_receipt if isinstance(module_receipt, list) else []
@@ -1308,6 +1327,7 @@ def ensure_env(
         problems += _module_receipt_problems(env_dir, inner, modules, module_receipt, exact_set=True)
         if problems:
             raise PyenvError("Die Umgebung weicht nach der Installation vom Lock ab: " + "; ".join(problems), exit_code=4)
+        _check_dependencies(inner)
         _write_receipt(env_dir, lock, inner, version, modules=module_receipt)
         marker.unlink(missing_ok=True)
     except BaseException as exc:
