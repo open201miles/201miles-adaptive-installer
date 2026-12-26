@@ -183,6 +183,20 @@ sequenceDiagram
 
 For `module list`, `module install`, and `module remove`, pass all seven paths explicitly (`--bundles-root`, `--system-manifest`, `--modules-catalog`, `--component-bindings`, `--source-pins`, `--skills-registry`, `--workspace`).
 
+**Optional module actions in the mile201 workspace GUI.** By default the isolated host starts without an installer. To opt in, create a local UTF-8 JSON file writable only by the operator. Replace all three example paths with absolute paths on the host.
+
+```json
+{
+  "installer": "/absolute/path/to/this/installer/ocean.py",
+  "bundles_root": "/absolute/path/to/201miles-bundles",
+  "skills_registry": "/absolute/path/to/skills/registry/components.json"
+}
+```
+
+Use the clean recipe checkout at the repository and commit in `architecture/marker.source-pins.v1.json` and the registry matching its Skills pin. Set `MILE201_MODULE_INSTALLER_CONFIG` to the absolute path of your JSON file in the process launching `ocean.py`, including each start and update that restarts the host. A service needs this setting in its own launch environment. The previous workspace specification cannot enable it. An invalid configuration leaves the host running with module actions disabled. Remove the setting and restart to disable access.
+
+On a paired device, open Modules, check the catalog, preview the selected change and confirm it separately. A restart invalidates outstanding previews. Modules required by the installed composition are protected even with a separate installation receipt. Change these through the system update.
+
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
 
 `ocean module list --json` uses the same workspace and source options, without a catalog ID. It returns `{schema, workspace, modules}` under `ellmos.open-ocean.module-list.v1`. It runs the same local source-pin checks as an install preview. The command takes no write lock and performs no fetch or clone of its own; its Git calls run with optional locks and lazy fetch disabled. While a workspace lock is active, the report carries `blocked` with reason `workspace-locked`, because install and remove would stop with exit 6. It skips unresolvable catalog entries individually and includes receipt-backed placements even when the install plan would skip them.

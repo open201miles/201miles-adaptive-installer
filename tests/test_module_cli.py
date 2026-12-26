@@ -816,6 +816,103 @@ def test_module_list_keeps_receipt_backed_runtime_provider(fixture, capsys):
     assert listed["modules"] == []
 
 
+def _composition(workspace, component):
+    return {"schema": "ellmos.open-ocean-install-state.v1", "workspace": str(workspace.resolve()),
+            "plan": {"transaction": {"components": [component]}}}
+
+
+@pytest.mark.parametrize("defect", [
+    "empty", "prefix", "no-prefix", "whitespace", "foreign", "runtime-only", "missing-workspace",
+    "wrong-kind", "wrong-catalog", "wrong-placement", "duplicate-keys", "unsafe-name",
+])
+def test_bad_composition_preserves_the_individual_module(fixture, capsys, defect):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    installed = workspace / "modules" / "fixture-module" / "module.py"
+    original = installed.read_bytes()
+    item = {"kind": "module", "ref": "module:fixture-module", "requirement": "required",
+            "detail": {"catalog_id": "fixture-module"}}
+    state = _composition(workspace, item)
+    if defect == "runtime-only":
+        (workspace / lifecycle.RUNTIME_STATE).write_text("{}", encoding="utf-8")
+    else:
+        (workspace / lifecycle.RUNTIME_SPEC).write_text("{}", encoding="utf-8")
+        item["ref"] = {"empty": "", "prefix": "module:", "no-prefix": "fixture-module",
+                       "whitespace": "module:fixture-module ", "wrong-kind": "skill:fixture-module",
+                       "wrong-catalog": "module:other", "unsafe-name": "module:../fixture-module"}.get(defect, item["ref"])
+        if defect == "wrong-placement":
+            item["detail"]["binding"] = {"catalog_id": "fixture-module", "placement_id": "other"}
+        if defect in {"foreign", "missing-workspace"}:
+            item["requirement"] = "optional"
+            if defect == "foreign":
+                state["workspace"] = str(workspace.parent / "other")
+            else:
+                del state["workspace"]
+        content = json.dumps(state)
+        if defect == "duplicate-keys":
+            content = content.replace('"required"', '"required", "requirement": "optional"')
+        (workspace / lifecycle.INSTALL_STATE).write_text(content, encoding="utf-8")
+    codes = [_invoke_json(fixture, capsys, command, apply=apply)[0]
+             for command, apply in [("list", False), ("remove", False), ("remove", True)]]
+    assert codes == [3, 3, 3]
+    assert installed.read_bytes() == original
+
+
+def test_composition_keeps_explicit_aliases_and_other_kinds_distinct(tmp_path):
+    module = {"kind": "module", "ref": "module:local-name", "requirement": "required", "detail": {
+        "catalog_id": "catalog-name", "binding": {"catalog_id": "catalog-name", "placement_id": "local-name"},
+    }}
+    state = _composition(tmp_path, module)
+    state["plan"]["transaction"]["components"].extend([
+        {"kind": "skill", "ref": "skill:foreign"},
+        {"kind": "access_surface", "ref": "access_surface:desktop"},
+        {"kind": "module", "ref": "module:temporary", "requirement": "optional"},
+        {"kind": "module", "ref": "module:Mile201", "requirement": "optional"},
+    ])
+    (tmp_path / lifecycle.INSTALL_STATE).write_text(json.dumps(state), encoding="utf-8")
+    assert module_cli._required_module_ids(tmp_path) == {"local-name", "catalog-name", "mile201"}
+
+
+def test_installation_becomes_required_before_removal(fixture, capsys, monkeypatch):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    remove = module_cli._remove_apply
+
+    def change_composition(*args, **kwargs):
+        item = {"kind": "module", "ref": "module:fixture-module", "requirement": "required"}
+        (workspace / lifecycle.INSTALL_STATE).write_text(json.dumps(_composition(workspace, item)), encoding="utf-8")
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(module_cli, "_remove_apply", change_composition)
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 7
+    assert (workspace / "modules" / "fixture-module" / "module.py").is_file()
+    assert _invoke_json(fixture, capsys, "list")[1]["modules"][0]["reason"] == "required-by-installation"
+
+
+def test_required_placement_is_protected_even_with_a_valid_individual_receipt(fixture, capsys):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    path = workspace / lifecycle.INSTALL_STATE
+    component = {"ref": "module:fixture-module", "kind": "module", "requirement": "required"}
+    state = _composition(workspace, component)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "blocked"
+    assert listed["modules"][0]["reason"] == "required-by-installation"
+    for apply in (False, True):
+        assert _invoke_json(fixture, capsys, "remove", apply=apply)[0] == 7
+    assert (workspace / "modules" / "fixture-module" / "module.py").is_file()
+    path.write_text("{}", encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 3
+    path.unlink()
+    (workspace / lifecycle.RUNTIME_SPEC).write_text("{}", encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 3
+    component["requirement"] = "optional"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0
+
+
 def test_module_list_allows_reinstall_after_removal(fixture, capsys):
     assert _invoke_json(fixture, capsys, apply=True)[0] == 0
     assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0
@@ -1428,7 +1525,14 @@ def test_secondary_checkout_failure_reports_preserved_location(monkeypatch, fail
     monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
     monkeypatch.setattr(Path, "exists", lambda path: path in (stage, checkout))
     monkeypatch.setattr(Path, "is_symlink", lambda path: False)
-    monkeypatch.setattr(Path, "lstat", lambda path: SimpleNamespace())
+    def stage_lstat(path):
+        if path in {workspace / name for name in (
+            module_cli.INSTALL_STATE, module_cli.RUNTIME_SPEC, module_cli.RUNTIME_STATE,
+        )}:
+            raise FileNotFoundError(path)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(Path, "lstat", stage_lstat)
     result = SimpleNamespace(action="fetched", detail={"sha": pin, "head": None if failure == "pin" else pin},
                              created_identity=(1, 2))
     monkeypatch.setattr(module_cli, "plan_and_fetch", lambda *a, **kw: [result])

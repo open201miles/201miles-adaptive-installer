@@ -184,6 +184,20 @@ sequenceDiagram
 
 Gib für `module list`, `module install` und `module remove` alle sieben Pfade ausdrücklich an (`--bundles-root`, `--system-manifest`, `--modules-catalog`, `--component-bindings`, `--source-pins`, `--skills-registry`, `--workspace`).
 
+**Optionale Modulaktionen in der mile201-Oberfläche.** Der isolierte Host startet standardmäßig ohne Installer. Zur Freischaltung legst du eine lokale UTF-8-JSON-Datei an, die nur der Betreiber ändern darf. Ersetze die drei Beispielpfade durch absolute Pfade auf dem Host.
+
+```json
+{
+  "installer": "/absoluter/pfad/zu/diesem/installer/ocean.py",
+  "bundles_root": "/absoluter/pfad/zu/201miles-bundles",
+  "skills_registry": "/absoluter/pfad/zu/skills/registry/components.json"
+}
+```
+
+Verwende einen sauberen Checkout des in `architecture/marker.source-pins.v1.json` genannten Rezept-Repositorys am angegebenen Commit und die dort festgelegte Skills-Registry. Setze `MILE201_MODULE_INSTALLER_CONFIG` im aufrufenden Prozess auf den absoluten Pfad deiner JSON-Datei. Das gilt bei jedem Start und jedem Update, das den Host neu startet. Ein Dienst braucht die Einstellung in seiner eigenen Startumgebung. Die vorige Laufzeitdatei kann den Zugang nicht freischalten. Bei ungültiger Konfiguration startet der Host mit deaktivierten Modulaktionen. Zum Abschalten entfernst du die Einstellung und startest den Host neu.
+
+Öffne auf einem gekoppelten Gerät „Module“, prüfe den Katalog und die Vorschau und bestätige die Änderung separat. Nach einem Neustart brauchst du eine neue Vorschau. Pflichtmodule der installierten Zusammenstellung bleiben auch mit einem einzelnen Installationsbeleg geschützt. Ändere sie über das Systemupdate.
+
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
 
 `ocean module list --json` verwendet dieselben Workspace- und Quelloptionen ohne Katalog-ID. Der Befehl gibt `{schema, workspace, modules}` mit dem Schema `ellmos.open-ocean.module-list.v1` zurück und verwendet dieselben lokalen Quell-Pin-Prüfungen wie die Installationsvorschau. Er setzt keine Schreibsperre und führt selbst weder einen Fetch noch einen Klon aus; seine Git-Aufrufe laufen ohne optionale Sperren und ohne Lazy Fetch. Ist eine Workspace-Sperre aktiv, enthält der Bericht `blocked` mit dem Grund `workspace-locked`, weil install und remove dann mit Exit 6 abbrechen würden. Nicht auflösbare Katalogeinträge überspringt er einzeln. Installationen mit gültigem Beleg zeigt er auch dann an, wenn die Installationsplanung sie überspringen würde.
