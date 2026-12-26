@@ -6,10 +6,13 @@ import hashlib
 import json
 import sqlite3
 import subprocess
+import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -221,10 +224,14 @@ def test_only_real_windows_are_asked_to_close():
         assert thread.submit(asked).result(30) == ["app"]
 
 
-@pytest.mark.parametrize(("staged_remains", "removal_deletes_data"), [(False, True), (False, False), (True, True)])
-def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged_remains, removal_deletes_data):
+@pytest.mark.parametrize(("staged_remains", "removal_deletes_data", "loss"), [
+    (False, True, None), (False, False, None), (True, True, None),
+    (False, True, "replace"), (False, True, "erase"), (False, True, "relocate"),
+])
+def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged_remains, removal_deletes_data, loss):
+    # All Appx calls below are test doubles. Exercise the cycle on non-Windows CI as well.
     if check.os.name != "nt":
-        pytest.skip("local Windows apply guard")
+        monkeypatch.setattr(check, "os", SimpleNamespace(name="nt", path=check.os.path, environ=check.os.environ))
     a = _package(tmp_path, "a", "0.0.1.0")
     b = _package(tmp_path, "b", "0.0.2.0")
     assigned = []
@@ -258,9 +265,15 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         assert active_family == family
         events.append(("ready", package.version))
         (workspace / "state").mkdir(parents=True, exist_ok=True)
+        if package is b and loss == "replace":
+            (workspace / check.DATABASE).rename(workspace / "old.db")
         with closing(sqlite3.connect(workspace / check.DATABASE)) as database:
+            if package is b and loss == "erase":
+                database.execute("DELETE FROM probe")
+                database.commit()
             database.execute(f"PRAGMA user_version = {6 if package is a else 7}")
-        return {"instance_id": package.version, "ports": (8000, 9000), "workspace": workspace, "location": "package",
+        return {"instance_id": package.version, "ports": (8000, 9000),
+                "workspace": tmp_path if package is b and loss == "relocate" else workspace, "location": "package",
                 "database": (workspace / check.DATABASE).stat().st_ino, "seconds": 1.0}
 
     monkeypatch.setattr(check, "preflight", lambda *args, **kwargs: {"status": "verified"})
@@ -271,14 +284,25 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
     monkeypatch.setattr(check.win, "activate", lambda aumid: events.append(("activate", aumid)) or 1)
     def own_shell(_pid, full_name, executable):
         assert assigned[0]["full_name"] == full_name and executable == "desktop.exe"
-        return type("Shell", (), {"release": lambda self: None})()
+        return type("Shell", (), {"release": lambda self: None, "package_root": tmp_path / full_name})()
 
     monkeypatch.setattr(check.win, "OwnedShell", own_shell)
     monkeypatch.setattr(check, "_read_ready", ready)
     monkeypatch.setattr(check, "_close", lambda _shell, evidence, _timeout:
                         events.append(("closed", evidence["instance_id"])))
+    archive = _host_fixture(tmp_path)
+    calls = []
+
+    def probe(package, staged, root, owned, evidence, record, *, seed):
+        assert events[-1] == ("closed", package.version)
+        calls.append(seed)
+        check._check_record(Path(sys.executable), archive, workspace / check.DATABASE, record, seed=seed)
+
+    monkeypatch.setattr(check, "_probe_fixture", probe)
     report = {"os_registration_mutated": False}
     expected = pytest.raises(check.CycleError, match="systemweite Paketkatalog") if staged_remains else nullcontext()
+    if loss:
+        expected = pytest.raises(check.CycleError, match="Prüfdatensatz" if loss == "erase" else "ersetzt")
     with expected:
         check.apply_cycle(a, b, target=check.platform.node(), signtool=tmp_path / "signtool.exe", timeout=1, report=report)
     assert events == [
@@ -287,7 +311,74 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         ("remove", records["B"]["full_name"]),
     ]
     assert report["fixture_registration_removed"] is True
+    assert calls == ([True] if loss in ("replace", "relocate") else [True, False])
+    if loss:
+        assert report["data"]["kept_after_update"] is False
+        return
     assert [step["database_schema"] for step in report["steps"]] == [6, 7]
     assert report["data"] == {"location": "package", "kept_after_update": True,
                               "kept_after_uninstall": not removal_deletes_data}
     assert report.get("remaining_all_users_package_states") == (["Staged"] if staged_remains else None)
+
+
+def _host_fixture(tmp_path):
+    """Small API double with persistent SQLite state. No installed module is needed."""
+    host = tmp_path / "host.zip"
+    with zipfile.ZipFile(host, "w") as archive:
+        archive.writestr("src/mile201/__init__.py", "")
+        archive.writestr("src/mile201/db.py", """
+import sqlite3
+
+class Mile201DB:
+    def __init__(self, db_path):
+        self.db = sqlite3.connect(db_path)
+        self.db.execute("CREATE TABLE IF NOT EXISTS probe (key TEXT PRIMARY KEY, value TEXT)")
+    def get_kv(self, key):
+        row = self.db.execute("SELECT value FROM probe WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+    def set_kv(self, key, value):
+        self.db.execute("INSERT INTO probe VALUES (?,?)", (key, value))
+        self.db.commit()
+""")
+    return host
+
+
+@pytest.mark.parametrize("change", ["none", "root", "profile", "registration", "index", "host", "python", "link", "sidecar", "family", "database"])
+def test_probe_admits_only_current_package_and_owned_database(tmp_path, monkeypatch, change):
+    family = NAME + "_fixturefamily"
+    owned = {"family": family, "full_name": NAME + "_1.0.0.0_x64__fixturefamily"}
+    monkeypatch.setattr(check.win, "registrations", lambda name: [] if change == "registration" else [owned])
+    local = tmp_path / "local"
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    workspace = check._workspaces(family)["package"]
+    database = workspace / check.DATABASE
+    database.parent.mkdir(parents=True)
+    database.touch()
+    if change == "link":
+        (tmp_path / "elsewhere").hardlink_to(database)
+    if change == "sidecar":
+        (tmp_path / "existing").touch()
+        database.with_name(database.name + "-wal").hardlink_to(tmp_path / "existing")
+    if change == "family":
+        owned["family"] = "Unrelated.Package_foreign"
+    evidence = {"workspace": workspace, "database": 0 if change == "database" else database.stat().st_ino,
+                "location": "profile" if change == "profile" else "package"}
+    root = tmp_path / ("wrong" if change == "root" else owned["full_name"])
+    runtime = root / "ocean-runtime"
+    python = runtime / "python/python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"other" if change == "python" else b"python")
+    host = runtime / desktop_artifacts.HOST_ARCHIVE
+    host.parent.mkdir(exist_ok=True)
+    host.write_bytes(b"other" if change == "host" else b"host")
+    index = json.dumps({"host_archive_sha256": hashlib.sha256(b"host").hexdigest()}).encode()
+    (runtime / desktop_artifacts.INDEX).write_bytes(b"other" if change == "index" else index)
+    package = replace(_package(tmp_path, "a", "1.0.0.0"), index_sha256=hashlib.sha256(index).hexdigest())
+    with zipfile.ZipFile(package.path, "a") as archive:
+        archive.writestr("ocean-runtime/python/python.exe", b"python")
+    calls = []
+    monkeypatch.setattr(check, "_check_record", lambda *args, **kw: calls.append((args, kw)))
+    expected = nullcontext() if change == "none" else pytest.raises((check.CycleError, check.DesktopRuntimeError))
+    with expected:
+        check._probe_fixture(package, package.path, root, owned, evidence, ("key", "value"), seed=True)
+    assert bool(calls) is (change == "none")

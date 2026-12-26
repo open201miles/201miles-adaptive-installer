@@ -15,10 +15,12 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 REQUIRED_MSIX_FIELDS = (
     "identity_name",
     "publisher",
+    "publisher_display_name",
     "version",
     "processor_architecture",
     "executable",
@@ -76,6 +78,7 @@ def parse_appx_manifest_xml(manifest_path: str | Path | None = None) -> dict[str
     tdf = root.find("f:Dependencies/f:TargetDeviceFamily", ns)
     rescap = root.find("f:Capabilities/rescap:Capability", ns)
     return {
+        "publisher_display_name": root.findtext("f:Properties/f:PublisherDisplayName", "", ns),
         "identity_name": identity.attrib.get("Name", "") if identity is not None else "",
         "publisher": identity.attrib.get("Publisher", "") if identity is not None else "",
         "version": identity.attrib.get("Version", "") if identity is not None else "",
@@ -98,6 +101,29 @@ def load_default_store_bundle() -> tuple[dict[str, Any], dict[str, Any]]:
     return msix, {**listing, **listing["listings"][listing["default_language"]]}
 
 
+def _assigned(value: object) -> bool:
+    """Reject the template, fixture names and unset identity fields even with a complete listing."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not re.search(r"placeholder|fixture|platzhalter|[<>\[\]{}]|^(?:tbd|todo|unknown|null|none)$",
+                         value.strip(), re.IGNORECASE)
+
+
+def _https(value: object) -> bool:
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == "\\" for c in value):
+        return False
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+        if parts.scheme != "https" or parts.username is not None or parts.port == 0:
+            return False
+        labels = host.encode("idna").decode("ascii").split(".")
+    except (ValueError, UnicodeError):
+        return False
+    return (len(labels) >= 2 and not parts.netloc.endswith(":")
+            and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label, re.I) for label in labels))
+
+
 def evaluate_windows_store_readiness(
     msix_manifest: Mapping[str, Any],
     listing_metadata: Mapping[str, Any],
@@ -108,7 +134,7 @@ def evaluate_windows_store_readiness(
     """Evaluate all 15 MSIX, Desktop-Harness, WACK, signing, and Store listing checks (#2497)."""
     missing_msix = [
         field for field in REQUIRED_MSIX_FIELDS
-        if not str(msix_manifest.get(field) or "").strip()
+        if not isinstance(msix_manifest.get(field), str) or not msix_manifest[field].strip()
     ]
     identity_name = str(msix_manifest.get("identity_name") or "").strip()
     publisher = str(msix_manifest.get("publisher") or "").strip()
@@ -117,7 +143,10 @@ def evaluate_windows_store_readiness(
     executable = str(msix_manifest.get("executable") or "").strip()
 
     arch_valid = arch in {"x64", "arm64", "neutral"}
-    publisher_cn = publisher.startswith("CN=") and len(publisher) > 3
+    name_ok = _assigned(msix_manifest.get("identity_name")) and bool(re.fullmatch(r"[A-Za-z0-9.-]{3,50}", identity_name))
+    publisher_cn = (publisher.startswith("CN=") and _assigned(publisher)
+                    and _assigned(publisher[3:].split(",", 1)[0].strip().strip('"')))
+    identity_valid = name_ok and publisher_cn and _assigned(msix_manifest.get("publisher_display_name"))
     version_4part = FOUR_PART_VERSION_RE.fullmatch(version) is not None
     exe_valid = executable.lower().endswith(".exe")
     target_family_ok = str(
@@ -140,11 +169,11 @@ def evaluate_windows_store_readiness(
             if not str(val or "").strip():
                 missing_listing.append(field)
 
-    privacy_url = str(listing_metadata.get("privacy_policy_url") or "").strip()
-    privacy_https = privacy_url.startswith("https://")
+    privacy_https = _https(listing_metadata.get("privacy_policy_url"))
+    support_https = _https(listing_metadata.get("support_contact_url"))
 
     checks: dict[str, bool] = {
-        "identity_name_present": bool(identity_name),
+        "identity_name_present": name_ok,
         "publisher_cn_format": publisher_cn,
         "version_four_part_numeric": version_4part,
         "architecture_valid": arch_valid,
@@ -165,7 +194,7 @@ def evaluate_windows_store_readiness(
     msix_ready = (
         len(missing_msix) == 0
         and arch_valid
-        and publisher_cn
+        and identity_valid
         and version_4part
         and exe_valid
         and target_family_ok
@@ -174,12 +203,13 @@ def evaluate_windows_store_readiness(
     listing_ready = (
         len(missing_listing) == 0
         and privacy_https
+        and support_https
         and subsystem_gui_ok
         and no_legacy_astro_ok
     )
     passed_checks = sum(1 for v in checks.values() if v)
     # The Store signs the package itself, so a missing signature is reported but does not block.
-    package_ready_for_review = bool(msix_ready and listing_ready and wack_passed)
+    package_ready_for_review = bool(msix_ready and listing_ready and wack_passed is True)
 
     return {
         "schema": "open-ocean.windows-store-readiness.v1",
@@ -187,9 +217,11 @@ def evaluate_windows_store_readiness(
         "passed_check_count": passed_checks,
         "checks": checks,
         "msix_ready": msix_ready,
+        "identity_valid": identity_valid,
+        "support_contact_https": support_https,
         "missing_msix_fields": missing_msix,
         "architecture_valid": arch_valid,
-        "wack_passed": bool(wack_passed),
+        "wack_passed": wack_passed is True,
         "authenticode_signed": bool(authenticode_signed),
         "listing_ready": listing_ready,
         "missing_listing_fields": missing_listing,

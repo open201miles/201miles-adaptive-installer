@@ -164,6 +164,7 @@ class OwnedShell:
             if (not image_path(self._handle, 0, image, ctypes.byref(length))
                     or Path(image.value).name.casefold() != executable.casefold()):
                 raise WindowsProbeError("Der aktivierte Paketprozess passt nicht zur Manifest-Shell.")
+            self.package_root = Path(image.value).parent
         except BaseException:
             self.release()
             raise
