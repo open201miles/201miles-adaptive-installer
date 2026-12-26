@@ -8,6 +8,7 @@ import os
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -470,7 +471,7 @@ def test_up_resolves_single_installed_module_and_rollback_preserves_it(fixture, 
     provider = lifecycle.RuntimeProvider("fixture", "module:runtime", workspace, {}, None, {})
     monkeypatch.setattr(lifecycle, "select_runtime_provider", lambda components: provider)
     monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
-    monkeypatch.setattr(lifecycle, "start_runtime", lambda *args, **kwargs: {
+    monkeypatch.setattr(lifecycle, "_start_runtime_locked", lambda *args, **kwargs: {
         "status": "running", "runtime_url": "http://127.0.0.1", "instance_id": "fixture",
     })
     args = _composition_args(fixture)
@@ -539,10 +540,11 @@ def test_up_transaction_preserves_checkout_at_wrong_commit(fixture, capsys, appl
 
 @pytest.mark.parametrize("command", ["up", "update"])
 @pytest.mark.parametrize("phase", ["fetch", "init", "checkout", "head", "identity", "provider-verification"])
-def test_failed_checkout_reaches_lifecycle_caller(monkeypatch, command, phase):
+def test_failed_checkout_reaches_lifecycle_caller(tmp_path, monkeypatch, command, phase):
     from tools import fetch_place, mile201_update
 
-    path = Path("synthetic")
+    path = tmp_path
+    (path / lifecycle.START_LOCK).touch()  # exercise the apply failure, not the initial source preview
     dest = path / "stage" / "modules" / "fixture-module"
     error = fetch_place.SourceUnavailable("sensitive stderr") if phase == "fetch" else fetch_place._CheckoutFailure(phase)
     outcome = fetch_place._checkout_failure("module:fixture-module", dest, error)
@@ -558,9 +560,6 @@ def test_failed_checkout_reaches_lifecycle_caller(monkeypatch, command, phase):
     monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: None)
     monkeypatch.setattr(lifecycle, "_other_recipe_hint", lambda *_: None)
     monkeypatch.setattr(lifecycle, "read_catalog_bytes", lambda *_: b'{"modules":[]}')
-    monkeypatch.setattr(Path, "touch", lambda *a, **kw: None)
-    monkeypatch.setattr(Path, "mkdir", lambda *a, **kw: None)
-    monkeypatch.setattr(Path, "resolve", lambda p, **kw: p)
     monkeypatch.setattr(lifecycle.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
         args, 4, json.dumps(payload).encode(), b"sensitive stderr"))
     options = dict(bundles_root=path, system_manifest=path, skills_registry=path, source_pins=path, gui_archive=None)
@@ -1053,6 +1052,48 @@ def test_real_start_lock_and_lock_file_created_during_transaction_block_apply(fi
     assert code == 6
     assert report["result"] == "blocked"
     assert not (Path(fixture["workspace"]) / "modules").exists()
+
+
+def test_parallel_module_install_is_blocked_until_failed_up_releases_the_workspace(fixture, capsys, monkeypatch):
+    workspace = fixture["workspace"]
+    composing = threading.Event()
+    resume = threading.Event()
+
+    def transaction(*, transaction_options, **_kwargs):
+        if not transaction_options["apply"]:
+            return {}, {}, ""
+        composing.set()
+        assert resume.wait(10)
+        raise lifecycle.LifecycleError("interrupted composition")
+
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", transaction)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        up = pool.submit(
+            lifecycle.up_from_paths, workspace=workspace, host="127.0.0.1", port=8810,
+            bundles_root=fixture["recipe"], system_manifest=fixture["system"], modules_catalog=fixture["catalog"],
+            skills_registry=fixture["skills_registry"], source_pins=fixture["source_pins"],
+        )
+        try:
+            assert composing.wait(5)
+            code, report = _invoke_json(fixture, capsys, apply=True)
+            assert code == 6 and report["result"] == "blocked"
+            assert not (workspace / "modules").exists()
+            assert not (workspace / module_cli.RECEIPT_DIRNAME).exists()
+        finally:
+            resume.set()
+        with pytest.raises(lifecycle.LifecycleError, match="interrupted composition"):
+            up.result(timeout=5)
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+
+
+def test_module_write_lock_blocks_up_before_composition(fixture, capsys, monkeypatch):
+    workspace = fixture["workspace"]
+    monkeypatch.setattr(lifecycle, "_assert_runtime_start_available", lambda *a, **kw: pytest.fail("late lock"))
+    with module_cli._module_write_lock(workspace):
+        assert ocean.main(["up", *_composition_args(fixture), "--apply", "--json"]) == 4
+    assert "läuft bereits ein mile201-Start" in capsys.readouterr().err
+    assert {path.name for path in workspace.iterdir()} == {lifecycle.START_LOCK}
 
 
 def test_preview_is_blocked_by_a_real_start_lock_without_writes(fixture, capsys):

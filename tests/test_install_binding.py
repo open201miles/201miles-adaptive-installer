@@ -97,6 +97,24 @@ def test_invalid_or_unavailable_os_host_id_remains_open(hostname, monkeypatch):
     assert validated_host_id() is None
 
 
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), -float("inf")])
+def test_invalid_timeout_is_rejected_before_recovery_or_workspace_creation(tmp_path, monkeypatch, timeout):
+    workspace = tmp_path / "ws"
+    provider = RuntimeProvider("fixture", "module:fixture", tmp_path, {}, None, {})
+    monkeypatch.setattr(lifecycle, "finish_interrupted_update", lambda *_: pytest.fail("late validation"))
+    with pytest.raises(lifecycle.LifecycleError, match="--health-timeout") as up:
+        lifecycle.up_from_paths(
+            bundles_root=tmp_path, system_manifest=tmp_path, modules_catalog=tmp_path, skills_registry=tmp_path,
+            source_pins=tmp_path, workspace=workspace, host="127.0.0.1", port=8800, health_timeout=timeout,
+        )
+    with pytest.raises(lifecycle.LifecycleError, match="--health-timeout") as start:
+        lifecycle.start_installed_runtime(workspace, health_timeout=timeout)
+    with pytest.raises(lifecycle.LifecycleError, match="--health-timeout") as direct:
+        lifecycle.start_runtime(provider, [], workspace, tmp_path, host="127.0.0.1", port=8800, startup_timeout=timeout)
+    assert up.value.exit_code == start.value.exit_code == direct.value.exit_code == 2
+    assert not workspace.exists()
+
+
 def test_up_writer_persists_binding_and_passes_exact_receipt_hash_to_runtime(tmp_path, monkeypatch):
     monkeypatch.setattr(lifecycle, "new_install_binding", lambda: new_install_binding(HOST))
     monkeypatch.setattr(
@@ -114,13 +132,19 @@ def test_up_writer_persists_binding_and_passes_exact_receipt_hash_to_runtime(tmp
         lifecycle, "write_runtime_projection", lambda workspace, value: (tmp_path / "manifest", tmp_path / "lock")
     )
     monkeypatch.setattr(lifecycle, "_assert_composition_complete", lambda value, workspace: None)
+    checks = []
+    monkeypatch.setattr(lifecycle, "_tcp_endpoint_open", lambda host, port: checks.append((host, port)) or False)
+    monkeypatch.setattr(lifecycle, "_runtime_spec_for_provider", lambda *_args, **_kwargs: {})
     observed = {}
 
     def fake_start(*args, **kwargs):
+        with pytest.raises(lifecycle.LifecycleError, match="läuft bereits"):
+            with lifecycle._start_lock(workspace):
+                pytest.fail("up released the workspace before launch")
         observed.update(kwargs)
         return {"status": "running", "instance_id": "fixture-runtime", "runtime_url": "http://127.0.0.1:8800"}
 
-    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    monkeypatch.setattr(lifecycle, "_start_runtime_launch_locked", fake_start)
     workspace = tmp_path / "ws"
     modules_catalog = tmp_path / "modules.json"
     modules_catalog.write_text('{"modules": []}', encoding="utf-8")
@@ -136,6 +160,7 @@ def test_up_writer_persists_binding_and_passes_exact_receipt_hash_to_runtime(tmp
     )
 
     assert result["runtime"]["instance_id"] == "fixture-runtime"
+    assert checks == [("127.0.0.1", 8800)] * 2  # before composition and again just before launch
     receipt_bytes = (workspace / "ocean.install.json").read_bytes()
     install = json.loads(receipt_bytes)
     assert install["binding"]["host_id"] == HOST
@@ -166,7 +191,7 @@ def test_installed_start_reuses_binding_but_does_not_rebind_old_or_foreign_recei
         observed.update(kwargs)
         return {"status": "running", "instance_id": "fixture-runtime", "runtime_url": "http://127.0.0.1:8800"}
 
-    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    monkeypatch.setattr(lifecycle, "_start_runtime_locked", fake_start)
     lifecycle.start_installed_runtime(workspace)
     assert observed["install_binding"] == binding_for_runtime(install, raw, workspace, hostname=HOST)
 
@@ -204,7 +229,7 @@ def test_initial_launch_failure_can_resume_the_same_bound_install(tmp_path, monk
             raise lifecycle.LifecycleError("simulated bootstrap failure")
         return {"status": "running", "instance_id": "fixture-runtime", "runtime_url": f"http://{host}:{port}"}
 
-    monkeypatch.setattr(lifecycle, "start_runtime", fake_start)
+    monkeypatch.setattr(lifecycle, "_start_runtime_locked", fake_start)
     with pytest.raises(lifecycle.LifecycleError, match="simulated bootstrap failure"):
         lifecycle.up_from_paths(
             bundles_root=tmp_path,
