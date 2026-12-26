@@ -1,8 +1,29 @@
 # Optional mile201 tray
 
-The tray runs in a user's local desktop session. Server startup does not start it. The launcher
-is for source installations whose recipe explicitly supplies this optional component.
-The current marker recipe does not include it. Adding this launcher alone does not install a tray.
+The tray runs in your local desktop session. The service never starts it automatically.
+Choose the profile during source installation. The Windows Store package has its own lifecycle.
+
+## Select the desktop profile
+
+Use the [quickstart](../README.md) with the exact bundles commit specified by the installer.
+Check for `marker/system.desktop.v1.json` in that checkout. Older recipes without this file
+provide the server only. Use this file as the system manifest for both `plan` and
+`up --apply --place-only`. The usual `marker/system.v1.json` omits the tray.
+
+For `env --apply` and `env --verify`, use Python 3.12 and the matching file from `marker/`.
+Read its expected digest from `inputs_sha256` in the pinned `marker/source-provenance.json`.
+Supply the selected lock and digest to `update` together with the desktop system manifest
+when updating the workspace. A change back to the server profile removes the tray from the composition.
+
+| Platform | Desktop lock |
+|---|---|
+| Windows x64 | `python-desktop-windows-x64.txt` |
+| macOS arm64 | `python-desktop-macos-arm64.txt` |
+| Linux x64 | `python-desktop-linux-x64.txt` |
+
+An optional source may be unavailable during placement. If the tray check reports a missing source,
+inspect the receipt and repeat the update when the provider is available. The tray uses its own
+OS keyring and shares one menu with Talk. On Linux, check the desktop's tray and secret-service support.
 
 ## Operator steps
 
@@ -39,9 +60,20 @@ after an update. A previous tray running independently stays under its original 
 
 # Optionales mile201-Tray
 
-Das Tray läuft in der lokalen Desktop-Sitzung. Der Server startet es nicht automatisch. Das
-aktuelle Marker-Rezept enthält das optionale Modul noch nicht. Der Aufruf setzt das oben
-beschriebene Modul im Installationsbeleg und die zugehörige Python-Umgebung voraus.
+Das Tray läuft in der lokalen Desktop-Sitzung. Der Server startet es nicht automatisch. Die Anleitung
+beschreibt die Quellinstallation. Das Store-Paket hat einen eigenen Installationsweg.
+
+Verwende den in der [Kurzanleitung](../README_de.md) festgelegten Bundle-Stand. Wähle bei `plan` und
+`up --apply --place-only` als Systemdatei `marker/system.desktop.v1.json`. In älteren Rezepten ohne
+diese Datei steht nur das Serverprofil zur Verfügung. Beim Serverprofil `marker/system.v1.json` bleibt das Tray außen vor.
+
+Für `env --apply` und `env --verify` brauchst du Python 3.12 und die Datei aus der Tabelle oben.
+Die erwartete SHA-256-Prüfsumme steht im Feld `inputs_sha256` der festgelegten Datei
+`marker/source-provenance.json`. Verwende bei `update` ebenfalls das Desktop-Profil und die passende Paketliste
+mit Prüfwert. Ein Wechsel zum Serverprofil entfernt das Tray aus der Komposition.
+Prüfe bei einer fehlenden optionalen Quelle den Installationsbeleg und wiederhole das Update,
+sobald die Quelle wieder verfügbar ist. Das Tray und Talk teilen sich ein Menü.
+Unter Linux müssen der Desktop und der lokale Schlüsselbund den Betrieb unterstützen.
 
 Starte zuerst den lokalen Dienst über den Installer. Führe die beiden Befehle oben in einem
 zweiten Terminal im Installer-Ordner aus. Ersetze den Beispielpfad durch den absoluten Pfad

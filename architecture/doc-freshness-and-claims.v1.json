@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "25c42ddd6d2c9aa17fd9eb9482ca40f8e01a1ce0b388390511795dad8a425ece",
+      "source_sha256": "1aaa9fcc5df19fc1ae0df0b64cc282d6c17eb073cf97269b6040c699f2dfbf74",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "218b40c15e28b38949b341a06533fc26efbcd99a801749fa2dae9df520345fb6",
+          "target_sha256": "328d98d2ecf37937abe4ec8cb935da9ae814fc7b8d5ff0e89a7375dec71612e3",
           "verified_not_older_than_source": true
         }
       },
@@ -69,19 +69,21 @@
           "python ocean.py --help",
           "python ocean.py plan --help",
           "python ocean.py up --help",
+          "python ocean.py up --apply --place-only",
           "python ocean.py module install --help",
           "python ocean.py module remove --help",
           "python ocean.py status --help",
           "python ocean.py down --help",
           "python -m tools.workspace_docs --help",
-        "python tools/ocean_dev.py --help"
+          "python tools/ocean_dev.py --help",
+          "python -m tools.desktop_tray --help"
         ],
         "module_imports": [
           "tools.ocean_dev",
           "tools.resolve_bundles",
           "tools.fetch_place",
           "tools.workspace_docs",
-        "tools.module_cli"
+          "tools.module_cli"
         ],
         "relative_repo_paths": [
           "README.md",
@@ -97,7 +99,9 @@
           "docs/api/cli-reference.md",
           "architecture/INSTALLER-TARGET.md",
           "architecture/OCEAN-INSPECT.md",
-          "architecture/GUI-CONSUMER.md"
+          "architecture/GUI-CONSUMER.md",
+          "docs/desktop-tray.md",
+          "tools/escalation_ladder.py"
         ]
       }
     },

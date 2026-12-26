@@ -312,7 +312,7 @@ Das Verhalten von **mile200** und **mile201** wird durch **transparente, einsehb
 
 - **Identität vs. Autorität:** **Identität** entsteht durch Kontobesitz auf dem Gerät und die einmalige Registrierung von Gerät/Kanal (Geheimnisse liegen unsichtbar im lokalen Keyring). **Autorität** fließt vom Nutzer über **Operator-Kanäle** (Konsole, Telegram, System-GUI-Chat) zweckgebunden an beauftragte Subagenten und Hintergrund-Worker.
 - **Natur (Automatische Erosion & Drift) vs. Terraforming (Gewollte Formung):** Erosion und Drift entstehen von selbst durch die reale Systemnutzung (Kontext-Kompaktierung, Sitzungswechsel, Zeitverlauf) — es gibt keinen künstlichen Verfalls-Cronjob, der gültige Entscheidungen entwertet. Wenn wir `DECISIONS.md`, `AKTUELLER-PLAN.md`, `USER.md` oder Code bewusst ändern, ist das **Terraforming**: überholte Einträge werden direkt an der Quelle als `superseded` markiert.
-- **3-Stufen-Tunneling & Inward-First-Kaskade (`open-ocean/tools/escalation_ladder.py`):**
+- **3-Stufen-Tunneling & Inward-First-Kaskade (`tools/escalation_ladder.py`):**
   1. **Stufe 1 — Semantisches Authority-Tunneling (~80 % reversibler Alltag):** Schnelle Ausführung innerhalb eines aktiven Goals/Plans (`authority_ref`, `active_goal_or_plan_id`), verhindert unnötige Rückfragen trotz kontextgesichertem Userwillen (**Fehlerklasse `error_authority_desert` / Autoritätswüste**).
   2. **Stufe 2 — Deterministischer Zitate-Tunnel (~15 % Schwellen-Übergänge, `ellmos-authority-evidence`):** Extrahiert aus NemoFold (`evidence.py`); prüft in `< 1 ms` (`validate_quote_tunnel_evidence`), ob das mitgelieferte `literal_quote` **wortwörtlich** und nicht-`superseded` in der Originalquelle (`DECISIONS.md`, `transcript.jsonl`, `AKTUELLER-PLAN.md`) steht.
   3. **Stufe 3 — Harte Kryptografie- & Lock-Gates (~5 % irreversibel / Hochrisiko):** Durchgesetzt über `lock_status.py` (`LOCK.user.*`), gehashte Sicherheitsfrage (`ellmos-installer`) und Ed25519-`capability-grant.v1`-Zertifikate.
@@ -499,7 +499,15 @@ Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
 Der Plan kontaktiert keine Git-Server. `planned` bezeichnet einen hinterlegten Pin mit ungeprüfter Erreichbarkeit.
 Beim Anwenden ruft der Installer neue Git-Quellen zunächst in einem temporären Ordner ab. Scheitert ein Pflichtabruf, stoppt er vor Platzierung und Aktivierung. Fehlende optionale Quellen meldet er getrennt (`optional_unavailable` im Transaktionsbericht).
 
-Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Auf einem neuen Rechner endet `up --apply` mit Exit-Code 4: Die Module sind eingerichtet, mile201 kann aber noch nicht starten, weil seine Python-Pakete (FastAPI und andere) fehlen. Die Meldung nennt `ocean env` als nächsten Schritt. Lege die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts an und starte die Laufzeit:
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply --place-only` → `env --apply` → `start`.
+Verwende durchgehend denselben `--workspace`. Ersetze im Planbefehl `plan` durch `up` und füge `--apply --place-only` hinzu.
+Mit `--port` änderst du den Standardport 8810. Der Installer prüft die Platzierung und speichert den Installationsbeleg.
+Der Dienst bleibt aus. Im JSON steht dann `not-started`. Ohne `--place-only` versucht `up --apply` zusätzlich, den Dienst zu starten.
+Fehlende Python-Pakete können zum Exit-Code 4 führen. Prüfe die genaue Meldung, bevor du fortfährst.
+Das Herunterladen kann jeweils mehrere Minuten dauern.
+
+Die folgenden Befehle verwenden das Serverprofil. Für das optionale Tray lies vor der Wahl von Systemdatei und Paketliste
+die [Anleitung zum Desktop-Profil](docs/desktop-tray.md).
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
@@ -549,7 +557,7 @@ Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `t
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
 
 `ocean up` hält die Komponenten-Platzierungen fest, installiert aber keine Python-Pakete. Auf einem frischen Rechner führst du
-zuerst `ocean up --apply` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
+zuerst `ocean up --apply --place-only` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
 Der mile201-Host braucht FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er startet. `ocean env` baut die Umgebung aus einer
 gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flach für deine Plattform) und weist jeden Lock ab,
 dessen SHA-256 nicht dem übergebenen entspricht. `--apply` baut außerdem Wheels aus aufgelösten Python-Modul-Checkouts mit

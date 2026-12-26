@@ -200,7 +200,9 @@ def resolve_and_verify(
         result, manifest = verify_bundle(bundle_ref, args.bundles_root)
         verifications.append(result)
         if result.ok and manifest is not None:
-            component_lists.append(expand_components(manifest, bundle_ref["ref"]))
+            component_lists.append(expand_components(
+                manifest, bundle_ref["ref"], profile=bundle_ref.get("profile"),
+            ))
 
     if not all(v.ok for v in verifications):
         return verifications, [], selection, composition_metadata, component_bindings

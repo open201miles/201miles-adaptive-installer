@@ -2502,6 +2502,7 @@ def up_from_paths(
     policy_registry: Path | None = None,
     lock_cache: Path | None = None,
     desktop_package_identity: dict[str, str] | None = None,
+    place_only: bool = False,
 ) -> dict[str, Any]:
     lock_cache = _validated_host_lock_cache(lock_cache)
     if lock_cache is not None and gui_archive is None:
@@ -2578,6 +2579,16 @@ def up_from_paths(
             except CatalogHandoffError as exc:
                 raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}") from exc
             _publish_bach_module_catalog(workspace, public_catalog)
+        if place_only:
+            # At this point the same source, catalog and completeness checks as
+            # for a launch have run. The workspace is ready for 'ocean env'.
+            return {
+                "schema": "ellmos.open-ocean-lifecycle-placement.v1",
+                "composition": plan["composition"],
+                "readiness": plan["readiness"],
+                "runtime": {"id": provider.id, "status": "not-started"},
+                "workspace": str(workspace),
+            }
         runtime_state = _start_runtime_locked(
             provider,
             transaction["components"],

@@ -548,7 +548,8 @@ def test_product_lifecycle_uses_only_an_explicit_provider_overlay(tmp_path):
         assert not fixture["workspace"].exists()
 
 
-def test_up_rejects_registry_drift_before_fetch_or_workspace_writes(tmp_path):
+@pytest.mark.parametrize("extra", [[], ["--place-only"]])
+def test_up_rejects_registry_drift_before_fetch_or_workspace_writes(tmp_path, extra):
     """The product lifecycle must never turn a stale registry pin into an apply."""
     fixture = _write_runnable_ellmos_core_fixture(tmp_path)
     fixture["skills"].write_text(
@@ -565,13 +566,49 @@ def test_up_rejects_registry_drift_before_fetch_or_workspace_writes(tmp_path):
         "--source-pins", str(fixture["source_pins"]),
         "--workspace", str(fixture["workspace"]),
         "--port", str(_free_tcp_port()),
-        "--apply",
+        "--apply", *extra,
         "--json",
     )
 
     assert proc.returncode == 3
     assert "Skills Registry SHA-256 mismatch" in proc.stderr
     assert not fixture["workspace"].exists()
+
+
+@pytest.mark.parametrize("as_json", [True, False])
+def test_up_place_only_records_verified_install_without_a_start_or_pairing_hint(tmp_path, as_json):
+    fixture = _write_pinned_runnable_ellmos_core_fixture(tmp_path)
+    port = _free_tcp_port()
+    workspace = fixture["workspace"]
+    args = [
+        "--bundles-root", str(fixture["bundles_root"]),
+        "--system-manifest", str(fixture["system"]),
+        "--modules-catalog", str(fixture["catalog"]),
+        "--skills-registry", str(fixture["skills"]),
+        "--source-pins", str(fixture["source_pins"]),
+        "--workspace", str(workspace),
+        "--component-bindings", str(fixture["component_bindings"]),
+        "--host", "127.0.0.1", "--port", str(port), "--place-only",
+    ]
+    preview = _run_ocean("up", *args)
+    assert preview.returncode == 3 and "--apply" in preview.stderr
+    assert not workspace.exists()
+    result = _run_ocean("up", *args, "--apply", *(["--json"] if as_json else []))
+    assert result.returncode == 0, result.stderr
+    assert "ocean pair" not in result.stderr and "http://" not in result.stdout
+    if as_json:
+        report = json.loads(result.stdout)
+        assert report["schema"] == "ellmos.open-ocean-lifecycle-placement.v1"
+        assert report["runtime"] == {"id": "ellmos-core", "status": "not-started"}
+        assert report["readiness"]["required_components_missing"] == []
+    else:
+        assert "platziert" in result.stdout and "ocean start" in result.stdout
+    install = json.loads((workspace / "ocean.install.json").read_bytes())
+    assert install["runtime_launch"] == {"host": "127.0.0.1", "port": port}
+    assert (workspace / "sovereign.manifest.json").is_file()
+    assert not (workspace / "ocean.runtime-spec.json").exists()
+    assert not (workspace / "ocean.runtime.json").exists()
+    assert not (workspace / "pyenv").exists()
 
 
 @pytest.mark.slow
