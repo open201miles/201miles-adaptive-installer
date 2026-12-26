@@ -45,7 +45,7 @@ from tools.fetch_place import (
     FetchError, FetchOutcome, checkout_failure_message, existing_checkout_reason, preserves_checkout,
     verify_bound_provider, verify_fetched_workspace_module,
 )
-from tools.runtime_supervisor import _child_environment
+from tools.runtime_supervisor import _child_environment, mile201_operator_settings
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     STAGE_LEFT_WARNING,
@@ -1790,7 +1790,7 @@ def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
     return _chat_settings(saved.get("base_url"), saved.get("model"))
 
 
-def _module_installer_env() -> dict[str, str]:
+def _module_installer_env(workspace: Path | None = None) -> dict[str, str]:
     """Only an operator-selected, local configuration can enable module actions."""
     from tools.source_pins import MARKER_SOURCE_PINS, verify_source_pins
 
@@ -1804,6 +1804,10 @@ def _module_installer_env() -> dict[str, str]:
             raise ValueError
         path = path.resolve(strict=True)
         config = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(config, dict) and "workspace" in config and (
+            workspace is None or config["workspace"] != str(workspace)
+        ):
+            return {}
         installer = Path(config["installer"])
         bundles = Path(config["bundles_root"])
         registry = Path(config["skills_registry"])
@@ -1867,7 +1871,16 @@ def _mile201_runtime_spec(
         source_root, workspace_root, provider.id, host, port, gui_args,
         executable=_host_python(workspace_root), components=components,
     )
-    launch["env"].update(_module_installer_env())
+    launch["env"].update(_module_installer_env(workspace_root))
+    try:
+        groups, _ = mile201_operator_settings(workspace_root)
+    except ValueError as exc:
+        raise LifecycleError(
+            "MILE201_OPERATOR_FEATURES ist unvollständig oder ungültig. Prüfe die ausgewählten Einstellungen.",
+            exit_code=3,
+        ) from exc
+    if groups:
+        launch["operator_features"] = groups
     return launch
 
 

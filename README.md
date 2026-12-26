@@ -195,6 +195,8 @@ For `module list`, `module install`, and `module remove`, pass all seven paths e
 
 Use the clean recipe checkout at the repository and commit in `architecture/marker.source-pins.v1.json` and the registry matching its Skills pin. Set `MILE201_MODULE_INSTALLER_CONFIG` to the absolute path of your JSON file in the process launching `ocean.py`, including each start and update that restarts the host. A service needs this setting in its own launch environment. The previous workspace specification cannot enable it. An invalid configuration leaves the host running with module actions disabled. Remove the setting and restart to disable access.
 
+**Optional host settings.** To bind module actions to one workspace, add `"workspace": "/absolute/resolved/workspace"` to the JSON object. A different workspace then starts without module actions. Existing files without this field keep their previous scope. To forward backup receipts or a separate device grant, follow the [operator guide](docs/host-options.md).
+
 On a paired device, open Modules, check the catalog, preview the selected change and confirm it separately. A restart invalidates outstanding previews. Modules required by the installed composition are protected even with a separate installation receipt. Change these through the system update.
 
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.

@@ -94,3 +94,13 @@ def test_update_rebuilds_explicit_environment(installed, opt_in, monkeypatch, en
     monkeypatch.setattr(lifecycle, "_start_runtime_locked", observe)
     assert updates._update(workspace)["status"] == "updated"
     assert launches == [str(opt_in.resolve()) if enabled else None]
+
+def test_workspace_bound_installer_config_is_not_shared(runtime, opt_in, monkeypatch):
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    data = json.loads(opt_in.read_text(encoding="utf-8"))
+    data["workspace"] = str(runtime[0])
+    opt_in.write_text(json.dumps(data), encoding="utf-8")
+    assert _child_environment(adapter.build_spec(runtime))[KEY] == str(opt_in.resolve())
+    data["workspace"] = str(runtime[0].parent)
+    opt_in.write_text(json.dumps(data), encoding="utf-8")
+    assert KEY not in _child_environment(adapter.build_spec(runtime))

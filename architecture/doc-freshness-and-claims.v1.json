@@ -56,11 +56,11 @@
       "title": "Open-Ocean Root README",
       "source_path": "README_de.md",
       "source_language": "de",
-      "source_sha256": "1aaa9fcc5df19fc1ae0df0b64cc282d6c17eb073cf97269b6040c699f2dfbf74",
+      "source_sha256": "cd90a94681aeae1c2875cdb9e4a2e8185094632cc6bf624dfcfc9dba9efb59d4",
       "translations": {
         "en": {
           "target_path": "README.md",
-          "target_sha256": "328d98d2ecf37937abe4ec8cb935da9ae814fc7b8d5ff0e89a7375dec71612e3",
+          "target_sha256": "412e2b9a5d9e301f71c46146573d0f4d3512dd3086dbb387495bbb67bea5f3c1",
           "verified_not_older_than_source": true
         }
       },
@@ -101,6 +101,8 @@
           "architecture/OCEAN-INSPECT.md",
           "architecture/GUI-CONSUMER.md",
           "docs/desktop-tray.md",
+          "docs/host-options.md",
+          "docs/host-options_de.md",
           "tools/escalation_ladder.py"
         ]
       }
