@@ -816,6 +816,30 @@ def test_module_list_keeps_receipt_backed_runtime_provider(fixture, capsys):
     assert listed["modules"] == []
 
 
+def test_required_placement_is_protected_even_with_a_valid_individual_receipt(fixture, capsys):
+    assert _invoke_json(fixture, capsys, apply=True)[0] == 0
+    workspace = fixture["workspace"]
+    path = workspace / lifecycle.INSTALL_STATE
+    component = {"ref": "module:fixture-module", "kind": "module", "requirement": "required"}
+    state = {"schema": "ellmos.open-ocean-install-state.v1", "plan": {"transaction": {"components": [component]}}}
+    path.write_text(json.dumps(state), encoding="utf-8")
+    code, listed = _invoke_json(fixture, capsys, "list")
+    assert code == 0
+    assert listed["modules"][0]["state"] == "blocked"
+    assert listed["modules"][0]["reason"] == "required-by-installation"
+    for apply in (False, True):
+        assert _invoke_json(fixture, capsys, "remove", apply=apply)[0] == 7
+    assert (workspace / "modules" / "fixture-module" / "module.py").is_file()
+    path.write_text("{}", encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 3
+    path.unlink()
+    (workspace / lifecycle.RUNTIME_SPEC).write_text("{}", encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 3
+    component["requirement"] = "optional"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0
+
+
 def test_module_list_allows_reinstall_after_removal(fixture, capsys):
     assert _invoke_json(fixture, capsys, apply=True)[0] == 0
     assert _invoke_json(fixture, capsys, "remove", apply=True)[0] == 0

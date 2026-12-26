@@ -1790,6 +1790,41 @@ def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
     return _chat_settings(saved.get("base_url"), saved.get("model"))
 
 
+def _module_installer_env() -> dict[str, str]:
+    """Only an operator-selected, local configuration can enable module actions."""
+    from tools.source_pins import MARKER_SOURCE_PINS, verify_source_pins
+
+    key = "MILE201_MODULE_INSTALLER_CONFIG"
+    raw = os.environ.get(key)
+    if not raw:
+        return {}
+    try:
+        path = Path(raw)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError
+        path = path.resolve(strict=True)
+        config = json.loads(path.read_text(encoding="utf-8"))
+        installer = Path(config["installer"])
+        bundles = Path(config["bundles_root"])
+        registry = Path(config["skills_registry"])
+        if (not all(p.is_absolute() for p in (installer, bundles, registry))
+                or installer.name != "ocean.py"
+                or installer.resolve(strict=True) != TOOLS_DIR.parent / "ocean.py"):
+            raise ValueError
+        marker = bundles / "marker"
+        catalog = marker / "modules.catalog.json"
+        if not all((marker / name).is_file() for name in ("system.v1.json", "component-bindings.json")):
+            raise ValueError
+        # The CLI repeats pin verification for each list, preview and apply.
+        verified = verify_source_pins(MARKER_SOURCE_PINS, bundles, registry,
+                                      catalog_bytes=read_catalog_bytes(catalog), catalog_path=catalog)
+        verified.module_binding_hash(bundles, marker / "component-bindings.json")
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
+        warnings.warn(f"{key}: Modulquellen nicht bestätigt. Modulaktionen bleiben deaktiviert.", stacklevel=2)
+        return {}
+    return {key: str(path)}
+
+
 def _mile201_runtime_spec(
     provider: RuntimeProvider, components: list[dict[str, Any]], workspace: Path, host: str, port: int,
 ) -> dict[str, Any]:
@@ -1828,10 +1863,12 @@ def _mile201_runtime_spec(
 
     source_root = _workspace_owned_path(workspace_root, module_root / "src", "mile201-Quellcode")
     gui_args = _mile201_gui_arguments(components, workspace_root)
-    return _mile201_source_runtime_spec(
+    launch = _mile201_source_runtime_spec(
         source_root, workspace_root, provider.id, host, port, gui_args,
         executable=_host_python(workspace_root), components=components,
     )
+    launch["env"].update(_module_installer_env())
+    return launch
 
 
 def _mile201_source_runtime_spec(

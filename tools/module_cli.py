@@ -36,7 +36,7 @@ from tools.fetch_place import (
     resolve_pin_for_module,
     verify_fetched_workspace_module,
 )
-from tools.ocean_lifecycle import START_LOCK, LifecycleError, _start_lock
+from tools.ocean_lifecycle import INSTALL_STATE, RUNTIME_SPEC, START_LOCK, LifecycleError, _start_lock
 from tools.ocean_pyenv import workspace_python
 from tools.resolve_bundles import (
     ResolvedComponent,
@@ -628,6 +628,34 @@ def _check_install_receipt(receipt_path: Path, receipt: dict[str, Any] | None) -
                                  exit_code=5, result="preserved")
 
 
+def _required_module_ids(workspace: Path) -> set[str]:
+    """A single-module receipt never overrides the installed composition."""
+    path = workspace / INSTALL_STATE
+    try:
+        if path.is_symlink():
+            raise ValueError
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            if (workspace / RUNTIME_SPEC).exists():
+                raise ValueError from None
+            return set()  # Standalone workspace without an installed composition.
+        components = state["plan"]["transaction"]["components"]
+        if (state["schema"] != "ellmos.open-ocean-install-state.v1"
+                or not isinstance(components, list) or not components):
+            raise ValueError
+        required = set()
+        for item in components:
+            ref = item["ref"]
+            if not isinstance(ref, str):
+                raise ValueError
+            if ref.startswith("module:") and (item.get("requirement") != "optional" or ref == "module:mile201"):
+                required.add(ref.removeprefix("module:").casefold())
+        return required
+    except (OSError, KeyError, ValueError, TypeError, RecursionError) as exc:
+        raise ModuleCommandError("Pflichtmodule der Installation sind nicht überprüfbar.", exit_code=3) from exc
+
+
 def _list_module_state(
     args: Any, workspace: Path, entry: dict[str, Any], component: ResolvedComponent,
     pin: str, target: Path, receipt_path: Path, target_relative: str,
@@ -689,6 +717,7 @@ def _list_modules(args: Any) -> tuple[dict[str, Any], int]:
         _unredirected_directory(workspace / "modules", allow_missing=True)
         _unredirected_directory(workspace / RECEIPT_DIRNAME, allow_missing=True)
         catalog, bindings = _verify_module_sources(args)
+        required = _required_module_ids(workspace)
         entries = [row for row in catalog["modules"] if isinstance(row, dict) and _safe_catalog_id(row.get("id"))]
         id_counts = Counter(entry["id"] for entry in entries)
         modules = []
@@ -708,6 +737,8 @@ def _list_modules(args: Any) -> tuple[dict[str, Any], int]:
             if status is None:
                 continue
             state, pin, reason = status
+            if module_id.casefold() in required:
+                state, reason = "blocked", "required-by-installation"
             module = {
                 "id": module_id, "state": state, "target": target_relative,
                 "pin": {"kind": "git-commit", "value": pin},
@@ -1175,6 +1206,8 @@ def execute_module_command(args: Any) -> tuple[dict[str, Any], int]:
             nonlocal pin, repository
             _assert_resolved_workspace(workspace)
             _check_workspace_locks(workspace)
+            if module_id.casefold() in _required_module_ids(workspace):
+                raise ModuleCommandError("Pflichtmodule nur über das Systemupdate ändern.", exit_code=7)
             modules_root = workspace / "modules"
             receipt_root = workspace / RECEIPT_DIRNAME
             _unredirected_directory(modules_root, allow_missing=True)
