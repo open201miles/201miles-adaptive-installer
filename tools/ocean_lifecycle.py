@@ -2284,14 +2284,21 @@ def _start_runtime_locked(
     startup_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     install_binding: dict[str, Any] | None = None,
     fetch_receipts: list[dict[str, Any]] | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
+    new_chat: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     _assert_runtime_start_available(workspace, host=host, port=port)
-    launch = _runtime_spec_for_provider(
-        provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
-    )
-    return _start_runtime_launch_locked(
-        launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
-    )
+    # A refused start must not append to the CLI log. A log setup failure
+    # must leave the saved chat configuration intact.
+    with startup_log if startup_log is not None else contextlib.nullcontext():
+        if new_chat is not None:
+            _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
+        launch = _runtime_spec_for_provider(
+            provider, components, workspace, manifest_path, host, port, fetch_receipts=fetch_receipts,
+        )
+        return _start_runtime_launch_locked(
+            launch, workspace, host=host, port=port, startup_timeout=startup_timeout, install_binding=install_binding,
+        )
 
 
 def _start_runtime_launch_locked(
@@ -2617,6 +2624,7 @@ def start_installed_runtime(
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     chat_model: str | None = None,
     chat_base_url: str | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
 ) -> dict[str, Any]:
     """Start a verified installed snapshot without consulting live recipe authority."""
     _validate_startup_timeout(health_timeout)
@@ -2626,7 +2634,7 @@ def start_installed_runtime(
     with _checked_start_lock(workspace):
         return _start_installed_runtime_locked(
             workspace, host=host, port=port, health_timeout=health_timeout,
-            chat_model=chat_model, chat_base_url=chat_base_url,
+            chat_model=chat_model, chat_base_url=chat_base_url, startup_log=startup_log,
         )
 
 
@@ -2638,6 +2646,7 @@ def _start_installed_runtime_locked(
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT,
     chat_model: str | None = None,
     chat_base_url: str | None = None,
+    startup_log: contextlib.AbstractContextManager[None] | None = None,
 ) -> dict[str, Any]:
     """Start an installed snapshot while the caller owns ``_start_lock``.
 
@@ -2691,10 +2700,8 @@ def _start_installed_runtime_locked(
             new_chat = None
 
     live = status_for_workspace(workspace)
-    if new_chat is not None:
-        if live["runtime"]["control"] == "running":
-            raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
-        _write_json_atomic(workspace / MILE201_CHAT_CONFIG, new_chat)
+    if new_chat is not None and live["runtime"]["control"] == "running":
+        raise LifecycleError("mile201 läuft; vor einer neuen Chat-Einstellung zuerst 'ocean down' ausführen.")
     if live["runtime"]["control"] == "running" and live["runtime"]["health"] == "ok":
         current_url = str(live["runtime"].get("url") or "")
         try:
@@ -2731,6 +2738,8 @@ def _start_installed_runtime_locked(
         startup_timeout=health_timeout,
         install_binding=install_binding,
         fetch_receipts=transaction.get("fetch"),
+        startup_log=startup_log,
+        new_chat=new_chat,
     )
     return {
         "schema": "ellmos.open-ocean-lifecycle-start.v1",
