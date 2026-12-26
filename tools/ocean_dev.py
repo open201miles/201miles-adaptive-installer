@@ -122,6 +122,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
+from skill_role_receipt import bind_skill_roles  # noqa: E402
 from source_pins import SourcePinError, SourcePinVerification, verify_source_pins  # noqa: E402
 
 DEFAULT_WORKSPACE = Path.home() / "ocean-dev"
@@ -1138,6 +1139,8 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     activate_outcomes = [] if placement_failed else activate_skills(
         components, adapter, skills_source_root, apply=args.apply,
     )
+    if args.apply and activate_outcomes:
+        bind_skill_roles(components, activate_outcomes, skills_source_root, skills_dir, args.workspace, source_pin_receipt)
 
     if args.apply:
         try:
