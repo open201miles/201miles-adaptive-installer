@@ -14,6 +14,7 @@ from pathlib import Path
 from tools import desktop_artifacts as artifacts
 from tools import desktop_msix as msix
 from tools.desktop_backend import DesktopRuntimeError, _sha256
+from tools.desktop_msix_recipe import BUNDLES, HOST, digest, recipe as server_recipe
 
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "packaging" / "windows-store"
@@ -22,7 +23,6 @@ GUI_PIN = ROOT / "architecture" / "gui-consumer.v1.json"
 PYTHON = (3, 12)
 SITE_PACKAGES = "Lib/site-packages"
 RECIPE = "marker"
-HOST = "mile201"
 EXPORT_ROLES = ("import sys; sys.path[:0] = sys.argv[1:3]; del sys.argv[1:3]; "
                 "from mile201.cli import main; raise SystemExit(main())")
 FIXTURE = re.compile(r"OPEN201\.[A-Za-z0-9.-]*Fixture[A-Za-z0-9.-]*")
@@ -93,15 +93,20 @@ def _recipe(work: Path, packages: Path, recipe: dict, roles: Path) -> tuple[Path
     """Install the modules of the pinned recipe with its locked packages. Return the mile201 checkout and commit."""
     import tomllib  # Python 3.11 or newer, stage() requires 3.12
 
-    source = _checkout(work / "recipe", f"https://github.com/{recipe['repository']}", recipe["commit"]) / RECIPE
-    bindings = json.loads((source / "component-bindings.json").read_text(encoding="utf-8"))["bindings"].values()
-    commits = {item["catalog_id"]: item["commit"] for item in bindings}
-    checkouts = {item["catalog_id"]: _checkout(work / "workspace" / "modules" / item["catalog_id"], item["repository"], item["commit"])
-                 for item in bindings}
+    _require(recipe["repository"] == BUNDLES, "Unbekanntes MSIX-Rezept.")
+    commit = digest(recipe["commit"], 40)
+    source = _checkout(work / "recipe", f"https://github.com/{BUNDLES}", commit)
+    reviewed = server_recipe(source, commit)
+    lock = source / RECIPE / "python-lock.txt"
+    _require(not lock.is_symlink() and lock.resolve(strict=True) == lock.absolute(), "Umgeleiteter Python-Lock.")
+    _pinned(lock, reviewed["python_lock_sha256"], "Python-Lock")
+    commits = {name: item["commit"] for name, item in reviewed["modules"].items()}
+    checkouts = {name: _checkout(work / "workspace" / "modules" / name, item["repository"], item["commit"])
+                 for name, item in reviewed["modules"].items()}
     host = checkouts.pop(HOST)
     locked, built = work / "locked", work / "wheels"
     _pip("download", "--no-deps", "--only-binary", ":all:", "--require-hashes", "--dest", locked,
-         "-r", source / "python-lock.txt")
+         "-r", lock)
     # From here on pip sees only the verified files. It leaves out what only the build needed.
     _pip("wheel", "--no-deps", "--no-index", "--find-links", locked, "--wheel-dir", built, *checkouts.values())
     # By name, not by path: pip would write the path of this machine into the package.
@@ -182,7 +187,7 @@ def main(argv=None) -> int:
         result = stage(args.output, shell_exe=args.shell_exe, python_archive=args.python_archive,
                        gui_archive=args.gui_archive, versions=args.versions, name=args.fixture_name,
                        publisher=args.fixture_publisher)
-    except (DesktopRuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
+    except (DesktopRuntimeError, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print(f"Desktop-MSIX-Eingaben: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result))

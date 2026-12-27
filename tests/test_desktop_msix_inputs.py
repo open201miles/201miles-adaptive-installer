@@ -56,6 +56,7 @@ def _fake_tools(commands: list):
             root = Path(command[command.index("-C") + 1])
             (root / "marker").mkdir()
             (root / "marker" / "component-bindings.json").write_text(json.dumps({"bindings": bindings}))
+            (root / "marker" / "python-lock.txt").write_bytes(b"fixture")
             (root / artifacts.HOST_MANIFEST).write_text(json.dumps({"roles": [{"id": "x"}] if root.name == "llm-note" else []}))
             (root / "pyproject.toml").write_text('[project]\ndependencies = ["fastapi>=0.115,<1"]\n')
         elif "export-roles" in command:
@@ -94,6 +95,13 @@ def test_the_staged_files_match_their_inventory(tmp_path, monkeypatch):
     monkeypatch.setattr(inputs, "PINS", pins)
     monkeypatch.setattr(inputs, "PYTHON", inputs.sys.version_info[:2])
     monkeypatch.setattr(inputs.sysconfig, "get_platform", lambda: "win-amd64")
+    def reviewed(source, commit):
+        assert commit == "c" * 40
+        entries = json.loads((source / "marker/component-bindings.json").read_bytes())["bindings"]
+        return {"modules": {item["catalog_id"]: item for item in entries.values()},
+                "python_lock_sha256": _sha256(source / "marker/python-lock.txt")}
+
+    monkeypatch.setattr(inputs, "server_recipe", reviewed)
     monkeypatch.setattr(inputs.subprocess, "run", _fake_tools(commands))
     arguments = {"shell_exe": shell, "python_archive": embedded, "gui_archive": gui,
                  "versions": ["1.0.0.0", "1.0.1.0"], **FIXTURE}

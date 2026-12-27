@@ -73,6 +73,18 @@ def candidate(tmp_path, monkeypatch):
     bundles = repository(tmp_path / "bundles", check.BUNDLES)
     marker = bundles / "marker"
     marker.mkdir()
+    # A legacy, profile-free bundle remains a complete server recipe.
+    bundle = stamp({"schema": "ellmos.bundle.v1", "id": "marker", "authority": {"runtime_authority": False},
+                    "components": [{"type": "module", "ref": {"ref": f"module:{name}"}, "requirement": "required"}
+                                   for name in ("mile201", check.GUI)],
+                    "profiles": {"full": {"include": [], "exclude": [], "overrides": {}}}})
+    path = bundles / "manifests/bundles/marker/bundle.v1.json"
+    path.parent.mkdir(parents=True)
+    save(path, bundle)
+    git(bundles, "add", "manifests")
+    save(marker / "system.v1.json", {"schema": "ellmos.system.v1", "id": "marker",
+                                    "authority": {"runtime_authority": False},
+                                    "bundle_refs": [{"ref": "marker", "content_hash": bundle["content_hash"]}]})
     (marker / "python-lock.txt").write_bytes(b"fixture==1")
     (marker / "skills-crosswalk.json").write_bytes(b"{}")
     contract = check.read(check.source_pins.MARKER_SOURCE_PINS.read_bytes())
@@ -108,11 +120,136 @@ def candidate(tmp_path, monkeypatch):
     return ["--gui", str(shell), "--bundles", str(bundles), "--gui-archive", str(archive)]
 
 
+
+
+def _server_fixture(bundles, problem):
+    marker = bundles / "marker"
+    path = bundles / "manifests/bundles/marker/bundle.v1.json"
+    bundle = check.read(path.read_bytes())
+    system = check.read((marker / "system.v1.json").read_bytes())
+    providers = check.read((marker / "provider-pins.v1.json").read_bytes())
+    catalog = check.read((marker / "modules.catalog.json").read_bytes())
+    overlay = check.read((marker / "component-bindings.json").read_bytes())
+    exclude = ["skill:pingpong"]
+    bundle["components"].append({"type": "skill", "ref": {"ref": "skill:pingpong"}, "requirement": "optional"})
+    for name in ("ellmos-tray", "agents-heart", "clutch", "llm-note"):
+        ref = "module:" + name
+        if name != "llm-note":
+            exclude.append(ref)
+        bundle["components"].append({"type": "module", "ref": {"ref": ref}, "requirement": "optional"})
+        source = check.GITHUB + "open201miles/" + name
+        overlay["bindings"][ref] = dict(overlay["bindings"]["module:mile201"],
+                                        placement_id=name, catalog_id=name, repository=source)
+        providers["providers"].append(dict(providers["providers"][0], id=name, repository=source))
+        catalog["modules"].append({"id": name, "commit_sha": overlay["bindings"][ref]["commit"]})
+    ref = system["bundle_refs"][0]
+    ref["profile"] = bundle["default_profile"] = "server"
+    bundle["profiles"]["server"] = {"include": [], "exclude": exclude, "overrides": {}}
+    if problem == "system-hash":
+        system["content_hash"] = "0" * 64
+    if problem == "wrong-kind":
+        bundle["components"][0]["type"] = "skill"
+    if problem == "alias":
+        alias = check.GITHUB + "open201miles/agents-heart"
+        overlay["bindings"]["module:llm-note"]["repository"] = alias
+        providers["providers"][-1]["repository"] = alias
+    if problem == "missing":
+        bundle["components"].append({"type": "module", "ref": {"ref": "module:missing"}, "requirement": "required"})
+    if problem == "unbound":
+        del overlay["bindings"]["module:mile201"]
+    if problem == "duplicate":
+        bundle["components"].append(bundle["components"][0])
+    if problem == "excluded-required":
+        exclude.append("module:mile201")
+    if problem == "wrong-profile":
+        ref["profile"] = "full"
+    if problem == "hidden-profile":
+        del ref["profile"]
+    if problem == "unbound-host":
+        bundle["components"][0]["requirement"] = "optional"
+    if problem == "bad-overlay":
+        overlay["bindings"]["module:clutch"]["commit"] = "a" * 40
+    if problem == "other-bundle":
+        system["bundle_refs"].append(dict(ref, ref="other"))
+    if problem.startswith("leaked-"):
+        exclude.remove(problem.removeprefix("leaked-"))
+    ref["content_hash"] = stamp(bundle)["content_hash"]
+    if problem == "bad-hash":
+        ref["content_hash"] = "f" * 64
+    if problem == "stale-bundle":
+        bundle["components"].pop()
+    save(path, bundle)
+    save(marker / "system.v1.json", system)
+    save(marker / "component-bindings.json", stamp(overlay))
+    save(marker / "provider-pins.v1.json", providers)
+    save(marker / "modules.catalog.json", catalog)
+    git(bundles, "add", "manifests")
+    return commit(bundles, "marker")
+
+
+@pytest.mark.parametrize("problem", [
+    "missing", "unbound", "duplicate", "excluded-required", "wrong-profile", "hidden-profile",
+    "alias", "system-hash", "wrong-kind",
+    "unbound-host", "bad-overlay", "other-bundle", "bad-hash", "stale-bundle",
+    "leaked-module:ellmos-tray", "leaked-module:clutch", "leaked-module:agents-heart", "leaked-skill:pingpong",
+])
+def test_bad_server_selection_blocks_review_and_staging(candidate, tmp_path, monkeypatch, problem):
+    bundles = Path(candidate[3])
+    revision = _server_fixture(bundles, problem)
+    with pytest.raises((ValueError, KeyError)):
+        check.recipe(bundles, revision)
+    calls = []
+
+    def checkout(target, _url, _commit):
+        calls.append(target)
+        assert len(calls) == 1
+        return bundles
+
+    monkeypatch.setattr(check.inputs, "_checkout", checkout)
+    with pytest.raises((ValueError, KeyError)):
+        check.inputs._recipe(tmp_path, tmp_path / "packages", {"repository": check.BUNDLES, "commit": revision},
+                             tmp_path / "roles")
+    assert len(calls) == 1
+
+
+def test_server_scope_is_identical_in_review_and_staging(candidate, tmp_path, monkeypatch):
+    bundles = Path(candidate[3])
+    revision = _server_fixture(bundles, "")
+    # Local edits must never supply the committed profile or overlay.
+    (bundles / "marker/system.v1.json").write_bytes(b"{}")
+    reviewed = check.recipe(bundles, revision)
+    assert set(reviewed["modules"]) == {"mile201", "llm-note"}
+    assert reviewed["selection"]["profile"] == "server"
+    assert reviewed["selection"]["excluded"] == [
+        "module:agents-heart", "module:clutch", "module:ellmos-tray", "skill:pingpong",
+    ]
+    calls = []
+    exports = []
+
+    def checkout(target, url, commit):
+        if target.name == "recipe":
+            return bundles
+        calls.append((target.name, url, commit))
+        target.mkdir(parents=True)
+        (target / "pyproject.toml").write_text('[project]\ndependencies = []\n', encoding="utf-8")
+        return target
+
+    monkeypatch.setattr(check.inputs, "_checkout", checkout)
+    monkeypatch.setattr(check.inputs, "_pip", lambda *args: None)
+    monkeypatch.setattr(check.inputs, "_export_roles", lambda *args: exports.append(args[-1]))
+    check.inputs._recipe(tmp_path, tmp_path / "packages", {"repository": check.BUNDLES, "commit": revision},
+                         tmp_path / "roles")
+    assert calls == [(name, item["repository"], item["commit"]) for name, item in reviewed["modules"].items()]
+    assert exports == [{name: item["commit"] for name, item in reviewed["modules"].items()}]
+
+
 def test_independent_inputs_need_a_separate_review(candidate, capsys):
     assert check.main([*candidate, "--inspect"]) == 3
     data = json.loads(capsys.readouterr().out)
     result = data["sources"]
     assert not data["matches_review"] and result["different_modules"] == ["mile201"]
+    assert result["msix_recipe"]["selection"]["profile"] == "legacy"
+    assert result["marker"]["selection"]["excluded"] == []
     assert not result["shell_matches_gui_tree"] and result["marker_matches_gui"] and not result["msix_recipe_matches_gui"]
     verify = [*candidate, "--expected-sha256", data["sha256"]]
     assert check.main(verify) == 0
