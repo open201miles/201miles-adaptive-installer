@@ -122,6 +122,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
+import skill_role_receipt as role_skill  # noqa: E402
 from skill_role_receipt import bind_skill_roles  # noqa: E402
 from source_pins import SourcePinError, SourcePinVerification, verify_source_pins  # noqa: E402
 
@@ -209,6 +210,15 @@ def resolve_and_verify(
         return verifications, [], selection, composition_metadata, component_bindings
 
     components = merge_components(component_lists)
+    if composition_metadata and (composition_metadata.get("id") == "marker"
+                                 or any(c.ref == "module:mile201" for c in components)):
+        skills = [c for c in components if c.kind == "skill"]
+        selected = len(refs) == 1 and refs[0].get("profile") == role_skill.PROFILE
+        if selected or skills:
+            if (not selected or not manifest or manifest.get("default_profile") == role_skill.PROFILE
+                    or len(skills) != 1 or skills[0].ref != role_skill.PING or skills[0].requirement != "optional"):
+                raise ResolveError("skill:pingpong benötigt die ausdrückliche Profilwahl roles-pingpong.")
+            composition_metadata["skill_profile"] = role_skill.PROFILE
     for comp in components:
         if comp.kind == "module":
             resolve_module(comp, args.modules_catalog, component_bindings, catalog=catalog)
@@ -969,6 +979,23 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     except ResolveError as exc:
         emitter(f"ERROR: {exc}", file=sys.stderr)
         return 3
+    prepared_role = None
+    if (composition_metadata or {}).get("skill_profile") == role_skill.PROFILE:
+        selected_role = next(c for c in components if c.kind == "skill")
+        try:
+            if not source_pin_receipt:
+                raise ValueError("Keine bestätigte Registry für skill:pingpong.")
+            if args.apply and (args.workspace / "ocean.install.json").exists():
+                raise ValueError("Bestehende Installation mit ocean update ändern.")
+            if skills_dir != args.workspace / "skills":
+                raise ValueError("skill:pingpong benötigt das Standardziel im Workspace.")
+            role_skill.verify_pingpong_tree(skills_dir / "pingpong", None)
+            prepared_role = role_skill.prepare_pingpong(
+                selected_role, _skills_source_root(args.skills_registry), source_pin_receipt,
+            )
+        except (OSError, ValueError) as exc:
+            emitter(f"ERROR: skill:pingpong nicht installierbar. Prüfe Ziel und Quelle. {exc}", file=sys.stderr)
+            return 3
     activation_summary = apply_activation_check(components, adapter)
     required_components = list(components)
     package_components = []
@@ -1138,11 +1165,18 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
                 write_activation_log(log_path, fetch_outcomes, [])
             emitter(f"ERROR: {exc}", file=sys.stderr)
             return 4
-    activate_outcomes = [] if placement_failed else activate_skills(
-        components, adapter, skills_source_root, apply=args.apply,
-    )
-    if args.apply and activate_outcomes:
-        bind_skill_roles(components, activate_outcomes, skills_source_root, skills_dir, args.workspace, source_pin_receipt)
+    if prepared_role and args.apply and not placement_failed:
+        try:
+            activate_outcomes = role_skill.publish_pingpong(selected_role, prepared_role, args.workspace)
+        except (OSError, ValueError) as exc:
+            emitter(f"ERROR: skill:pingpong nicht aktiviert. {exc}", file=sys.stderr)
+            return 4
+    else:
+        activate_outcomes = [] if placement_failed else activate_skills(
+            components, adapter, skills_source_root, apply=args.apply,
+        )
+        if args.apply and activate_outcomes:
+            bind_skill_roles(components, activate_outcomes, skills_source_root, skills_dir, args.workspace, source_pin_receipt)
 
     if args.apply:
         try:

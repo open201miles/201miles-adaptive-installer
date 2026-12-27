@@ -6,12 +6,12 @@
 
 ## Kurz gesagt
 
-mile201 arbeitet auf deinem Rechner. Wir erhalten keine Daten von dir: Es gibt kein Benutzerkonto bei uns, keine Werbung und keine Nutzungsstatistik.
+Für mile201 brauchst du kein Onlinekonto bei uns. Die App enthält keine Werbung und erfasst keine Nutzungsstatistik. Ob Eingaben deinen Rechner verlassen, hängt auch vom gewählten Modell und dessen Anbieter ab.
 
 ## Was mile201 speichert
 
-Gespräche, Notizen, Aufgaben, Zeitpläne, Rollen, Agenten, Einstellungen und die Namen der angemeldeten Geräte. Alles liegt im Datenordner der App:
-`%LOCALAPPDATA%\Packages\<Paketname>\LocalState\mile201`
+mile201 speichert Gespräche, Notizen, Aufgaben, Zeitpläne, Rollen, Agenten, Einstellungen und die Namen der angemeldeten Geräte in diesem Ordner der Store-App.
+`%LOCALAPPDATA%\Packages\<Paketfamilienname>\LocalState\mile201`
 
 Die Daten sind nicht zusätzlich verschlüsselt. Wer auf dein Windows-Konto zugreifen kann, kann sie lesen.
 
@@ -27,9 +27,9 @@ Der Microsoft Store, Windows und die Windows-Komponente WebView2, die das App-Fe
 
 ## Ansehen, sichern und löschen
 
-- **Ansehen und ändern:** direkt in der App.
-- **Sichern:** `Verbindung → Daten sichern …` öffnet den Datenordner und erklärt, wie du ihn kopierst.
-- **Löschen:** einzelne Einträge in der App, alles zusammen durch Deinstallieren. Windows entfernt dabei den ganzen Datenordner.
+- **Ansehen und ändern** – öffne den gewünschten Eintrag in der App.
+- **Sichern** – öffne `Verbindung → Daten sichern …` und bestätige den Hinweis. Schließe mile201 und kopiere aus dem geöffneten Ordner `LocalState` den Unterordner `mile201` an einen geschützten Ort.
+- **Löschen** – entferne einzelne Einträge in der App. Beim Deinstallieren entfernt Windows den lokalen Datenordner der Store-App.
 
 Kopien, die du selbst angelegt hast, bleiben bestehen.
 

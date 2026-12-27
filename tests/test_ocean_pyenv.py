@@ -27,12 +27,13 @@ VERSION = f"{sys.version_info[0]}.{sys.version_info[1]}"
 PACKAGES = ("fastapi", "pydantic", "uvicorn")
 
 
-def _wheel(directory: Path, name: str) -> str:
+def _wheel(directory: Path, name: str, *, requires: tuple[str, ...] = ()) -> str:
     """Build `<name>-1.0-py3-none-any.whl`; return its SHA-256."""
     dist = f"{name}-1.0"
+    dependencies = "".join(f"Requires-Dist: {req}\n" for req in requires)
     files = {
         f"{name}/__init__.py": b"VALUE = 1\n",
-        f"{dist}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n".encode(),
+        f"{dist}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n{dependencies}".encode(),
         f"{dist}.dist-info/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
     }
     record = [
@@ -356,6 +357,104 @@ def module_base_built(module_wheelhouse, tmp_path_factory):
     return workspace, report, lock, lock_sha, directory
 
 
+@pytest.mark.parametrize("desktop", [False, True], ids=["server", "desktop"])
+def test_profile_dependencies_are_checked_before_receipt(tmp_path, desktop, monkeypatch):
+    """The host and its optional desktop client share one versioned runtime."""
+    directory = tmp_path / "offline"
+    directory.mkdir()
+    packages = {"host": ("router",), "router": ("common>=1",), "common": ()}
+    if desktop:
+        packages.update({"tray": ("common<2", "desktop_api"), "desktop_api": ()})
+    hashes = {name: _wheel(directory, name, requires=deps) for name, deps in packages.items()}
+    lock, digest = _lock(directory, hashes)
+    workspace = tmp_path / "workspace"
+    calls = []
+    original = pyenv._run
+
+    def observe(command, timeout, what, env=None):
+        if "check" in command:
+            calls.append(command[0])
+            assert command[1:5] == ["-I", "-B", "-m", "pip"]
+            assert {"--isolated", "--disable-pip-version-check", "--no-input"} <= set(command)
+            assert env["PIP_CONFIG_FILE"] == os.devnull and "PIP_INDEX_URL" not in env
+        return original(command, timeout, what, env)
+
+    monkeypatch.setattr(pyenv, "_run", observe)
+    monkeypatch.setenv("PIP_INDEX_URL", "https://example.invalid/ignored")
+    assert pyenv.ensure_env(workspace, lock, digest, wheelhouse=directory)["status"] == "dry-run"
+    assert not calls
+    assert pyenv.ensure_env(workspace, lock, digest, wheelhouse=directory, apply=True)["status"] == "created"
+    python = pyenv.workspace_python(workspace)
+    assert python is not None and calls == [str(python)]
+    for options in ({"verify": True}, {"apply": True}):
+        assert pyenv.ensure_env(workspace, lock, digest, **options)["status"] == "verified"
+    assert calls == [str(python)] * 3
+
+    # An existing receipt and the same distribution versions do not prove dependency compatibility.
+    env_dir = workspace / pyenv.ENV_DIR
+    receipt = env_dir / pyenv.RECEIPT
+    before = receipt.read_bytes()
+    metadata, = env_dir.rglob("router-1.0.dist-info/METADATA")
+    metadata.write_bytes(metadata.read_bytes().replace(b"common>=1", b"common>=2"))
+    for options in ({"verify": True}, {"apply": True}):
+        with pytest.raises(pyenv.PyenvError, match="pip check") as error:
+            pyenv.ensure_env(workspace, lock, digest, **options)
+        assert error.value.exit_code == 4 and receipt.read_bytes() == before
+    assert calls == [str(python)] * 5
+
+
+def test_incomplete_dependency_group_cannot_create_an_environment(tmp_path):
+    directory = tmp_path / "wheels"
+    directory.mkdir()
+    hashes = {
+        "controller": _wheel(directory, "controller"),
+        "router": _wheel(directory, "router", requires=("sdk>=1",)),
+    }
+    # Even though the missing package is nearby, neither installation nor the check may fetch it.
+    _wheel(directory, "sdk")
+    lock, digest = _lock(directory, hashes)
+    workspace = tmp_path / "workspace"
+    with pytest.raises(pyenv.PyenvError, match="pip check") as error:
+        pyenv.ensure_env(workspace, lock, digest, wheelhouse=directory, apply=True)
+    assert error.value.exit_code == 4
+    assert not (workspace / pyenv.ENV_DIR).exists()
+
+
+def test_missing_module_dependency_restores_existing_environment(tmp_path, monkeypatch):
+    # Simulate a verified module wheel with a runtime dependency absent from the base lock.
+    directory = tmp_path / "offline"
+    directory.mkdir()
+    backend = _TINY_BUILD_BACKEND.replace(
+        'files[dist + "/WHEEL"] =',
+        'files[dist + "/METADATA"] += b"Requires-Dist: unavailable-runtime>=1\\n"\n    files[dist + "/WHEEL"] =',
+    )
+    monkeypatch.setattr(sys.modules[__name__], "_TINY_BUILD_BACKEND", backend)
+    hashes = {name: _wheel(directory, name) for name in PACKAGES}
+    hashes["tiny-build-backend"] = _tiny_build_backend_wheel(directory)
+    lock, digest = _lock(directory, hashes)
+    workspace = tmp_path / "workspace"
+    pyenv.ensure_env(workspace, lock, digest, wheelhouse=directory, apply=True)
+    env_dir = workspace / pyenv.ENV_DIR
+    receipt = env_dir / pyenv.RECEIPT
+    before = receipt.read_bytes()
+    _make_module_checkout(workspace)
+    with pytest.raises(pyenv.PyenvError, match="pip check") as error:
+        pyenv.ensure_env(workspace, lock, digest, wheelhouse=directory, apply=True)
+    assert error.value.exit_code == 4 and receipt.read_bytes() == before
+    assert pyenv.workspace_python(workspace) == pyenv._env_python(env_dir)
+    assert not list(workspace.glob(".pyenv-rebuild-*"))
+
+
+def test_dependency_check_does_not_publish_raw_pip_output(monkeypatch):
+    def fail(*args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, "private-metadata", "private-path")
+
+    monkeypatch.setattr(pyenv.subprocess, "run", fail)
+    with pytest.raises(pyenv.PyenvError, match="pip check") as error:
+        pyenv._check_dependencies(Path("python"))
+    assert error.value.exit_code == 4 and "private-" not in str(error.value)
+
+
 def test_server_lock_cannot_provision_the_desktop_tray(wheelhouse, tmp_path, monkeypatch):
     directory, _hashes, lock, lock_sha = wheelhouse
     source = pyenv.ModuleSource("ellmos-tray", tmp_path, "e" * 40, "fixture", "bound-provider-v2", ())
@@ -521,7 +620,8 @@ def test_the_build_runs_every_interpreter_isolated_from_the_callers_folder(wheel
     report = pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, apply=True)
     assert report["status"] == "created" and not marker.exists()
     interpreter_calls = [command for command in commands if "-m" in command or "-c" in command]
-    assert len(interpreter_calls) == 4  # probe, venv, pip, package listing
+    assert len(interpreter_calls) == 5  # probe, venv, pip install, package listing, pip check
+    assert interpreter_calls[-1][-1] == "check"
     assert all(command[1] == "-I" for command in interpreter_calls), interpreter_calls
 
 
@@ -1279,6 +1379,8 @@ def test_a_killed_rebuild_with_a_complete_backup_is_restored_on_apply(wheelhouse
     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
     monkeypatch.setattr(pyenv, "_probe_version", lambda _python: VERSION)
     monkeypatch.setattr(pyenv, "_installed", lambda _python: {name: ["1.0"] for name in PACKAGES})
+    checked = []
+    monkeypatch.setattr(pyenv, "_check_dependencies", checked.append)  # restored interpreter is a fixture file
     before = _tree(root)
 
     for kwargs in ({}, {"verify": True}):  # a dry run and a verify only report; nothing moves
@@ -1287,6 +1389,7 @@ def test_a_killed_rebuild_with_a_complete_backup_is_restored_on_apply(wheelhouse
         assert str(root / "previous") in str(raised.value) and _tree(root) == before
 
     report = pyenv.ensure_env(workspace, lock, lock_sha, wheelhouse=directory, apply=True)
+    assert checked == [pyenv._env_python(env_dir)]
     assert report["status"] == "verified" and report["restored_interrupted_rebuild"] == str(root)
     assert (env_dir / "marker.txt").read_text(encoding="utf-8") == "previous"  # the saved environment, not the unfinished one
     assert not root.exists()

@@ -60,6 +60,15 @@ einer nicht prüfbaren Laufzeit endet der Versuch mit `held` und Exit 2.
 Es gibt keine Geräteanmeldung. Prüfschlüssel und Wert erscheinen weder
 im Bericht noch in der Befehlszeile.
 
+Die Anwendung startet in beiden Versionen über die registrierte Windows-App
+und verwendet ihren eingebetteten Interpreter. Die Datenprüfung danach läuft
+in einem getrennten Prozess mit dem Python des Prüfprogramms im isolierten
+Modus. Der Prozess verifiziert erneut die Prüfsumme des installierten
+Hostarchivs und lädt daraus die Datenbankschnittstelle samt ihren
+Abhängigkeiten. Er startet weder ein zweites Anwendungsfenster noch einen
+Webdienst. Die Herkunft der geladenen Hostmodule muss mit dem Archiv
+übereinstimmen. Eine unklare Rückmeldung bricht die Prüfung ab.
+
 Der Prüfeinstieg installiert kein Zertifikat und ändert keine Rechte. Beides
 muss vorher geschehen sein.
 
@@ -72,6 +81,7 @@ muss vorher geschehen sein.
 | `runtime_generation_changes` | Ob B eine andere mile201-Version enthält als A |
 | `steps` | Je Paket: Start bestätigt, Sekunden bis zur Bereitschaft, Schemaversion der Datenbank, sauber beendet |
 | `data.location` | Erwartet ist `package`: Die Daten liegen im `LocalState` des Pakets. `redirected`: Windows hat Schreibzugriffe auf `AppData` in den Paketordner umgeleitet. `profile`: Sie liegen im normalen `AppData`. |
+| `steps[].record_probe` | `isolated-client-installed-host-api` kennzeichnet die separate Prüfung mit der installierten Hostversion. |
 | `data.kept_after_update` | Ob B dieselbe Datenbank und den Prüfwert von A erhalten hat |
 | `data.kept_after_uninstall` | Ob die Datenbank nach dem Entfernen noch da ist |
 

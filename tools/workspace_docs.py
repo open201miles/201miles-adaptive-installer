@@ -88,6 +88,38 @@ def _docs(workspace: Path, placement: str, provider: str) -> tuple[str, str, str
     return version, _link(folder, "README_de.md"), _link(folder, "README.md"), declared
 
 
+def _template(workspace: Path, summary: dict, tx: dict) -> list[str]:
+    """Accept the old three-field summary only with a complete, verified role receipt."""
+    from tools.skill_role_receipt import PING, PROFILE, pingpong_revision
+
+    composition = _object(tx.get("composition"))
+    if "skill_profile" not in composition and "skill_profile" not in summary:
+        # Other skills are outside this guide. A PingPong trace without its
+        # profile, however, cannot establish that the template was removed.
+        components = _entries(tx.get("components"))
+        actions = _entries(tx.get("activate", []))
+        if (composition != summary or any(_object(c).get("ref") == PING for c in components)
+                or any(_object(a).get("ref") == PING or a.get("skill_name") == "pingpong" for a in actions)):
+            raise ValueError("Inconsistent installation plan")
+        return []
+    # Early installations recorded the profile in the transaction only.
+    identity = {field: composition.get(field) for field in ("id", "mode", "schema")}
+    if (composition != {**identity, "skill_profile": PROFILE} or summary not in (composition, identity)
+            or identity["mode"] != "system-manifest" or identity["schema"] != "ellmos.system.v1"):
+        raise ValueError("Inconsistent skill profile")
+    for item in _entries(tx.get("components")):
+        _object(item)
+    revision = pingpong_revision(tx, workspace)
+    if not revision:
+        raise ValueError("Missing skill proof")
+    return [
+        "## Rollenvorlage / Role template", "",
+        f"`skill:pingpong:pingpong` · `{revision[:12]}` · "
+        "[Deutsch](skills/pingpong/SKILL.md) · [English](skills/pingpong/SKILL.en.md)", "",
+        "Die Vorlage erteilt keine Werkzeugrechte. / The template grants no tool access.", "",
+    ]
+
+
 def render(workspace: Path, receipt: bytes) -> tuple[bytes, dict]:
     install = _object(json.loads(receipt))
     if install.get("schema") != "ellmos.open-ocean-install-state.v1":
@@ -95,9 +127,10 @@ def render(workspace: Path, receipt: bytes) -> tuple[bytes, dict]:
     plan = _object(install.get("plan"))
     tx = _object(plan.get("transaction"))
     composition = _object(plan.get("composition"))
-    if tx.get("composition") != composition or tx.get("schema") != "ellmos.open-ocean-up-report.v1":
+    if tx.get("schema") != "ellmos.open-ocean-up-report.v1":
         raise ValueError("Inconsistent installation plan")
     system = _token(composition.get("id"))
+    template = _template(workspace, composition, tx)
     details = {}
     for entry in _entries(tx.get("fetch")):
         ref = _object(entry).get("ref")
@@ -144,6 +177,8 @@ def render(workspace: Path, receipt: bytes) -> tuple[bytes, dict]:
     if not rows:
         raise ValueError("No installed modules in receipt")
     stats["modules"] = len(rows)
+    if template:
+        stats["skill_templates"] = 1
     lines = [
         f"# mile201 · {system}", "",
         "Installationsbeleg und lokale Dateien. Die Kennungen zeigen den Stand im Beleg und die Prüfsummen "
@@ -154,6 +189,7 @@ def render(workspace: Path, receipt: bytes) -> tuple[bytes, dict]:
         "| Modul / Module | Bundle | Version | Commit | Deutsch | English | Manifest |",
         "|---|---|---|---|---|---|---|",
         *[rows[key] for key in sorted(rows)], "",
+        *template,
         "Automatisch erstellt. Bitte eigene Notizen getrennt speichern. / Generated file. Keep personal notes separate.",
         "",
     ]

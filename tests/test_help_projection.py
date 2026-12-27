@@ -89,3 +89,14 @@ def test_language_entries_do_not_guess_files_or_accept_paths_outside_the_module(
     item = project_installed_module_help(root)["modules"][0]
     assert item["entry"] == "README.md"
     assert item["languages"] == ["en"]
+
+def test_missing_or_malformed_version_is_not_a_release_number(tmp_path: Path):
+    path = tmp_path / "ellmos-module.v2.json"
+    for extra in ({}, {"version": " "}, {"version": 1}, {"version": {}}, {"version": False}):
+        path.write_text(json.dumps({"id": "test", **extra}), encoding="utf-8")
+        item, = project_installed_module_help(tmp_path)["modules"]
+        assert item["version"] == "—"
+    for version in ("0.0.0", "1.2.0-rc.3", "1.2.3+local"):
+        path.write_text(json.dumps({"id": "test", "version": version}), encoding="utf-8")
+        item, = project_installed_module_help(tmp_path)["modules"]
+        assert item["version"] == version

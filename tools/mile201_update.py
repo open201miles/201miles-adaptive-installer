@@ -16,6 +16,7 @@ from typing import Any
 from tools import desktop_update as promotion
 from tools import ocean_lifecycle as lifecycle
 from tools.fetch_place import is_git_sha
+from tools.skill_role_receipt import PING, pingpong_revision, verify_pingpong_tree
 from tools.install_binding import INSTALL_SCHEMA, binding_for_runtime
 from tools.ocean_pyenv import (
     ENV_DIR, PyenvError, _base_python, _own_leftover, _read_receipt, download_wheels, ensure_env, module_sources,
@@ -50,14 +51,20 @@ def _optional_state(plan: dict[str, Any], *, preview: bool = False) -> tuple[set
 def _composition(plan: dict[str, Any]) -> tuple[Any, bool, dict[str, Any]]:
     """Composition id, whether it carries the shared GUI, and the pinned commit of every module."""
     components = plan["transaction"]["components"]
-    if (plan.get("runtime") or {}).get("id") != "mile201" or any(item.get("kind") != "module" for item in components):
-        raise lifecycle.LifecycleError("'ocean update' gibt es nur für mile201-Zusammenstellungen, die nur aus Modulen bestehen.")
+    revision = pingpong_revision(plan["transaction"])
+    if (plan.get("runtime") or {}).get("id") != "mile201" or any(
+        item.get("kind") not in {"module", "skill"} for item in components
+    ):
+        raise lifecycle.LifecycleError("'ocean update' gibt es nur für mile201-Zusammenstellungen, die aus Modulen und optional der PingPong-Rolle bestehen.")
     details = {item["ref"]: item.get("detail") or {} for item in components}
     # As in ocean_pyenv.module_sources, an unbound Git module can carry
     # its only commit pin in the first matching fetch record.
     fetches = plan["transaction"].get("fetch", [])
     pins = {}
     for ref, item in details.items():
+        if ref == PING and revision:
+            pins[ref] = revision
+            continue
         pin = (item.get("binding") or {}).get("commit") or item.get("source_commit")
         if not pin and item.get("binding") is None:
             sha = next((
@@ -76,7 +83,9 @@ def _verify_installed(workspace: Path, install: dict[str, Any], raw: bytes) -> N
         raise lifecycle.LifecycleError("Dieser Ordner ist keine auf diesem Rechner mit 'ocean up' eingerichtete Installation.")
     module_sources(workspace)
     components = install["plan"]["transaction"]["components"]
-    bound = {Path(item["detail"]["local_path"]).name for item in components if item.get("status") == "resolved"}
+    pingpong_revision(install["plan"]["transaction"], workspace)
+    bound = {Path(item["detail"]["local_path"]).name for item in components
+             if item["kind"] == "module" and item.get("status") == "resolved"}
     foreign = sorted(entry.name for entry in (workspace / "modules").iterdir() if entry.name not in bound)
     if foreign:
         raise lifecycle.LifecycleError(
@@ -96,6 +105,7 @@ def _stage(
             **options, "workspace": candidate, "apply": True, "update_guard": stage / ".checkout-pending",
         },
     )
+    pingpong_revision(transaction, candidate)
     plan = lifecycle.lifecycle_plan(transaction)
     lifecycle._assert_composition_complete(plan, candidate)
     manifest, lock = lifecycle.write_runtime_projection(candidate, transaction)
@@ -127,6 +137,7 @@ def update_from_paths(
     skills_registry: Path, source_pins: Path, component_bindings: Path | None = None,
     gui_archive: Path | None = None, gui_source_commit: str | None = None, gui_archive_sha256: str | None = None,
     lock: Path | None = None, lock_sha256: str | None = None, python: Path | None = None,
+    skill_selection: str | None = None,
     wheelhouse: Path | None = None, health_timeout: float = lifecycle.DEFAULT_HEALTH_TIMEOUT, apply: bool = False,
 ) -> dict[str, Any]:
     if not (math.isfinite(health_timeout) and health_timeout > 0):
@@ -144,13 +155,13 @@ def update_from_paths(
     environment = {"lock_path": lock, "lock_sha256": lock_sha256, "python": python, "wheelhouse": wheelhouse}
     try:
         if not apply:
-            return _update(workspace, modules_catalog, options, environment, health_timeout, apply=False)
+            return _update(workspace, modules_catalog, options, environment, health_timeout, apply=False, skill_selection=skill_selection)
         profile = workspace / promotion.MILE201_PROFILE
         profile.mkdir(mode=0o700, exist_ok=True)  # will hold a copy of the database
         promotion._physical_directory(profile, must_exist=True)
         with lifecycle._start_lock(profile):  # one update at a time, from the download to the last cleanup
             lifecycle.finish_interrupted_update(workspace)
-            return _update(workspace, modules_catalog, options, environment, health_timeout, apply=True)
+            return _update(workspace, modules_catalog, options, environment, health_timeout, apply=True, skill_selection=skill_selection)
     except (promotion.DesktopUpdateError, PyenvError, OSError, KeyError, TypeError, ValueError) as exc:
         raise lifecycle.LifecycleError(f"Update nicht möglich: {exc}", exit_code=getattr(exc, "exit_code", 4)) from exc
 
@@ -168,7 +179,7 @@ def _checkout_pending(stage: Path) -> bool:
 
 def _update(
     workspace: Path, modules_catalog: Path, options: dict[str, Any], environment: dict[str, Any],
-    health_timeout: float, *, apply: bool,
+    health_timeout: float, *, apply: bool, skill_selection: str | None = None,
 ) -> dict[str, Any]:
     profile = workspace / promotion.MILE201_PROFILE
     journal = profile / promotion.JOURNAL_NAME
@@ -216,6 +227,19 @@ def _update(
         if apply and lost:
             raise OptionalModuleLoss(sorted(lost), sorted(missing | lost), changed)
         report: dict[str, Any] = {"changed": changed}
+        old, new = old_pins.get(PING), new_pins.get(PING)
+        expected = "pingpong" if new else "none"
+        if new and not old:
+            try:
+                verify_pingpong_tree(workspace / "skills" / "pingpong", None)
+            except (OSError, ValueError) as exc:
+                raise lifecycle.LifecycleError("Fremdes oder umgeleitetes Ziel für skill:pingpong.") from exc
+        if old != new:
+            report["skill_change"] = {"previous": old, "next": new, "confirm": expected}
+        if (skill_selection is not None or (apply and old != new)) and skill_selection != expected:
+            raise lifecycle.LifecycleError(
+                f"Prüfe die Vorschau für skill:pingpong und bestätige mit --skill-selection {expected}.", exit_code=3,
+            )
         if missing:
             report["optional_unavailable"] = sorted(missing)
         return report
@@ -240,6 +264,8 @@ def _update(
     receipt_sha256 = hashlib.sha256(raw).hexdigest()
 
     def build_environment() -> None:
+        current = lifecycle._read_json(workspace / lifecycle.INSTALL_STATE)
+        pingpong_revision(current["plan"]["transaction"], workspace)
         if environment["lock_path"] is not None:
             ensure_env(workspace, apply=True, **environment)
 

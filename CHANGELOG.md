@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-27
+
+- Use the published GUI 0.2.49 and serve agent, history, module and calendar views from the updated mile201 host. Agent IDs distinguish repeated names. Paused schedules stay paused when edited. The server, desktop, roles and full profiles keep the optional PingPong template disabled.
+- A separate profile installs the two pinned role documents. Preview changes and confirm the selection when adding, changing or removing the template. The workspace guide reports the verified template separately from modules.
+- Verify dependencies with the target Python interpreter. Stage and review the same server-only inputs for MSIX.
+
+## Earlier changes — 2026-12-19
 
 - The source pins and both READMEs now name recipe commit `8beb77a` and the shared GUI 0.2.47. The recipe raises the mile201 host to `3b27bd94` and brings the combined history page, ten-language texts for calendar and history, aligned menu labels, real configured chat model reporting on tray routes and read-only `/maintenance` status routes. `ocean update` brings an existing workspace there.
 

@@ -196,6 +196,165 @@ def _assert_old_state(workspace: Path, data: dict[str, bytes]) -> None:
     assert not (workspace / promotion.MILE201_PROFILE / promotion.JOURNAL_NAME).exists()
 
 
+def _skill_download(monkeypatch, revision="a", *, selected=True):
+    """Use a candidate just like the transaction subprocess, without fetching a module."""
+    import hashlib
+
+    def download(*, modules_catalog, transaction_options):
+        ws = transaction_options["workspace"]
+        tx = _transaction(ws, "new")
+        if selected:
+            dest = ws / "skills" / "pingpong"
+            dest.mkdir(parents=True)
+            hashes = {}
+            for name in ("SKILL.md", "SKILL.en.md"):
+                data = (name + revision).encode()
+                (dest / name).write_bytes(data)
+                hashes[name] = hashlib.sha256(data).hexdigest()
+            commit = revision * 40
+            path = "skills/infrastructure/pingpong/SKILL.md"
+            identity = "protocol:infrastructure:pingpong"
+            proof = {
+                "schema": "mile201.installed-skill-roles.v1", "repository": "https://github.com/open201miles/skills",
+                "commit": commit, "path": path, "component_id": identity, "sha256": hashes["SKILL.md"],
+                "roles": [{"id": "pingpong", "label": "PingPong", "request": "Read the instructions.",
+                           "modes": ["Read"], "providers": ["test"],
+                           "prompt": path.replace("SKILL.md", "SKILL.en.md"),
+                           "prompt_sha256": hashes["SKILL.en.md"]}],
+            }
+            tx["composition"]["skill_profile"] = "roles-pingpong"
+            tx.update(schema="ellmos.open-ocean-up-report.v1", apply=True, verify={"all_ok": True},
+                      skills_dir=str(ws / "skills"), activate=[{
+                          "ref": "skill:pingpong", "action": "activated", "skill_name": "pingpong",
+                          "detail": {"dest": str(dest)},
+                      }],
+                      source_pins={"status": "verified", "skills_registry": {
+                          "uri": f"repo://open201miles/skills@{commit}/registry/components.json", "sha256": "0" * 64}})
+            tx["components"].append({
+                "kind": "skill", "status": "resolved", "ref": "skill:pingpong", "requirement": "optional",
+                "detail": {"path": path, "registry_id": identity, "category": "infrastructure",
+                           "status": "active", "role_binding": proof},
+            })
+        return tx, {}, ""
+    monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", download)
+
+
+def test_pinned_skill_update_requires_choice_and_preserves_neighbors(installed, monkeypatch):
+    ws, events = installed
+    other = ws / "skills" / "other"
+    other.mkdir(parents=True)
+    (other / "notes").write_bytes(b"keep")
+    prompt = ws / "skills" / "pingpong" / "SKILL.en.md"
+    _skill_download(monkeypatch)
+    with pytest.raises(lifecycle.LifecycleError, match="skill-selection"):
+        _update(ws)
+    assert "stop" not in events and not prompt.exists()
+    assert _update(ws, skill_selection="pingpong")["status"] == "updated"
+    assert prompt.read_bytes() == b"SKILL.en.mda"
+    assert _update(ws)["status"] == "updated"
+    _skill_download(monkeypatch, "b")
+    with pytest.raises(lifecycle.LifecycleError, match="skill-selection"):
+        _update(ws)
+    assert _update(ws, skill_selection="pingpong")["status"] == "updated"
+    assert prompt.read_bytes() == b"SKILL.en.mdb"
+    _skill_download(monkeypatch, selected=False)
+    with pytest.raises(lifecycle.LifecycleError, match="skill-selection"):
+        _update(ws)
+    assert _update(ws, skill_selection="none")["status"] == "updated"
+    assert not prompt.parent.exists() and (other / "notes").read_bytes() == b"keep"
+
+
+def test_pinned_skill_preview_shows_revision_without_activation(installed, monkeypatch):
+    ws, events = installed
+    _skill_download(monkeypatch)
+    download = lifecycle._run_transaction_with_catalog_capture
+    tx, _, _ = download(modules_catalog=None, transaction_options={"workspace": ws.parent / "fixture"})
+    plan = lifecycle.lifecycle_plan(tx)
+    tx.update(apply=False, activate=[])
+    del tx["components"][-1]["detail"]["role_binding"]
+    monkeypatch.setattr(lifecycle, "plan_from_paths", lambda **kw: plan)
+    result = _update(ws, apply=False)
+    assert result["skill_change"] == {"previous": None, "next": "a" * 40, "confirm": "pingpong"}
+    assert "skill:pingpong" in result["changed"] and not (ws / "skills").exists() and "stop" not in events
+
+
+def test_pinned_skill_existing_folder_is_not_adopted(installed, monkeypatch):
+    ws, events = installed
+    dest = ws / "skills" / "pingpong"
+    dest.mkdir(parents=True)
+    (dest / "notes").write_bytes(b"mine")
+    _skill_download(monkeypatch)
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        _update(ws, skill_selection="pingpong")
+    assert (dest / "notes").read_bytes() == b"mine" and "stop" not in events
+
+
+def test_pinned_skill_failed_start_rolls_back(installed, monkeypatch):
+    ws, events = installed
+    _patch(monkeypatch.setattr, events=events, broken="start")
+    _skill_download(monkeypatch)
+    result = _update(ws, skill_selection="pingpong")
+    assert result["status"] == "rolled-back"
+    assert not (ws / "skills" / "pingpong").exists()
+    assert _version(ws) == "old"
+
+
+
+def test_pinned_skill_absent_proof_blocks_switch(installed, monkeypatch):
+    ws, events = installed
+    _skill_download(monkeypatch)
+    download = lifecycle._run_transaction_with_catalog_capture
+
+    def incomplete(**kwargs):
+        tx, catalog, digest = download(**kwargs)
+        del tx["components"][-1]["detail"]["role_binding"]
+        return tx, catalog, digest
+
+    monkeypatch.setattr(lifecycle, "_run_transaction_with_catalog_capture", incomplete)
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        _update(ws, skill_selection="pingpong")
+    assert "stop" not in events and not (ws / "skills").exists()
+
+
+def test_pinned_skill_edit_blocks_deselection_before_stop(installed, monkeypatch):
+    ws, events = installed
+    _skill_download(monkeypatch)
+    _update(ws, skill_selection="pingpong")
+    target = ws / "skills/pingpong/SKILL.en.md"
+    target.write_bytes(b"edited")
+    _skill_download(monkeypatch, selected=False)
+    events.clear()
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        _update(ws, skill_selection="none")
+    assert target.read_bytes() == b"edited" and "stop" not in events
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_pinned_skill_crash_after_swap_restores_old_role_and_receipt(installed, monkeypatch, selected):
+    ws, _events = installed
+    _skill_download(monkeypatch)
+    _update(ws, skill_selection="pingpong")
+    receipt = (ws / lifecycle.INSTALL_STATE).read_bytes()
+    child = subprocess.run(
+        [sys.executable, "-c",
+         "import sys, types; from pathlib import Path; from tests import test_mile201_update as t; "
+         "t._patch(setattr, events=[], kill_at='promoted'); "
+         "t._skill_download(types.SimpleNamespace(setattr=setattr), 'b', selected=sys.argv[2]=='pingpong'); "
+         "t._update(Path(sys.argv[1]), skill_selection=sys.argv[2])",
+         str(ws), "pingpong" if selected else "none"],
+        cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True,
+    )
+    assert child.returncode == 9, child.stderr
+    target = ws / "skills/pingpong/SKILL.en.md"
+    if selected:
+        assert target.read_bytes() == b"SKILL.en.mdb"
+    else:
+        assert not target.exists()
+    lifecycle.start_installed_runtime(ws)
+    assert (ws / lifecycle.INSTALL_STATE).read_bytes() == receipt
+    assert target.read_bytes() == b"SKILL.en.mda" and not _journal(ws).exists()
+
+
 def test_update_switches_the_recipe_and_keeps_data_port_and_chat(installed):
     workspace, events = installed
     data = _user_data(workspace)

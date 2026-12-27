@@ -237,6 +237,8 @@ def build_parser() -> argparse.ArgumentParser:
         "update", help="vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen)",
     )
     _add_composition_arguments(update)
+    update.add_argument("--skill-selection", choices=("pingpong", "none"),
+                        help="Bestätige die angezeigte Änderung der PingPong-Rollenvorlage.")
     update.add_argument("--lock", type=Path, help="Lock-Datei des neuen Rezepts; Pflicht, wenn 'ocean env' benutzt wurde")
     update.add_argument("--lock-sha256", help="erwarteter SHA-256 der Lock-Datei")
     update.add_argument("--python", type=Path, help="Interpreter für die neue Umgebung (Standard: der bisherige)")
@@ -789,6 +791,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         elif report["status"] == "planned":
+            if change := report.get("skill_change"):
+                print(f"skill:pingpong {change['previous']} → {change['next']} "
+                      f"(bestätigen mit --skill-selection {change['confirm']})")
             print(f"Update geplant, geänderte Module: {', '.join(report['changed']) or 'keine'}. Zum Ausführen: --apply.")
         elif report["status"] == "updated":
             print(f"mile201 ist aktualisiert und läuft: {report['runtime']['url']}")

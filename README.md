@@ -474,12 +474,12 @@ Python 3.12 and Git are required for this route. Run all commands in the directo
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 8beb77a59e79201da4fba26c7a6d885d8b362428
+git -C ../bundles checkout 2de670d3e79f63b298ee70b1dfadef2e287f25d0
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Download the [GUI archive v0.2.47](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.47/ellmos-system-gui-0.2.47-796a1a06a106.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
+Download the [GUI archive v0.2.49](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.49/ellmos-system-gui-0.2.49-201e5b2d9a32.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -488,9 +488,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.47-796a1a06a106.zip \
-  --gui-source-commit 796a1a06a106ec4218c921bdaa25b775f95d5e31 \
-  --gui-archive-sha256 ac416434175c51e3b2b67b1e074e13379f037393346379d2751027a8f434cf46 \
+  --gui-archive ../ellmos-system-gui-0.2.49-201e5b2d9a32.zip \
+  --gui-source-commit 201e5b2d9a32abeee1ad7cee2b5bdc59ffe6bd05 \
+  --gui-archive-sha256 0693a4ee052e176907e9de9ceafeb118fc8195eb74ea209384674eef8fea22d5 \
   --workspace ../mile201-workspace
 ```
 
@@ -508,9 +508,22 @@ Check the actual message before continuing. Both downloads can take several minu
 The commands below use the server profile. To add the optional tray, see the [desktop profile](docs/desktop-tray.md)
 before choosing the system manifest and the Python lock.
 
+**Roles.** Use `marker/system.roles.v1.json` and `marker/python-roles.txt` for the
+local assignment controller and model selector. Enable them for a single workspace
+with the [operator settings](docs/host-options.md). To include the tray as well, use
+`marker/system.full.v1.json` with the full lock for your platform. The dedicated
+[PingPong profile](docs/pingpong-role.md) uses `marker/system.roles-pingpong.v1.json`
+and the same roles lock. This is the only profile that adds the template.
+The local documentation check verifies its two Markdown files separately from
+the modules. It never includes a prompt in the index. Read the expected SHA-256
+of the selected lock from `marker/source-provenance.json` in the pinned checkout.
+The example below uses the server lock.
+
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --apply
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
+  --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --verify
 python ocean.py start --workspace ../mile201-workspace
 ```
 

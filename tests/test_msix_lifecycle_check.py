@@ -316,6 +316,7 @@ def test_apply_order_and_current_user_only_removal(tmp_path, monkeypatch, staged
         assert report["data"]["kept_after_update"] is False
         return
     assert [step["database_schema"] for step in report["steps"]] == [6, 7]
+    assert all(step["record_probe"] == "isolated-client-installed-host-api" for step in report["steps"])
     assert report["data"] == {"location": "package", "kept_after_update": True,
                               "kept_after_uninstall": not removal_deletes_data}
     assert report.get("remaining_all_users_package_states") == (["Staged"] if staged_remains else None)
@@ -382,3 +383,81 @@ def test_probe_admits_only_current_package_and_owned_database(tmp_path, monkeypa
     with expected:
         check._probe_fixture(package, package.path, root, owned, evidence, ("key", "value"), seed=True)
     assert bool(calls) is (change == "none")
+    if calls:
+        assert calls[0][0][:3] == (Path(sys.executable), host, database)
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    (subprocess.TimeoutExpired("private", 30), "Zeitüberschreitung"),
+    (FileNotFoundError(2, "private"), "errno=2"),
+    (PermissionError(13, "private"), "errno=13"),
+    (subprocess.SubprocessError("private"), "SubprocessError"),
+    (subprocess.CompletedProcess([], 3, stdout=b"private"), "Exit 3"),
+    (subprocess.CompletedProcess([], 0, stdout=b"private"), "Rückmeldung"),
+])
+def test_record_failure_categories_do_not_print_fixture_data(monkeypatch, tmp_path, failure, reason):
+    db = tmp_path / "private.db"
+    db.touch()
+
+    def fail(*args, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(check.subprocess, "run", fail)
+    with pytest.raises(check.CycleError, match=reason) as exc:
+        check._check_record(Path(sys.executable), _host_fixture(tmp_path), db,
+                            ("private-key", "private-value"), seed=True)
+    assert "private" not in check._message(exc.value)
+    assert str(tmp_path) not in check._message(exc.value)
+
+
+def test_record_uses_verified_db_module_without_loading_web_application(tmp_path):
+    archive = _host_fixture(tmp_path)
+    with zipfile.ZipFile(archive) as source:
+        db = source.read("src/mile201/db.py")
+    with zipfile.ZipFile(archive, "w") as fixture:
+        fixture.writestr("src/mile201/__init__.py", "raise RuntimeError('GUI started')")
+        fixture.writestr("src/mile201/task_identity.py", "ARCHIVE_ONLY = True")
+        fixture.writestr("src/mile201/db.py", b"from mile201.task_identity import ARCHIVE_ONLY\n" + db)
+    target = tmp_path / "test.db"
+    target.touch()
+    before = target.stat()
+    for seed in (True, False):
+        check._check_record(Path(sys.executable), archive, target, ("key", "value"), seed=seed)
+    assert check.os.path.samestat(before, target.stat())
+
+
+def test_record_process_uses_isolated_mode_and_no_user_values_on_command_line(tmp_path, monkeypatch):
+    target = tmp_path / "test.db"
+    target.touch()
+    calls = []
+
+    def observe(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, stdout=b"record-ok\n")
+
+    monkeypatch.setattr(check.subprocess, "run", observe)
+    check._check_record(Path(sys.executable), _host_fixture(tmp_path), target, ("key123", "sample456"), seed=True)
+    (argv, options), = calls
+    assert {"-I", "-B", "-S"} <= set(argv)
+    assert "key123" not in repr(argv) and "sample456" not in repr(argv)
+    assert json.loads(options["input"]) == ["key123", "sample456"]
+    assert options["cwd"] == Path(sys.executable).parent
+
+
+def test_record_refuses_mismatched_host_archive(tmp_path, monkeypatch):
+    archive = _host_fixture(tmp_path)
+    target = tmp_path / "test.db"
+    target.touch()
+    original = check.subprocess.run
+
+    def change_file(*args, **kwargs):
+        with zipfile.ZipFile(archive, "a") as fixture:
+            fixture.writestr("different.txt", "changed")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(check.subprocess, "run", change_file)
+    with pytest.raises(check.CycleError, match="Prüfdatensatz"):
+        check._check_record(Path(sys.executable), archive, target, ("key", "value"), seed=True)
+    assert target.stat().st_size == 0
