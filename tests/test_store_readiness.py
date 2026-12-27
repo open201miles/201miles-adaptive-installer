@@ -284,3 +284,47 @@ def test_review_blockers_are_empty_for_a_complete_review_candidate():
     assert report["review_blockers"] == []
     assert report["package_ready_for_review"] and report["submission_requires_user_approval"]
     assert report["auto_submit_allowed"] is False
+
+@pytest.mark.parametrize("device", [
+    "con", "NuL", "prn", "aUx", "COM1", "Com9", "LPT3", "Com¹", "lpt²", "COM³", "CONIN$", "conout$",
+])
+@pytest.mark.parametrize("template", ["{}", "Bin\\{}.more", "{}/file", "{} .second"])
+def test_windows_device_names_block_package_and_image_references(device, template):
+    path = template.format(device)
+    result = evaluate_windows_store_readiness(
+        _valid_msix(executable=path + ".exe"), _valid_listing(screenshots=[path + ".png"]), wack_passed=True,
+    )
+    assert not result["checks"]["executable_exe_present"]
+    assert not result["checks"]["screenshots_present"]
+    assert not result["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("filename", [
+    "bad?.png", "*.png", "file|.png", "a:b.png", 'q".png', "x>.png", "z<.png", "docs?/one.png",
+    "bad.\\one.png", "x \\" + "one.png", "a" * 252 + ".png",
+])
+def test_unusable_screenshot_name_is_not_evidence(filename):
+    result = evaluate_windows_store_readiness(
+        _valid_msix(), _valid_listing(screenshots=[filename]), wack_passed=True,
+    )
+    assert not result["checks"]["screenshots_present"]
+    assert not result["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("stem", ["Console", "COM10", "LPT0", "CON-FILE", "AUXiliary", "Bild ¹", "Überblick"])
+def test_windows_device_prefixes_are_valid_in_other_names(stem):
+    result = evaluate_windows_store_readiness(
+        _valid_msix(executable=stem + ".EXE"),
+        _valid_listing(screenshots=[rf"C:\Store\{stem}.PNG"]),
+        wack_passed=True,
+    )
+    assert result["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("length, allowed", [(256, True), (257, False)])
+def test_msix_executable_path_length(length, allowed):
+    name = "Bin\\" + "a" * (length - 8) + ".exe"
+    assert len(name) == length
+    result = evaluate_windows_store_readiness(_valid_msix(executable=name), _valid_listing(), wack_passed=True)
+    assert result["checks"]["executable_exe_present"] is allowed
+    assert result["package_ready_for_review"] is allowed

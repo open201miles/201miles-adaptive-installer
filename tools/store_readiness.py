@@ -137,27 +137,48 @@ def _store_version(value: object) -> bool:
     return True
 
 
+# Windows reserves device names even with an extension, including the three
+# superscript digits. Validate on every build host without touching the files.
+# https://learn.microsoft.com/windows/win32/fileio/naming-a-file
+_WINDOWS_DEVICES = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+})
+
+
+def _windows_component(part: str) -> bool:
+    return (
+        bool(part) and not part.endswith((" ", "."))
+        and not re.search(r'[<>:"|?*\x00-\x1f\ud800-\udfff]', part)
+        and len(part.encode("utf-16-le")) <= 2 * 255
+        and part.split(".", 1)[0].rstrip(" ").upper() not in _WINDOWS_DEVICES
+    )
+
+
 def _desktop_executable(value: object) -> bool:
-    """Validate a relative program name, without accessing the host file system."""
-    if not isinstance(value, str) or not value.lower().endswith(".exe"):
-        return False
-    if re.search(r'[<>:"|?*\x00-\x1f]', value):
+    """Check the manifest's relative path and 256 character limit."""
+    if not isinstance(value, str) or not value.lower().endswith(".exe") or len(value) > 256:
         return False
     parts = value.replace("\\", "/").split("/")
-    if any(not part or part != part.strip() or part.endswith(".") for part in parts):
-        return False
-    return bool(parts[-1][:-4].strip(" ."))
+    return (
+        bool(parts[-1][:-4].strip(" ."))
+        and all(part == part.strip() and _windows_component(part) for part in parts)
+    )
 
 
 def _desktop_screenshots(value: object) -> bool:
-    """Check only the 1 to 10 desktop PNG names. Never open files or infer image validity."""
+    """Check 1 to 10 PNG references. The images themselves still need review."""
     if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= 10:
         return False
     for item in value:
-        if not isinstance(item, str) or any(ord(char) < 32 for char in item):
+        if not isinstance(item, str) or not item.lower().endswith(".png"):
             return False
-        filename = item.replace("\\", "/").rsplit("/", 1)[-1]
-        if not filename.lower().endswith(".png") or not filename[:-4].strip().strip("."):
+        # The listing may reference a local file outside the package.
+        path = re.sub(r"^[A-Za-z]:/", "", item.replace("\\", "/"))
+        parts = path.lstrip("/").split("/")
+        if not parts[-1][:-4].strip().strip(".") or not _windows_component(parts[-1]):
+            return False
+        if not all(part in {".", ".."} or _windows_component(part) for part in parts[:-1]):
             return False
     return True
 
