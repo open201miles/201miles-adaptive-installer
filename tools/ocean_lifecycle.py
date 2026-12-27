@@ -238,6 +238,15 @@ def run_transaction(
             for item in entries:
                 if not isinstance(item, dict) or not isinstance(item.get("action"), str) or not item["action"]:
                     raise UnsafeUpdateCheckout(workspace, f"Unvollständiger Update-Bericht ({field})")
+                if field == "activate" and item.get("ref") == "skill:pingpong":
+                    from tools.skill_role_receipt import pingpong_revision
+                    try:
+                        if (not pingpong_revision(report, workspace) or item.get("skill_name") != "pingpong"
+                                or item.get("detail") != {"dest": str(workspace / "skills/pingpong")}):
+                            raise ValueError
+                    except ValueError as exc:
+                        raise UnsafeUpdateCheckout(workspace, "Unvollständiger Beleg für skill:pingpong") from exc
+                    continue
                 _check_update_checkout(item, workspace)
                 if item["action"] == "failed":
                     raise UnsafeUpdateCheckout(workspace, f"Widersprüchlicher Update-Bericht ({field})")
@@ -2549,11 +2558,22 @@ def up_from_paths(
             if hint is None:
                 raise
             raise LifecycleError(f"{hint}\n{exc}", exit_code=exc.exit_code) from exc
+        if desktop_package_identity is None and (workspace / INSTALL_STATE).exists():
+            previous = _read_json(workspace / INSTALL_STATE)
+            if any(c.get("ref") == "skill:pingpong" for c in
+                   previous.get("plan", {}).get("transaction", {}).get("components", [])):
+                raise LifecycleError("Ändere die bestehende PingPong-Auswahl mit ocean update.", exit_code=3)
         transaction, selected_catalog, selected_catalog_sha256 = _run_transaction_with_catalog_capture(
             modules_catalog=modules_catalog, transaction_options={**options, "apply": True},
         )
         plan = lifecycle_plan(transaction)
         provider = select_runtime_provider(transaction["components"])
+        if provider.id == "mile201" and desktop_package_identity is None:
+            from tools.skill_role_receipt import pingpong_revision
+            try:
+                pingpong_revision(transaction, workspace)
+            except ValueError as exc:
+                raise LifecycleError(str(exc)) from exc
         manifest_path, lock_path = write_runtime_projection(workspace, transaction)
         install = {
             "schema": "ellmos.open-ocean-install-state.v1",

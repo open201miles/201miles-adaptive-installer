@@ -1,0 +1,132 @@
+"""Exercise the actual recipe resolver, source-pin checks, role publisher and lifecycle boundary."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tools import ocean_lifecycle as lifecycle
+from tools.resolve_bundles import canonical_hash
+from tools.skill_role_receipt import FILES, PING, PROFILE, REPO, ROOT, pingpong_revision
+from test_source_pins import _fixture, _git, _rewrite_contract, _sha256, _write_json
+
+
+def _recipe(root: Path, checkout: Path | None = None, *, profile=PROFILE, default="server") -> dict:
+    fixture = _fixture(root)
+    recipe = fixture["recipe"]
+    registry = fixture["registry"]
+    if checkout:
+        registry = checkout / "registry/components.json"
+    else:
+        checkout = registry.parent.parent
+        _write_json(registry, {"components": [{"name": "pingpong", "id": "protocol:infrastructure:pingpong",
+                                             "status": "active", "category": "infrastructure",
+                                             "path": ROOT + FILES[0]}]})
+        skill = checkout / ROOT
+        skill.mkdir(parents=True)
+        (skill / FILES[0]).write_text(f"""---
+name: pingpong
+type: protocol
+category: infrastructure
+visibility: public
+status: active
+roles:
+  - id: pingpong
+    label: PingPong
+    request: Read the instructions.
+    prompt: {ROOT}{FILES[1]}
+    modes: [Read]
+    providers: [test]
+---
+Example
+""", encoding="utf-8")
+        (skill / FILES[1]).write_bytes(b"Read the instructions.\n")
+        (skill / "tool.py").write_bytes(b"raise AssertionError")
+        _git(checkout, "init")
+        _git(checkout, "remote", "add", "origin", REPO)
+        _git(checkout, "add", ".")
+        _git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Skill")
+    revision = _git(checkout, "rev-parse", "HEAD")
+    pin = dict(uri=f"repo://open201miles/skills@{revision}/registry/components.json",
+               sha256=_sha256(registry.read_bytes()))
+    contract = fixture["contract"]
+    contract["skills_registry"] = pin
+    binding = contract["recipe"]["component_bindings"]
+    path = recipe / binding["path"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["sources"]["registry:skills-components"].update(pin)
+    binding["content_hash"] = data["content_hash"] = canonical_hash(data)
+    _write_json(path, data)
+    bundle = {"id": "marker", "components": [{"type": "skill", "ref": {"ref": PING}, "requirement": "optional"}],
+              "default_profile": default, "profiles": {"server": {"exclude": [PING]}, PROFILE: {"exclude": []}}}
+    bundle["content_hash"] = canonical_hash(bundle)
+    _write_json(recipe / "manifests/bundles/marker/bundle.v1.json", bundle)
+    system = recipe / "system.json"
+    ref = {"ref": "marker", "content_hash": bundle["content_hash"]}
+    if profile:
+        ref["profile"] = profile
+    _write_json(system, {"schema": "ellmos.system.v1", "authority": {"runtime_authority": False}, "id": "marker",
+                         "bundle_refs": [ref]})
+    catalog = recipe / "catalog.json"
+    _write_json(catalog, {"modules": []})
+    contract["recipe"]["modules_catalog"] = {"path": "catalog.json", "sha256": _sha256(catalog.read_bytes())}
+    _git(recipe, "add", ".")
+    _git(recipe, "commit", "-m", "Role fixture")
+    contract["recipe"]["commit"] = _git(recipe, "rev-parse", "HEAD")
+    _rewrite_contract(fixture)
+    return dict(bundles_root=recipe, skills_registry=registry, system_manifest=system, modules_catalog=catalog,
+                source_pins=fixture["contract_path"], component_bindings=None, workspace=root / "target")
+
+
+def test_role_profile_installs_only_instructions(tmp_path):
+    options = _recipe(tmp_path)
+    ws = options["workspace"]
+    preview = lifecycle.run_transaction(**options, apply=False)
+    assert pingpong_revision(preview) and not ws.exists()
+    tx = lifecycle.run_transaction(**options, apply=True, update_guard=tmp_path / ".checkout-pending")
+    assert pingpong_revision(tx, ws) == pingpong_revision(preview)
+    folder = ws / "skills/pingpong"
+    assert {p.name for p in folder.iterdir()} == set(FILES)
+    (folder / "notes").write_bytes(b"keep")
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        lifecycle.run_transaction(**options, apply=True)
+    assert (folder / "notes").read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("profile", [None, PROFILE])
+def test_role_cannot_be_a_default(tmp_path, profile):
+    options = _recipe(tmp_path, profile=profile, default=PROFILE)
+    with pytest.raises(lifecycle.LifecycleError, match="roles-pingpong"):
+        lifecycle.run_transaction(**options, apply=True)
+    assert not options["workspace"].exists()
+
+
+def test_missing_yaml_is_an_install_error(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from tools.skill_role_receipt import prepare_pingpong
+
+    options = _recipe(tmp_path)
+    tx = lifecycle.run_transaction(**options, apply=False)
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    with pytest.raises(ValueError, match="PyYAML"):
+        prepare_pingpong(SimpleNamespace(**tx["components"][0]),
+                         options["skills_registry"].parent.parent, tx["source_pins"])
+
+
+def test_dirty_source_never_installs_a_role(tmp_path):
+    options = _recipe(tmp_path)
+    (options["skills_registry"].parent.parent / ROOT / FILES[1]).write_text("changed", encoding="utf-8")
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        lifecycle.run_transaction(**options, apply=True)
+    assert not options["workspace"].exists()
+
+
+def test_registry_without_checkout_never_installs_a_role(tmp_path):
+    options = _recipe(tmp_path)
+    registry = tmp_path / "copy.json"
+    registry.write_bytes(options["skills_registry"].read_bytes())
+    with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+        lifecycle.run_transaction(**{**options, "skills_registry": registry}, apply=True)
+    assert not options["workspace"].exists()

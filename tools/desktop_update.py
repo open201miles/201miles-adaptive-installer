@@ -289,6 +289,9 @@ def _candidate_starts(workspace: Path, journal: dict[str, Any]) -> bool:
     try:
         install, raw = _read_json_snapshot(workspace / lifecycle.INSTALL_STATE)
         spec = lifecycle._read_json(workspace / lifecycle.RUNTIME_SPEC, missing={})
+        if any(item.get("kind") == "skill" for item in journal["items"]):
+            from tools.skill_role_receipt import pingpong_revision
+            pingpong_revision(install["plan"]["transaction"], workspace)
         receipt = hashlib.sha256(raw).hexdigest()
         if receipt != journal["candidate_receipt_sha256"] or not install_binding_matches(
             install, raw, spec.get("install_binding"), workspace,
@@ -363,7 +366,8 @@ def _matches_identity(path: Path, identity: dict[str, int]) -> bool:
 
 
 def _promotion_paths(workspace: Path, candidate_workspace: Path, profile: Path,
-                     candidate_profile: Path, *, mile201: bool) -> list[tuple[Path, Path | None, str]]:
+                     candidate_profile: Path, *, mile201: bool,
+                     pingpong: bool = False) -> list[tuple[Path, Path | None, str]]:
     """Everything one update replaces, in journal order. A kind without candidate is only moved away.
 
     The runtime files come last, so a way back removes them first: without them no recovery takes the new host,
@@ -373,6 +377,8 @@ def _promotion_paths(workspace: Path, candidate_workspace: Path, profile: Path,
     if not mile201:
         pairs.append((workspace / "skills", candidate_workspace / "skills", "directory"))
         pairs.append((workspace / _CATALOG_REL, candidate_workspace / _CATALOG_REL, "file"))
+    if mile201 and pingpong:
+        pairs.append((workspace / "skills/pingpong", candidate_workspace / "skills/pingpong", "skill"))
     for name in _WORKSPACE_FILES:
         pairs.append((workspace / name, candidate_workspace / name, "file"))
     if not mile201:
@@ -388,10 +394,17 @@ def _promotion_paths(workspace: Path, candidate_workspace: Path, profile: Path,
 
 def _promotion_items(workspace: Path, candidate_workspace: Path,
                      profile: Path, candidate_profile: Path, backup: Path, *,
-                     mile201: bool = False) -> list[dict[str, Any]]:
+                     mile201: bool = False, skill_before: dict | None = None,
+                     skill_after: dict | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    pairs = _promotion_paths(workspace, candidate_workspace, profile, candidate_profile, mile201=mile201)
+    pairs = _promotion_paths(workspace, candidate_workspace, profile, candidate_profile, mile201=mile201,
+                             pingpong=bool(skill_before or skill_after))
     for index, (active, staged, kind) in enumerate(pairs):
+        if kind == "skill":
+            _check_skill(active, skill_before)
+            _check_skill(staged, skill_after)
+            if skill_after is None:
+                staged = None
         if staged is not None and (not staged.exists() or staged.is_symlink()):
             if active.name in {"ocean.gui-bridge.json", "ocean-dev.activation-log.json", "skills"} and not staged.exists():
                 kind, staged = "remove", None
@@ -399,9 +412,9 @@ def _promotion_items(workspace: Path, candidate_workspace: Path,
                 raise DesktopUpdateError(f"Update-Kandidat fehlt oder ist umgeleitet: {staged}")
         if active.is_symlink():
             raise DesktopUpdateError(f"Aktiver Update-Pfad ist umgeleitet: {active}")
-        if kind in {"directory", "environment"} and active.exists() and not active.is_dir():
+        if kind in {"directory", "environment", "skill"} and active.exists() and not active.is_dir():
             raise DesktopUpdateError(f"Aktiver Modulpfad ist kein Verzeichnis: {active}")
-        if kind not in {"directory", "environment"} and active.exists() and not active.is_file():
+        if kind not in {"directory", "environment", "skill"} and active.exists() and not active.is_file():
             raise DesktopUpdateError(f"Aktive Metadaten sind keine Datei: {active}")
         items.append({
             "active": str(active),
@@ -411,7 +424,17 @@ def _promotion_items(workspace: Path, candidate_workspace: Path,
             "old_exists": active.exists(),
             "candidate_identity": _candidate_identity(staged) if staged is not None else None,
         })
+        if kind == "skill":
+            items[-1].update(skill_before=skill_before, skill_after=skill_after)
     return items
+
+
+def _check_skill(path: Path, hashes: dict | None) -> None:
+    from tools.skill_role_receipt import verify_pingpong_tree
+    try:
+        verify_pingpong_tree(path, hashes)
+    except (OSError, ValueError, TypeError) as exc:
+        raise DesktopUpdateError(f"Unerwarteter Inhalt für skill:pingpong: {path}") from exc
 
 
 def _save_journal(path: Path, journal: dict[str, Any]) -> None:
@@ -427,12 +450,17 @@ def _move_forward(items: list[dict[str, Any]], journal: dict[str, Any], journal_
         journal["current_item"] = index
         journal["phase"] = "moving"
         _save_journal(journal_path, journal)
+        if item["kind"] == "skill":
+            _check_skill(active, item["skill_before"])
         if item["old_exists"]:
             _when_free(os.replace, active, backup)
         journal["items"][index]["old_moved"] = bool(item["old_exists"])
         _save_journal(journal_path, journal)
         if candidate is not None:
             active.parent.mkdir(parents=True, exist_ok=True)
+            if item["kind"] == "skill":
+                _check_skill(active, None)
+                _check_skill(candidate, item["skill_after"])
             _when_free(os.replace, candidate, active)
         journal["items"][index]["candidate_moved"] = candidate is not None
         _save_journal(journal_path, journal)
@@ -447,6 +475,15 @@ def _rollback_items(items: list[dict[str, Any]]) -> None:
         backup = Path(item["backup"])
         candidate = Path(item["candidate"]) if item.get("candidate") else None
         try:
+            if item.get("kind") == "skill":
+                if os.path.lexists(backup):
+                    _check_skill(backup, item["skill_before"])
+                if backup.exists() or not item["old_exists"]:
+                    _check_skill(active, item["skill_after"] if os.path.lexists(active) else None)
+                    if candidate and active.exists():
+                        _check_skill(candidate, None)
+                else:
+                    _check_skill(active, item["skill_before"])
             if active.exists() and (backup.exists() or not item["old_exists"]):
                 if candidate is not None and not _matches_identity(active, item["candidate_identity"]):
                     raise DesktopUpdateError(f"Rollback-Ziel änderte sich unerwartet: {active}")
@@ -588,7 +625,12 @@ def promote_staged_generation(
             backup.mkdir(parents=True)
             try:
                 _copy_state_snapshot(workspace / "state", backup / "state-snapshot")
-                items = _promotion_items(workspace, candidate_workspace, profile, candidate_profile, backup, mile201=mile201)
+                from tools.skill_role_receipt import pingpong_hashes
+                items = _promotion_items(
+                    workspace, candidate_workspace, profile, candidate_profile, backup, mile201=mile201,
+                    skill_before=pingpong_hashes(old_install) if mile201 else None,
+                    skill_after=pingpong_hashes(candidate_install) if mile201 else None,
+                )
             except BaseException:
                 _cleanup_owned(backup, profile)
                 raise
@@ -632,6 +674,8 @@ def promote_staged_generation(
             try:
                 before_start()
                 started = lifecycle._start_installed_runtime_locked(workspace, health_timeout=health_timeout)
+                if mile201 and (skill_target := next((item for item in items if item["kind"] == "skill"), None)):
+                    _check_skill(workspace / "skills/pingpong", skill_target["skill_after"])
                 if started.get("reused") is not False:
                     raise DesktopUpdateError("Die Desktop-App hat keine eigene neue Runtime-Instanz erhalten.")
             except BaseException as start_error:
@@ -717,12 +761,17 @@ def recover_interrupted_update(workspace: Path, *, mile201: bool = False) -> boo
             return True
         expected = _promotion_paths(
             workspace, candidate_root / "workspace", profile, candidate_root / "profile", mile201=mile201,
+            pingpong=any(item.get("kind") == "skill" for item in items),
         )
         if len(items) != len(expected):
             raise DesktopUpdateError("Update-Journal hat eine unerwartete Anzahl an Zielen.")
         for index, (item, (active_expected, candidate_expected, _kind)) in enumerate(zip(items, expected, strict=True)):
             if item.get("active") != str(active_expected) or item.get("backup") != str(backup / f"item-{index}"):
                 raise DesktopUpdateError("Update-Journal enthält einen fremden aktiven oder Backup-Pfad.")
+            if _kind == "skill" and (item.get("kind") != "skill" or not (item.get("skill_before") or item.get("skill_after"))
+                                     or bool(item.get("candidate")) != bool(item.get("skill_after"))
+                                     or bool(item.get("old_exists")) != bool(item.get("skill_before"))):
+                raise DesktopUpdateError("Ungültiges Update-Journal für skill:pingpong.")
             candidate_value = item.get("candidate")
             allowed_candidates = {None, str(candidate_expected)} if candidate_expected is not None else {None}
             if candidate_value not in allowed_candidates:

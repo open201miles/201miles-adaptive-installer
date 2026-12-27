@@ -167,3 +167,119 @@ def bind_skill_roles(components: list, activations: list[dict], repo: Path,
                 component.detail["role_binding"] = proof
         except (OSError, ValueError, TypeError, KeyError, ImportError, RecursionError, subprocess.SubprocessError):
             component.detail["role_binding_status"] = "unavailable"
+
+
+# The public mile201 role profile installs instructions, never a tool tree.
+PING = "skill:pingpong"
+PROFILE = "roles-pingpong"
+ROOT = "skills/infrastructure/pingpong/"
+FILES = ("SKILL.md", "SKILL.en.md")
+
+
+def _role_hashes(proof: dict, revision: str) -> dict[str, str]:
+    _check(proof["schema"] == "mile201.installed-skill-roles.v1" and proof["repository"] == REPO
+           and proof["component_id"] == "protocol:infrastructure:pingpong" and proof["commit"] == revision
+           and proof["path"] == ROOT + FILES[0])
+    role, = proof["roles"]
+    _check(role["id"] == "pingpong" and role["prompt"] == ROOT + FILES[1] and "starter" not in role)
+    _text(role["label"], 160)
+    _text(role["request"], 4096)
+    _keys(role["modes"])
+    _keys(role["providers"])
+    return {"SKILL.md": proof["sha256"], "SKILL.en.md": role["prompt_sha256"]}
+
+
+def _registry_revision(pins: dict) -> str:
+    registry = pins["skills_registry"]
+    match = URI.fullmatch(registry["uri"])
+    _check(pins["status"] == "verified" and match and re.fullmatch("[0-9a-f]{64}", registry["sha256"]))
+    return match[1]
+
+
+def prepare_pingpong(component: Any, repo: Path, pins: dict) -> tuple[dict, dict[str, bytes]]:
+    """Read from Git objects, including on preview. Untracked files are never copied."""
+    import tempfile
+
+    try:
+        revision = _registry_revision(pins)
+        _check(component.status == "resolved" and component.detail["path"] == ROOT + FILES[0])
+        blobs = {}
+        with tempfile.TemporaryDirectory(prefix="ocean-role-") as directory:
+            dest = Path(directory) / "pingpong"
+            dest.mkdir()
+            for parent in (repo, repo / ".git", repo / "skills", repo / "skills/infrastructure", repo / ROOT):
+                _plain(parent, directory=True)
+            for name in FILES:
+                blobs[name] = _installed(repo, revision, repo / ROOT, ROOT.rstrip("/").split("/"), ROOT + name)
+                (dest / name).write_bytes(blobs[name])
+            proof = _receipt(repo, dest.parent, component, revision)
+            _check(proof)
+            _role_hashes(proof, revision)
+            return proof, blobs
+    except ImportError as exc:
+        raise ValueError("Für roles-pingpong benötigt der Installer PyYAML.") from exc
+    except (OSError, KeyError, TypeError, ValueError, RecursionError, subprocess.SubprocessError) as exc:
+        raise ValueError("skill:pingpong erfordert den geprüften Skills-Checkout am Registry-Pin.") from exc
+
+
+def publish_pingpong(component: Any, prepared: tuple[dict, dict[str, bytes]], workspace: Path) -> list[dict]:
+    proof, blobs = prepared
+    skills = workspace / "skills"
+    skills.mkdir(exist_ok=True, parents=True)
+    _plain(skills, directory=True)
+    dest = skills / "pingpong"
+    dest.mkdir()  # No adoption, even if an existing copy happens to match.
+    for name, blob in blobs.items():
+        with (dest / name).open("xb") as file:
+            file.write(blob)
+    verify_pingpong_tree(dest, _role_hashes(proof, proof["commit"]))
+    component.detail["role_binding"] = proof
+    return [{"ref": PING, "skill_name": "pingpong", "action": "activated", "detail": {"dest": str(dest)}}]
+
+
+def pingpong_revision(tx: dict, workspace: Path | None = None) -> str | None:
+    """Verify ownership before a managed swap. An unrelated directory is never a receipt."""
+    skills = [c for c in tx["components"] if c.get("kind") == "skill" or c.get("ref") == PING]
+    selected = (tx.get("composition") or {}).get("skill_profile") == PROFILE
+    if not skills and not selected:
+        return None
+    try:
+        item, = skills
+        detail = item["detail"]
+        _check(selected and item["kind"] == "skill" and item["ref"] == PING and item["requirement"] == "optional"
+               and item["status"] == "resolved" and detail["status"] == "active"
+               and detail["registry_id"] == "protocol:infrastructure:pingpong"
+               and detail["category"] == "infrastructure" and detail["path"] == ROOT + FILES[0]
+               and "role_binding_status" not in detail and tx["verify"]["all_ok"] is True)
+        revision = _registry_revision(tx["source_pins"])
+        if workspace is not None:
+            actions = [a["action"] for a in tx["activate"] if a.get("ref") == PING]
+            _check(tx["schema"] == "ellmos.open-ocean-up-report.v1" and tx["apply"] is True
+                   and actions == ["activated"] and tx["skills_dir"] == str(workspace / "skills"))
+            verify_pingpong_tree(workspace / "skills" / "pingpong", _role_hashes(detail["role_binding"], revision))
+        return revision
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError("skill:pingpong ist nicht vollständig belegt oder wurde lokal verändert.") from exc
+
+
+def pingpong_hashes(install: dict) -> dict | None:
+    tx = install["plan"]["transaction"]
+    revision = pingpong_revision(tx)
+    if revision:
+        item, = [c for c in tx["components"] if c.get("kind") == "skill"]
+        return _role_hashes(item["detail"]["role_binding"], revision)
+    return None
+
+
+def verify_pingpong_tree(dest: Path, hashes: dict | None) -> None:
+    if os.path.lexists(dest.parent):
+        _plain(dest.parent, directory=True)
+    if hashes is None:
+        _check(not os.path.lexists(dest))
+        return
+    _plain(dest, directory=True)
+    _check(isinstance(hashes, dict) and set(hashes) == set(FILES) == {entry.name for entry in dest.iterdir()})
+    for name, expected in hashes.items():
+        path = dest / name
+        _plain(path, directory=False)
+        _check(path.stat().st_size <= LIMIT and hashlib.sha256(path.read_bytes()).hexdigest() == expected)
