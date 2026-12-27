@@ -195,6 +195,8 @@ For `module list`, `module install`, and `module remove`, pass all seven paths e
 
 Use the clean recipe checkout at the repository and commit in `architecture/marker.source-pins.v1.json` and the registry matching its Skills pin. Set `MILE201_MODULE_INSTALLER_CONFIG` to the absolute path of your JSON file in the process launching `ocean.py`, including each start and update that restarts the host. A service needs this setting in its own launch environment. The previous workspace specification cannot enable it. An invalid configuration leaves the host running with module actions disabled. Remove the setting and restart to disable access.
 
+**Optional host settings.** To bind module actions to one workspace, add `"workspace": "/absolute/resolved/workspace"` to the JSON object. A different workspace then starts without module actions. Existing files without this field keep their previous scope. To forward backup receipts or a separate device grant, follow the [operator guide](docs/host-options.md).
+
 On a paired device, open Modules, check the catalog, preview the selected change and confirm it separately. A restart invalidates outstanding previews. Modules required by the installed composition are protected even with a separate installation receipt. Change these through the system update.
 
 Install or remove one catalog module with `ocean module install <catalog-id>` or `ocean module remove <catalog-id>` and the same verified source inputs used by `plan` and `up`. Both commands default to a read-only preview; `--apply` performs the change. Removal requires the matching workspace receipt and preserves foreign or changed content. If Python packages are missing, the CLI output reports `env_required: true`; run `ocean env --apply` separately.
@@ -310,7 +312,7 @@ mile200 and mile201 govern their autonomous behavior through **transparent, insp
 
 - **Identity vs. Authority:** **Identity** is anchored to your OS account and registered device/channel (secrets stay invisible in your local keyring). **Authority** flows from the user through **Operator Channels** (Console, Telegram, System GUI Chat) down to dispatched subagents and background workers.
 - **Nature (Automatic Erosion & Drift) vs. Terraforming (Intentional Change):** Erosion and drift happen naturally through system usage (context compaction, session boundaries, code evolution) — no artificial decay cronjob expires valid decisions. Intentional edits to `DECISIONS.md`, `AKTUELLER-PLAN.md`, `USER.md`, or code are **Terraforming**: old entries are marked `superseded` directly in the source.
-- **3-Tier Authority Tunneling & Inward-First Cascade (`open-ocean/tools/escalation_ladder.py`):**
+- **3-Tier Authority Tunneling & Inward-First Cascade (`tools/escalation_ladder.py`):**
   1. **Tier 1 — Semantic Authority Tunneling (~80% everyday reversible work):** Fast execution within an active Goal/Plan (`authority_ref`, `active_goal_or_plan_id`), preventing unnecessary user prompts (**`error_authority_desert` / Autoritätswüste**).
   2. **Tier 2 — Deterministic Quote-Evidence Tunnel (~15% threshold transitions, `ellmos-authority-evidence`):** Derived from NemoFold's `evidence.py`; verifies in `< 1 ms` (`validate_quote_tunnel_evidence`) whether the `literal_quote` exists **verbatim** and non-`superseded` in the source (`DECISIONS.md`, `transcript.jsonl`, `AKTUELLER-PLAN.md`).
   3. **Tier 3 — Hard Cryptographic & Lock Gates (~5% irreversible/high-risk actions):** Enforced via `lock_status.py` (`LOCK.user.*`), salted security question (`ellmos-installer`), and Ed25519 `capability-grant.v1` grants.
@@ -453,6 +455,14 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Local Ollama | OpenRouter"]:::socketLay
 
 ---
 
+## Installed module help
+
+From the installer directory, run `python -m tools.workspace_docs --workspace PATH` to check the local index. Add `--write` to create or refresh `mile201-modules.generated.md` in the workspace. Exit code 0 means the file matches the observations. Code 2 means it is missing, differs or could not be verified.
+
+Set `MILE201_DOC_REFRESH=1` on a regular `ocean start` invocation to opt into the same maintenance under the existing start lock, including reuse of a healthy service. Use `--json` to see the `documentation` result. The default behavior is unchanged. Manual edits cause a `conflict` and are preserved. Keep personal notes separately.
+
+The table covers the last installation receipt, including the system, bundles, module revisions and readable German and English README files. The last column checks the `languages`, `docs.readme` and `docs.doc_de` declarations separately. Packaged GUI releases are listed as archives. Translation quality and live module health need separate checks. No module source is modified or data transmitted.
+
 ## Quickstart & Usage
 
 Use Python 3.10+ to inspect the source checkout. Receipt verification in `ocean inspect` also
@@ -489,7 +499,14 @@ The plan also says how many required components `up` still has to download.
 Planning does not contact Git remotes. `planned` means the pin is declared and its reachability is unchecked.
 During apply the installer fetches new Git sources into temporary storage. A failed required fetch stops the run before placement or activation. Missing optional sources are reported separately (`optional_unavailable` in the transaction).
 
-Use the cold-start sequence `plan` → `up --apply` → `env --apply` → `start`, all with the same `--workspace`. Run `up` with the options of `plan` plus `--apply`; `--port` selects another port than 8810. `up` and `env` download for several minutes without printing progress. On a new computer, `up --apply` ends with exit code 4: the modules are in place, but mile201 cannot start yet because its Python packages (FastAPI and others) are missing. The message names `ocean env` as the next step. Build the workspace environment from the marker recipe lock and start the runtime:
+For a fresh workspace use `plan` → `up --apply --place-only` → `env --apply` → `start`. Keep the same `--workspace` throughout.
+Repeat the plan command with `up` in place of `plan` and add `--apply --place-only`. Use `--port` to change the default 8810.
+This verifies the placement and saves the installation receipt without launching the runtime. In JSON, the runtime status is `not-started`.
+Without `--place-only`, `up --apply` also tries to start the service. Exit code 4 can indicate missing Python packages.
+Check the actual message before continuing. Both downloads can take several minutes.
+
+The commands below use the server profile. To add the optional tray, see the [desktop profile](docs/desktop-tray.md)
+before choosing the system manifest and the Python lock.
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
@@ -536,7 +553,7 @@ The public `marker` source-pin contract includes the LF-normalized SHA-256 of `m
 The command-line entry point of mile201 is still called `ocean` (`ocean.py`, `tools/ocean_*.py`);
 commands, file names and module IDs keep their old names until the planned rename of commands.
 
-`ocean up` records component placements but installs no Python packages. On a fresh machine, run `ocean up --apply` first,
+`ocean up` records component placements but installs no Python packages. On a fresh machine, run `ocean up --apply --place-only` first,
 then create `<workspace>/pyenv` with `ocean env --apply`, and finally run `ocean start`. The mile201 host needs FastAPI,
 Pydantic and Uvicorn in the interpreter it starts with. `ocean env` builds the environment from a hash-locked requirements
 file (`name==version --hash=sha256:<hex>` per package, flat for your platform) and refuses any lock whose SHA-256 differs from
@@ -575,7 +592,7 @@ recorded changes. The public CLI has no general uninstall or guided onboarding c
 commands in the public source.
 
 
-For a fresh `marker` workspace, `up --apply` records the verified component placements. Run `env --apply` after that state exists,
+For a fresh `marker` workspace, `up --apply --place-only` records the verified component placements. Run `env --apply` after that state exists,
 then use `ocean start`. If an earlier `env --apply` created an environment with an empty or stale module receipt, the later
 `env --apply` rebuilds that owned environment from the current lock and placements. Repeating it with the same lock and composition
 verifies the existing environment without rewriting it.

@@ -11,11 +11,16 @@ Verifies:
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +38,69 @@ def sha256_file(path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+_DOCUMENTED_TOOLS = {
+    "tools/ocean_dev.py": ("tools/ocean_dev.py",),
+    "tools/desktop_tray.py": ("-m", "tools.desktop_tray"),
+    "tools/workspace_docs.py": ("-m", "tools.workspace_docs"),
+}
+
+
+@pytest.mark.parametrize("argv", _DOCUMENTED_TOOLS.values())
+def test_pb17_known_tool_help(argv: tuple[str, ...]) -> None:
+    """Exercise only fixed, reviewed entry points. Never execute manifest text."""
+    result = subprocess.run(
+        [sys.executable, "-B", *argv, "--help"],
+        cwd=ROOT, capture_output=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"--help" in result.stdout
+
+
+def _valid_cli_claim(command: str, root_parser: argparse.ArgumentParser) -> bool:
+    """Check declared CLI prefixes without running commands from the manifest."""
+    parts = command.split()
+    if not parts or not all(re.fullmatch(r"[a-zA-Z0-9_./-]+", part) for part in parts):
+        return False
+
+    if parts[0] in ("python", "python3"):
+        parts = parts[1:]
+        if parts[:1] == ["-m"] and len(parts) >= 2:
+            if not re.fullmatch(r"tools\.[a-z_][a-z0-9_]*", parts[1]):
+                return False
+            parts = [parts[1].replace(".", "/") + ".py", *parts[2:]]
+        if not parts:
+            return False
+        if parts[0] != "ocean.py":
+            script = ROOT / parts[0]
+            return (
+                parts[0] in _DOCUMENTED_TOOLS
+                and parts[1:] in ([], ["--help"])
+                and script.is_file()
+                and script.resolve().is_relative_to(ROOT)
+            )
+    elif parts[0] != "ocean":
+        return False
+    if not (ROOT / "ocean.py").is_file():
+        return False
+
+    # taskplan handles the remainder externally. Only its documented list prefix is tracked here.
+    if parts[1:] == ["task", "list"]:
+        return True
+    parser = root_parser
+    for index, word in enumerate(parts[1:], 1):
+        if word.startswith("-"):
+            option = parser._option_string_actions.get(word)
+            if option is None or option.nargs != 0 or (word == "--help" and index != len(parts) - 1):
+                return False
+        else:
+            actions = (action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+            child = next((action.choices[word] for action in actions if word in action.choices), None)
+            if child is None:
+                return False
+            parser = child
+    return True
+
+
 def test_pb17_doku_claims_from_freshness_manifest() -> None:
     """Verify all relative paths, module imports, and CLI entrypoints claimed in doc-freshness-and-claims.v1.json."""
     assert DOC_CLAIMS_PATH.is_file(), "doc-freshness-and-claims.v1.json must exist"
@@ -42,6 +110,9 @@ def test_pb17_doku_claims_from_freshness_manifest() -> None:
     documents = manifest.get("documents", [])
     assert len(documents) >= 5, "Must track at least 5 document sets"
 
+    from ocean import build_parser
+
+    root_parser = build_parser()
     for doc in documents:
         claims = doc.get("verified_claims", {})
 
@@ -63,21 +134,36 @@ def test_pb17_doku_claims_from_freshness_manifest() -> None:
 
         # 3. CLI commands
         for cmd in claims.get("cli_commands", []):
-            # Extract script entrypoint from command string (e.g. 'python ocean.py up' -> 'ocean.py')
-            parts = cmd.split()
-            script = None
-            if len(parts) >= 2 and parts[0] in ("python", "python3"):
-                script = parts[1]
-            elif parts:
-                script = parts[0] + ".py"
+            assert _valid_cli_claim(cmd, root_parser), f"Invalid CLI claim in {doc['document_id']}: {cmd!r}"
 
-            if script and not script.startswith("-"):
-                ROOT / script
-                # If script is a known tool or root entrypoint, assert it exists
-                if (ROOT / script).exists() or (ROOT / "tools" / script).exists():
-                    pass
-                elif parts[0] == "ocean":
-                    assert (ROOT / "ocean.py").is_file()
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "",
+        "python tools/missing_script.py --help",
+        "python -m missing.a --help",
+        "python -m tools.workspace_docs --missing",
+        "python tools/ocean_dev.py --help && ocean status",
+        "python ../ocean.py --help",
+        "undeclared-executable",
+        "ocean missing",
+        "ocean authority gaps",
+        "ocean module installl --help",
+        "ocean up --unknown",
+        "ocean status --place-only",
+        "ocean plan --help extra",
+        "ocean task nonexistent",
+    ],
+)
+def test_pb17_rejects_unverified_cli_claim(command: str, tmp_path: Path, monkeypatch) -> None:
+    manifest = json.loads(DOC_CLAIMS_PATH.read_text(encoding="utf-8"))
+    manifest["documents"][0]["verified_claims"]["cli_commands"] = [command]
+    path = tmp_path / "claims.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setitem(globals(), "DOC_CLAIMS_PATH", path)
+    with pytest.raises(AssertionError, match="CLI claim"):
+        test_pb17_doku_claims_from_freshness_manifest()
 
 
 def test_pb17_doku_claims_markdown_references_in_readme_and_llms() -> None:

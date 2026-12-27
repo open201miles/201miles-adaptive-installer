@@ -356,6 +356,42 @@ def module_base_built(module_wheelhouse, tmp_path_factory):
     return workspace, report, lock, lock_sha, directory
 
 
+def test_server_lock_cannot_provision_the_desktop_tray(wheelhouse, tmp_path, monkeypatch):
+    directory, _hashes, lock, lock_sha = wheelhouse
+    source = pyenv.ModuleSource("ellmos-tray", tmp_path, "e" * 40, "fixture", "bound-provider-v2", ())
+    monkeypatch.setattr(pyenv, "module_sources", lambda workspace: [source])
+    for options in ({}, {"apply": True}, {"verify": True}):
+        with pytest.raises(pyenv.PyenvError, match="Desktop.*keyring.*pillow.*pystray") as raised:
+            pyenv.ensure_env(tmp_path / "ws", lock, lock_sha, wheelhouse=directory, **options)
+        assert raised.value.exit_code == 3
+        assert not (tmp_path / "ws").exists()
+
+
+@pytest.mark.parametrize(("platform", "dependencies"), [
+    ("win32", ["pywin32-ctypes"]),
+    ("darwin", ["pyobjc-core", "pyobjc-framework-quartz", "pyobjc-framework-cocoa"]),
+    ("linux", ["jeepney", "secretstorage", "python-xlib"]),
+])
+def test_desktop_requires_its_platform_lock_only_for_an_installed_tray(platform, dependencies):
+    def lock(**changes):
+        versions = {"keyring": "25.7", "pillow": "13", "pystray": "0.19.5", **dict.fromkeys(dependencies, "1")}
+        return pyenv.Lock("0" * 64, b"", {**versions, **changes}, "3.12")
+
+    module = pyenv.ModuleSource("ellmos-tray", Path(), "e" * 40, "fixture", "bound-provider-v2", ())
+    pyenv._validate_tray_lock(lock(), [module], platform)
+    for dependency in dependencies:
+        wrong = lock()
+        del wrong.requirements[dependency]
+        pyenv._validate_tray_lock(wrong, [], platform)
+        with pytest.raises(pyenv.PyenvError, match=dependency):
+            pyenv._validate_tray_lock(wrong, [module], platform)
+    for name, version in (("keyring", "26"), ("keyring", "24"), ("pystray", "0.18"), ("pillow", "9")):
+        with pytest.raises(pyenv.PyenvError, match=name):
+            pyenv._validate_tray_lock(lock(**{name: version}), [module], platform)
+    with pytest.raises(pyenv.PyenvError, match="Desktop"):
+        pyenv._validate_tray_lock(lock(), [module], "other")
+
+
 def test_lock_hash_mismatch_is_refused_before_anything_is_written(wheelhouse, tmp_path):
     directory, _hashes, lock, _sha = wheelhouse
     with pytest.raises(pyenv.PyenvError, match="SHA-256 der Lock-Datei") as raised:

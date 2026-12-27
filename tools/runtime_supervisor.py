@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import socketserver
 import subprocess
@@ -427,6 +428,57 @@ def _reap_unassigned_child(child: subprocess.Popen[Any]) -> str | None:
     return "; ".join(problems) or None
 
 
+_MILE201_OPTIONS = {
+    "backups": ("BACKUP_DIR",),
+    "roles": ("ROLE_DISPATCH",),
+    "counts": ("COUNTS_DEVICE_ID",),
+    "personal": ("PERSONAL_DEVICE_ID",),
+    "tax": ("TAX_DEVICE_ID", "TAX_PROFILE"),
+    "finance": ("FINANCE_DEVICE_ID", "FINANCE_SNAPSHOT_SHA256"),
+}
+
+
+def mile201_operator_settings(workspace: Path) -> tuple[list[str], dict[str, str]]:
+    """Allow only explicitly selected groups for one resolved workspace.
+
+    Only group names belong in the persisted launch spec. Read their values
+    from the launching operator's environment at validation and at handoff.
+    """
+    scope = os.environ.get("MILE201_OPERATOR_WORKSPACE")
+    selected = os.environ.get("MILE201_OPERATOR_FEATURES")
+    if not scope or not selected or not workspace.is_absolute() or scope != str(workspace):
+        return [], {}
+    groups = sorted(name.strip() for name in selected.split(","))
+    if len(set(groups)) != len(groups) or not set(groups).issubset(_MILE201_OPTIONS):
+        raise ValueError("MILE201_OPERATOR_FEATURES")
+    result = {}
+    for group in groups:
+        for name in _MILE201_OPTIONS[group]:
+            key = "MILE201_" + name
+            value = os.environ.get(key)
+            if not value or value != value.strip() or not value.isprintable():
+                raise ValueError(key)
+            if name.endswith("_DEVICE_ID") and not re.fullmatch("[0-9a-f]{32}", value):
+                raise ValueError(key)
+            if name == "FINANCE_SNAPSHOT_SHA256" and not re.fullmatch("[0-9a-f]{64}", value):
+                raise ValueError(key)
+            if name == "ROLE_DISPATCH" and value not in ("installed", "host"):
+                raise ValueError(key)
+            if name == "BACKUP_DIR" and (
+                not Path(value).is_absolute() or ".." in Path(value).parts or value.startswith(("\\\\", "//"))
+            ):
+                raise ValueError(key)
+            result[key] = value
+    if "backups" in groups and "MILE201_BACKUP_DATABASES" in os.environ:
+        names = os.environ["MILE201_BACKUP_DATABASES"].split(",")
+        if (not 1 <= len(names) <= 16 or len({n.casefold() for n in names}) != len(names)
+                or "mile201.db" not in names
+                or not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}\.db", n) for n in names)):
+            raise ValueError("MILE201_BACKUP_DATABASES")
+        result["MILE201_BACKUP_DATABASES"] = ",".join(names)
+    return groups, result
+
+
 def _child_environment(spec: dict[str, Any]) -> dict[str, str]:
     """Build the runtime environment, optionally without inheriting host secrets."""
     inherit_env = spec.get("inherit_env", True)
@@ -436,6 +488,10 @@ def _child_environment(spec: dict[str, Any]) -> dict[str, str]:
         env = os.environ.copy()
     else:
         env = {key: os.environ[key] for key in CHILD_ENV_PASSTHROUGH if key in os.environ}
+    if not inherit_env and spec.get("runtime_id") == "mile201" and spec.get("operator_features"):
+        groups, options = mile201_operator_settings(Path(spec["cwd"]))
+        if groups == spec["operator_features"]:
+            env.update(options)
     env.pop("OCEAN_RUNTIME_TOKEN", None)
     configured = spec.get("env") or {}
     if not isinstance(configured, dict):

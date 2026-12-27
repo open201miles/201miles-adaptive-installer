@@ -280,6 +280,10 @@ def load_system_manifest(system_path: Path) -> dict[str, Any]:
                 raise ResolveError(
                     f"{system_path} bundle_refs[{index}] has no non-empty {key}"
                 )
+        if "profile" in bundle_ref and (
+            not isinstance(bundle_ref["profile"], str) or not bundle_ref["profile"].strip()
+        ):
+            raise ResolveError(f"{system_path} bundle_refs[{index}] has an invalid profile")
         if bundle_ref["ref"] in seen_refs:
             raise ResolveError(
                 f"{system_path} has duplicate bundle ref {bundle_ref['ref']!r}"
@@ -353,7 +357,9 @@ def verify_bundle(bundle_ref: dict[str, Any], bundles_root: Path) -> tuple[Verif
     ), manifest
 
 
-def expand_components(manifest: dict[str, Any], bundle_ref: str) -> list[ResolvedComponent]:
+def expand_components(
+    manifest: dict[str, Any], bundle_ref: str, *, profile: str | None = None,
+) -> list[ResolvedComponent]:
     """Component entries carry a NESTED ref: {"type": "module", "ref": {"ref":
     "module:x", "version": "..."}, "requirement": "recommended", ...} -- the
     outer `ref` key is a wrapper, the actual "<kind>:<name>" string lives one
@@ -383,7 +389,31 @@ def expand_components(manifest: dict[str, Any], bundle_ref: str) -> list[Resolve
                 ref=identity, kind=kind, from_bundles=[bundle_ref], from_choice=group["id"],
                 requirement="required",  # a chosen default IS the bundle's answer for that role
             ))
-    return out
+    if profile is None and "default_profile" not in manifest:
+        return out
+    selected = manifest.get("default_profile") if profile is None else profile
+    profiles = manifest.get("profiles")
+    if not isinstance(selected, str) or not selected.strip() or not isinstance(profiles, dict):
+        raise ResolveError(f"{bundle_ref}: invalid profile selection")
+    settings = profiles.get(selected)
+    if not isinstance(settings, dict):
+        raise ResolveError(f"{bundle_ref}: unknown profile {selected!r}")
+    # Only omission of optional entries is supported. A profile cannot add
+    # providers, change pins, or remove required choices from a verified bundle.
+    if (set(settings) - {"exclude", "include", "overrides"}
+            or settings.get("include", []) != [] or settings.get("overrides", {}) != {}):
+        raise ResolveError(f"{bundle_ref}: unsupported changes in profile {selected!r}")
+    excluded = settings.get("exclude", [])
+    if not isinstance(excluded, list) or not all(isinstance(item, str) and item.strip() for item in excluded):
+        raise ResolveError(f"{bundle_ref}: invalid exclusions in profile {selected!r}")
+    omitted = set(excluded)
+    if len(omitted) != len(excluded):
+        raise ResolveError(f"{bundle_ref}: duplicate exclusions in profile {selected!r}")
+    for ref in excluded:
+        matches = [item for item in out if item.ref == ref]
+        if len(matches) != 1 or matches[0].requirement != "optional":
+            raise ResolveError(f"{bundle_ref}: {ref!r} is not a unique optional entry")
+    return [item for item in out if item.ref not in omitted]
 
 
 def merge_components(component_lists: list[list[ResolvedComponent]]) -> list[ResolvedComponent]:
@@ -667,12 +697,14 @@ def main(argv: list[str] | None = None) -> int:
     for bundle_ref in refs:
         try:
             result, manifest = verify_bundle(bundle_ref, args.bundles_root)
+            if result.ok and manifest is not None:
+                component_lists.append(expand_components(
+                    manifest, bundle_ref["ref"], profile=bundle_ref.get("profile"),
+                ))
         except ResolveError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 3
         verifications.append(result)
-        if result.ok and manifest is not None:
-            component_lists.append(expand_components(manifest, bundle_ref["ref"]))
 
     if not all(v.ok for v in verifications):
         report = build_report(

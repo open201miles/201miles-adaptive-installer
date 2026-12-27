@@ -2,7 +2,7 @@
 
 - **Hauptbefehle:** `20`
 - **Unterbefehle:** `19`
-- **Manifest-SHA256:** `aaec34b5e8e42bf8bdc243dbd377c227fc25cbbec0ba8fe66e7483238e7ad5ae`
+- **Manifest-SHA256:** `2fff4fd51bebfba56c49464894adb8ec124bbb37fc0fe8f9351555970bff49df`
 
 | Befehl | Aufruf | Beschreibung | Optionen |
 |---|---|---|---|
@@ -23,7 +23,7 @@
 | `status` | `ocean status` | Installations- und Laufzeitstatus live prüfen | `--workspace`, `--json` |
 | `task` | `ocean task` | Einheitliches Task-Lifecycle-Werkzeug über den Taskkern taskplan (list\|take\|renew\|submit\|return\|block\|reclaim) | — |
 | `tasks` | `ocean tasks` | Tasks über die Runtime-API verwalten und zuweisen | — |
-| `up` | `ocean up` | mile201 in einer lokalen Sandbox installieren und starten | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--host`, `--port`, `--apply`, `--policy-registry`, `--lock-cache`, `--health-timeout` |
+| `up` | `ocean up` | mile201 in einer lokalen Sandbox installieren und starten | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--host`, `--port`, `--apply`, `--place-only`, `--policy-registry`, `--lock-cache`, `--health-timeout` |
 | `update` | `ocean update` | vorhandene mile201-Installation auf ein anderes Rezept aktualisieren (Standard: nur anzeigen) | `--bundles-root`, `--system-manifest`, `--modules-catalog`, `--skills-registry`, `--component-bindings`, `--source-pins`, `--workspace`, `--gui-archive`, `--gui-source-commit`, `--gui-archive-sha256`, `--json`, `--lock`, `--lock-sha256`, `--python`, `--wheelhouse`, `--health-timeout`, `--apply` |
 | `user` | `ocean user` | Benutzer der aktiven mile201-Laufzeit verwalten | — |
 

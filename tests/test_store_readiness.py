@@ -3,6 +3,8 @@
 import json
 import re
 
+import pytest
+
 from tools.store_readiness import (
     DEFAULT_APPX_MANIFEST_PATH,
     DEFAULT_STORE_LISTING_PATH,
@@ -14,8 +16,9 @@ from tools.store_readiness import (
 
 def _valid_msix(**overrides):
     base = {
-        "identity_name": "OPEN201.UpdateFixture",
-        "publisher": "CN=UpdateFixture",
+        "identity_name": "Sample.MileDesktop",
+        "publisher": "CN=Sample",
+        "publisher_display_name": "Sample",
         "version": "1.0.0.0",
         "processor_architecture": "x64",
         "executable": "open-ocean-desktop.exe",
@@ -66,7 +69,8 @@ def test_checked_in_store_files_name_exactly_what_is_still_missing():
         listing,
         wack_passed=True,
     )
-    assert res["msix_ready"] is True
+    assert res["msix_ready"] is False
+    assert res["identity_valid"] is False
     assert res["missing_listing_fields"] == [
         "privacy_policy_url", "support_contact_url", "age_rating_questionnaire_completed",
         "partner_center_identity_confirmed", "screenshots"]
@@ -104,3 +108,39 @@ def test_windows_store_readiness_detects_missing_fields_and_unverified_wack():
     assert res["privacy_policy_https"] is False
     assert res["package_ready_for_review"] is False
     assert res["submission_requires_user_approval"] is True
+
+
+@pytest.mark.parametrize("changes", [
+    {"identity_name": "PartnerCenter.Placeholder"}, {"identity_name": "OPEN201.UpdateFixture"},
+    {"identity_name": ""}, {"publisher": "CN=PartnerCenterPlaceholder"}, {"publisher": "CN= "},
+    {"publisher": "CN=OPEN201 Update Fixture"}, {"publisher_display_name": "PartnerCenterPlaceholder"},
+    {"publisher_display_name": None},
+])
+def test_unassigned_identity_blocks_even_with_complete_listing(changes):
+    report = evaluate_windows_store_readiness(_valid_msix(**changes), _valid_listing(), wack_passed=True)
+    assert not report["msix_ready"] and not report["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("field", ["privacy_policy_url", "support_contact_url"])
+@pytest.mark.parametrize("invalid", [
+    None, "", "http://example.org", "https://", "https:///empty", "https://user@example.org",
+    "https://example.org:bad", "https://bad host.example", "https://example.org\\@another.org",
+])
+def test_both_links_require_well_formed_https(field, invalid):
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(**{field: invalid}), wack_passed=True)
+    assert not report["listing_ready"] and not report["package_ready_for_review"]
+
+
+def test_template_cannot_pass_by_confirming_the_listing_and_wack():
+    manifest, _ = load_default_store_bundle()
+    assert manifest["publisher_display_name"] == "PartnerCenterPlaceholder"
+    assert not evaluate_windows_store_readiness(manifest, _valid_listing(), wack_passed=True)["package_ready_for_review"]
+    for field in ("identity_name", "publisher", "publisher_display_name"):
+        actual = _valid_msix()
+        del actual[field]
+        result = evaluate_windows_store_readiness(actual, _valid_listing(), wack_passed=True)
+        assert field in result["missing_msix_fields"] and not result["package_ready_for_review"]
+    for flag in (None, False, "true"):
+        listing = _valid_listing(partner_center_identity_confirmed=flag)
+        assert not evaluate_windows_store_readiness(_valid_msix(), listing, wack_passed=True)["package_ready_for_review"]
+    assert not evaluate_windows_store_readiness(_valid_msix(), _valid_listing(), wack_passed="false")["package_ready_for_review"]

@@ -196,6 +196,8 @@ Gib für `module list`, `module install` und `module remove` alle sieben Pfade a
 
 Verwende einen sauberen Checkout des in `architecture/marker.source-pins.v1.json` genannten Rezept-Repositorys am angegebenen Commit und die dort festgelegte Skills-Registry. Setze `MILE201_MODULE_INSTALLER_CONFIG` im aufrufenden Prozess auf den absoluten Pfad deiner JSON-Datei. Das gilt bei jedem Start und jedem Update, das den Host neu startet. Ein Dienst braucht die Einstellung in seiner eigenen Startumgebung. Die vorige Laufzeitdatei kann den Zugang nicht freischalten. Bei ungültiger Konfiguration startet der Host mit deaktivierten Modulaktionen. Zum Abschalten entfernst du die Einstellung und startest den Host neu.
 
+**Weitere Diensteinstellungen.** Mit dem zusätzlichen JSON-Feld `"workspace": "/absoluter/aufgelöster/arbeitsbereich"` begrenzt du die Modulaktionen auf einen Arbeitsbereich. In jedem anderen Arbeitsbereich bleiben sie dann aus. Bestehende Dateien ohne das Feld gelten wie bisher. Die [Betriebsanleitung](docs/host-options_de.md) erklärt, wie du Sicherungsbelege oder einzelne Gerätefreigaben weitergibst.
+
 Öffne auf einem gekoppelten Gerät „Module“, prüfe den Katalog und die Vorschau und bestätige die Änderung separat. Nach einem Neustart brauchst du eine neue Vorschau. Pflichtmodule der installierten Zusammenstellung bleiben auch mit einem einzelnen Installationsbeleg geschützt. Ändere sie über das Systemupdate.
 
 Einzelne Katalogmodule installierst oder entfernst du mit `ocean module install <katalog-id>` bzw. `ocean module remove <katalog-id>` und denselben geprüften Quellparametern wie bei `plan` und `up`. Beide Befehle zeigen standardmäßig nur eine Vorschau; erst `--apply` schreibt. Entfernen funktioniert nur mit dem passenden Workspace-Receipt und lässt fremde oder veränderte Inhalte stehen. Fehlen Python-Pakete, meldet die CLI-Ausgabe `env_required: true`; `ocean env --apply` startest du separat.
@@ -312,7 +314,7 @@ Das Verhalten von **mile200** und **mile201** wird durch **transparente, einsehb
 
 - **Identität vs. Autorität:** **Identität** entsteht durch Kontobesitz auf dem Gerät und die einmalige Registrierung von Gerät/Kanal (Geheimnisse liegen unsichtbar im lokalen Keyring). **Autorität** fließt vom Nutzer über **Operator-Kanäle** (Konsole, Telegram, System-GUI-Chat) zweckgebunden an beauftragte Subagenten und Hintergrund-Worker.
 - **Natur (Automatische Erosion & Drift) vs. Terraforming (Gewollte Formung):** Erosion und Drift entstehen von selbst durch die reale Systemnutzung (Kontext-Kompaktierung, Sitzungswechsel, Zeitverlauf) — es gibt keinen künstlichen Verfalls-Cronjob, der gültige Entscheidungen entwertet. Wenn wir `DECISIONS.md`, `AKTUELLER-PLAN.md`, `USER.md` oder Code bewusst ändern, ist das **Terraforming**: überholte Einträge werden direkt an der Quelle als `superseded` markiert.
-- **3-Stufen-Tunneling & Inward-First-Kaskade (`open-ocean/tools/escalation_ladder.py`):**
+- **3-Stufen-Tunneling & Inward-First-Kaskade (`tools/escalation_ladder.py`):**
   1. **Stufe 1 — Semantisches Authority-Tunneling (~80 % reversibler Alltag):** Schnelle Ausführung innerhalb eines aktiven Goals/Plans (`authority_ref`, `active_goal_or_plan_id`), verhindert unnötige Rückfragen trotz kontextgesichertem Userwillen (**Fehlerklasse `error_authority_desert` / Autoritätswüste**).
   2. **Stufe 2 — Deterministischer Zitate-Tunnel (~15 % Schwellen-Übergänge, `ellmos-authority-evidence`):** Extrahiert aus NemoFold (`evidence.py`); prüft in `< 1 ms` (`validate_quote_tunnel_evidence`), ob das mitgelieferte `literal_quote` **wortwörtlich** und nicht-`superseded` in der Originalquelle (`DECISIONS.md`, `transcript.jsonl`, `AKTUELLER-PLAN.md`) steht.
   3. **Stufe 3 — Harte Kryptografie- & Lock-Gates (~5 % irreversibel / Hochrisiko):** Durchgesetzt über `lock_status.py` (`LOCK.user.*`), gehashte Sicherheitsfrage (`ellmos-installer`) und Ed25519-`capability-grant.v1`-Zertifikate.
@@ -455,6 +457,14 @@ Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketL
 
 ---
 
+## Hilfe der installierten Module
+
+Im Installer-Verzeichnis prüft `python -m tools.workspace_docs --workspace PFAD` den Stand des lokalen Modulverzeichnisses. Mit `--write` erstellt oder erneuert der Befehl `mile201-modules.generated.md` im Arbeitsbereich. Der Rückgabewert 0 bedeutet, dass die erzeugte Datei mit der Messung übereinstimmt. Bei 2 fehlt sie, weicht ab oder konnte nicht geprüft werden.
+
+Wer beim regulären Aufruf von `ocean start` die Variable `MILE201_DOC_REFRESH=1` setzt, erhält dieselbe Prüfung und Pflege unter der bestehenden Startsperre, auch wenn der Dienst bereits läuft. `--json` meldet das Ergebnis unter `documentation`. Ohne diese Einstellung bleibt das Verhalten unverändert. Eine manuell geänderte Datei bleibt bei `conflict` erhalten. Sichere eigene Notizen getrennt.
+
+Die Tabelle bezieht sich auf den letzten Installationsbeleg. Sie führt System, Bundles, Modulstände und die tatsächlich lesbaren deutschen und englischen README-Dateien auf. Die letzte Spalte prüft die Felder `languages`, `docs.readme` und `docs.doc_de` unabhängig vom Dateibestand. Eine ausgelieferte Oberfläche erscheint als Archiv. Die Prüfung umfasst weder die inhaltliche Richtigkeit einer Übersetzung noch den Betriebszustand der Module. Sie ändert keine Modulquellen und versendet keine Daten.
+
 ## Schnellstart und CLI-Nutzung
 
 Mit Python 3.10 oder neuer kannst du die Befehle aus dem Quellcode prüfen. Die Belegprüfung
@@ -491,7 +501,15 @@ Der Plan nennt auch, wie viele Pflichtkomponenten `up` noch herunterlädt.
 Der Plan kontaktiert keine Git-Server. `planned` bezeichnet einen hinterlegten Pin mit ungeprüfter Erreichbarkeit.
 Beim Anwenden ruft der Installer neue Git-Quellen zunächst in einem temporären Ordner ab. Scheitert ein Pflichtabruf, stoppt er vor Platzierung und Aktivierung. Fehlende optionale Quellen meldet er getrennt (`optional_unavailable` im Transaktionsbericht).
 
-Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply` → `env --apply` → `start`, jeweils mit demselben `--workspace`. Rufe `up` mit den Optionen von `plan` und zusätzlich `--apply` auf; mit `--port` wählst du einen anderen Port als 8810. `up` und `env` laden mehrere Minuten lang herunter, ohne einen Fortschritt anzuzeigen. Auf einem neuen Rechner endet `up --apply` mit Exit-Code 4: Die Module sind eingerichtet, mile201 kann aber noch nicht starten, weil seine Python-Pakete (FastAPI und andere) fehlen. Die Meldung nennt `ocean env` als nächsten Schritt. Lege die Umgebung des Arbeitsordners aus dem Lock des Marker-Rezepts an und starte die Laufzeit:
+Nutze beim Kaltstart die Reihenfolge `plan` → `up --apply --place-only` → `env --apply` → `start`.
+Verwende durchgehend denselben `--workspace`. Ersetze im Planbefehl `plan` durch `up` und füge `--apply --place-only` hinzu.
+Mit `--port` änderst du den Standardport 8810. Der Installer prüft die Platzierung und speichert den Installationsbeleg.
+Der Dienst bleibt aus. Im JSON steht dann `not-started`. Ohne `--place-only` versucht `up --apply` zusätzlich, den Dienst zu starten.
+Fehlende Python-Pakete können zum Exit-Code 4 führen. Prüfe die genaue Meldung, bevor du fortfährst.
+Das Herunterladen kann jeweils mehrere Minuten dauern.
+
+Die folgenden Befehle verwenden das Serverprofil. Für das optionale Tray lies vor der Wahl von Systemdatei und Paketliste
+die [Anleitung zum Desktop-Profil](docs/desktop-tray.md).
 
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
@@ -541,7 +559,7 @@ Der Kommandozeilen-Einstieg von mile201 heißt weiterhin `ocean` (`ocean.py`, `t
 Befehle, Dateinamen und Modul-IDs behalten ihre alten Namen bis zur geplanten Umbenennung der Befehle.
 
 `ocean up` hält die Komponenten-Platzierungen fest, installiert aber keine Python-Pakete. Auf einem frischen Rechner führst du
-zuerst `ocean up --apply` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
+zuerst `ocean up --apply --place-only` aus, legst dann `<workspace>/pyenv` mit `ocean env --apply` an und startest zuletzt mit `ocean start`.
 Der mile201-Host braucht FastAPI, Pydantic und Uvicorn in dem Interpreter, mit dem er startet. `ocean env` baut die Umgebung aus einer
 gehashten Requirements-Datei (`name==version --hash=sha256:<hex>` je Paket, flach für deine Plattform) und weist jeden Lock ab,
 dessen SHA-256 nicht dem übergebenen entspricht. `--apply` baut außerdem Wheels aus aufgelösten Python-Modul-Checkouts mit

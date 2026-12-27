@@ -683,3 +683,124 @@ def test_mile201_bound_preview_does_not_report_unfetched_provider_ready(runtime)
     report["fetch"][0]["detail"]["sha"] = "0" * 40
     with pytest.raises(lifecycle.LifecycleError, match="Fetchplan"):
         lifecycle.lifecycle_plan(report, allow_planned_runtime=True, workspace=workspace)
+
+OPERATOR_INPUTS = {
+    "MILE201_BACKUP_DIR": "backup",
+    "MILE201_BACKUP_DATABASES": "mile201.db,mile201.scheduler.db",
+    "MILE201_ROLE_DISPATCH": "installed",
+    "MILE201_COUNTS_DEVICE_ID": "1" * 32,
+    "MILE201_PERSONAL_DEVICE_ID": "2" * 32,
+    "MILE201_TAX_DEVICE_ID": "3" * 32,
+    "MILE201_TAX_PROFILE": "separate test profile",
+    "MILE201_FINANCE_DEVICE_ID": "4" * 32,
+    "MILE201_FINANCE_SNAPSHOT_SHA256": "5" * 64,
+}
+
+
+def _operator_inputs(runtime, monkeypatch, features):
+    workspace = runtime[0]
+    monkeypatch.setattr(lifecycle, "_validate_mile201_dependencies", lambda *_args: None)
+    monkeypatch.setenv("MILE201_OPERATOR_WORKSPACE", str(workspace))
+    monkeypatch.setenv("MILE201_OPERATOR_FEATURES", features)
+    values = {**OPERATOR_INPUTS, "MILE201_BACKUP_DIR": str(workspace.parent / "receipts")}
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    for name in ("AUTH_TOKEN", "DB_PATH", "GUI_CHAT_MODEL", "LOCK_ROOTS", "GUI_DIST"):
+        monkeypatch.setenv(f"MILE201_{name}", "must-not-be-inherited")
+    return values
+
+
+@pytest.mark.parametrize(("features", "forwarded"), [
+    ("backups", {"BACKUP_DIR", "BACKUP_DATABASES"}),
+    ("roles", {"ROLE_DISPATCH"}),
+    ("counts", {"COUNTS_DEVICE_ID"}),
+    ("personal", {"PERSONAL_DEVICE_ID"}),
+    ("tax", {"TAX_DEVICE_ID", "TAX_PROFILE"}),
+    ("finance", {"FINANCE_DEVICE_ID", "FINANCE_SNAPSHOT_SHA256"}),
+    ("backups,roles", {"ROLE_DISPATCH", "BACKUP_DIR", "BACKUP_DATABASES"}),
+])
+def test_operator_settings_are_independent_and_not_serialized(runtime, monkeypatch, features, forwarded):
+    values = _operator_inputs(runtime, monkeypatch, features)
+    spec = build_spec(runtime)
+    assert not any(value in json.dumps(spec) for value in values.values())
+    env = _child_environment(spec)
+    expected = {"MILE201_" + key for key in forwarded}
+    assert {key: env[key] for key in expected} == {key: values[key] for key in expected}
+    assert not ((set(values) - expected) & env.keys())
+    assert not ({"MILE201_OPERATOR_WORKSPACE", "MILE201_OPERATOR_FEATURES"} & env.keys())
+    assert "must-not-be-inherited" not in env.values()
+    for changed in ({"cwd": str(runtime[0].parent)}, {"runtime_id": "bach"}, {"runtime_id": "ellmos-core"}):
+        assert not (_child_environment({**spec, **changed}).keys() & values.keys())
+
+
+@pytest.mark.parametrize("scope", ["other", "relative", "absent", "features missing"])
+def test_operator_settings_do_not_follow_other_workspaces_or_probes(runtime, monkeypatch, scope):
+    values = _operator_inputs(runtime, monkeypatch, "backups,roles,personal,counts,tax,finance")
+    if scope == "features missing":
+        monkeypatch.delenv("MILE201_OPERATOR_FEATURES")
+    elif scope == "absent":
+        monkeypatch.delenv("MILE201_OPERATOR_WORKSPACE")
+    else:
+        monkeypatch.setenv("MILE201_OPERATOR_WORKSPACE", "." if scope == "relative" else str(runtime[0].parent))
+    spec = build_spec(runtime)
+    for target in (spec, {"inherit_env": False, "env": {}}):
+        assert not (_child_environment(target).keys() & values.keys())
+
+
+@pytest.mark.parametrize(("features", "missing"), [
+    ("backups", "MILE201_BACKUP_DIR"),
+    ("finance", "MILE201_FINANCE_SNAPSHOT_SHA256"),
+    ("tax", "MILE201_TAX_PROFILE"),
+    ("roles", "MILE201_ROLE_DISPATCH"),
+    ("roles,roles", None),
+    ("all", None),
+])
+def test_incomplete_operator_settings_fail_before_launch(runtime, monkeypatch, features, missing):
+    _operator_inputs(runtime, monkeypatch, features)
+    if missing:
+        monkeypatch.delenv(missing)
+    with pytest.raises(lifecycle.LifecycleError, match="MILE201_OPERATOR_FEATURES"):
+        build_spec(runtime)
+
+@pytest.mark.parametrize(("feature", "key", "invalid"), [
+    ("roles", "MILE201_ROLE_DISPATCH", "other"),
+    ("personal", "MILE201_PERSONAL_DEVICE_ID", "human name"),
+    ("finance", "MILE201_FINANCE_SNAPSHOT_SHA256", "incomplete"),
+    ("tax", "MILE201_TAX_PROFILE", " trailing "),
+    ("backups", "MILE201_BACKUP_DIR", "../archive"),
+])
+def test_operator_settings_are_checked_without_echoing_values(runtime, monkeypatch, feature, key, invalid):
+    _operator_inputs(runtime, monkeypatch, feature)
+    monkeypatch.setenv(key, invalid)
+    with pytest.raises(lifecycle.LifecycleError, match="MILE201_OPERATOR_FEATURES") as exc:
+        build_spec(runtime)
+    assert invalid not in str(exc.value)
+
+
+def test_operator_settings_do_not_authorize_another_launch(runtime, monkeypatch):
+    inputs = _operator_inputs(runtime, monkeypatch, "personal")
+    spec = build_spec(runtime)
+    assert _child_environment(spec)["MILE201_PERSONAL_DEVICE_ID"] == inputs["MILE201_PERSONAL_DEVICE_ID"]
+    monkeypatch.setenv("MILE201_OPERATOR_FEATURES", "finance")
+    assert not (_child_environment(spec).keys() & inputs.keys())
+    assert not (_child_environment({"inherit_env": False, "cwd": str(runtime[0]),
+                                   "runtime_id": "mile201"}).keys() & inputs.keys())
+
+@pytest.mark.parametrize("names", [
+    "other.db", "mile201.db,mile201.db", "mile201.db,../private.db", "mile201.db,other.txt",
+])
+def test_operator_backup_files_must_belong_to_the_workspace(runtime, monkeypatch, names):
+    _operator_inputs(runtime, monkeypatch, "backups")
+    monkeypatch.setenv("MILE201_BACKUP_DATABASES", names)
+    with pytest.raises(lifecycle.LifecycleError, match="MILE201_OPERATOR_FEATURES"):
+        build_spec(runtime)
+
+
+def test_operator_backup_list_is_optional_and_probes_stay_isolated(runtime, monkeypatch):
+    inputs = _operator_inputs(runtime, monkeypatch, "backups")
+    monkeypatch.delenv("MILE201_BACKUP_DATABASES")
+    spec = build_spec(runtime)
+    env = _child_environment(spec)
+    assert env["MILE201_BACKUP_DIR"] == inputs["MILE201_BACKUP_DIR"]
+    assert "MILE201_BACKUP_DATABASES" not in env
+    assert not (_child_environment({"inherit_env": False, "env": spec["env"]}).keys() & inputs.keys())

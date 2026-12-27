@@ -122,6 +122,7 @@ from resolve_bundles import (  # noqa: E402
     resolve_skill,
     verify_bundle,
 )
+from skill_role_receipt import bind_skill_roles  # noqa: E402
 from source_pins import SourcePinError, SourcePinVerification, verify_source_pins  # noqa: E402
 
 DEFAULT_WORKSPACE = Path.home() / "ocean-dev"
@@ -200,7 +201,9 @@ def resolve_and_verify(
         result, manifest = verify_bundle(bundle_ref, args.bundles_root)
         verifications.append(result)
         if result.ok and manifest is not None:
-            component_lists.append(expand_components(manifest, bundle_ref["ref"]))
+            component_lists.append(expand_components(
+                manifest, bundle_ref["ref"], profile=bundle_ref.get("profile"),
+            ))
 
     if not all(v.ok for v in verifications):
         return verifications, [], selection, composition_metadata, component_bindings
@@ -1138,6 +1141,8 @@ def _transaction(argv: list[str] | None, *, emitter, stack: ExitStack) -> int:
     activate_outcomes = [] if placement_failed else activate_skills(
         components, adapter, skills_source_root, apply=args.apply,
     )
+    if args.apply and activate_outcomes:
+        bind_skill_roles(components, activate_outcomes, skills_source_root, skills_dir, args.workspace, source_pin_receipt)
 
     if args.apply:
         try:

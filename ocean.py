@@ -213,7 +213,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OCEAN_PORT,
         help=f"dedizierter mile201-Port (Standard: {DEFAULT_OCEAN_PORT}; getrennt von ellmos-core/TerminPilot)",
     )
-    up.add_argument("--apply", action="store_true", help="Transaktion und Laufzeit wirklich starten")
+    up.add_argument("--apply", action="store_true", help="Installation wirklich ausführen")
+    up.add_argument(
+        "--place-only", action="store_true",
+        help="mit --apply die Module platzieren und prüfen, ohne die Laufzeit zu starten",
+    )
     up.add_argument("--policy-registry", type=Path, help="explizite lokale Registry für den lesenden Moduladapter")
     up.add_argument(
         "--lock-cache", type=Path,
@@ -757,12 +761,18 @@ def main(argv: list[str] | None = None) -> int:
                 health_timeout=args.health_timeout,
                 gui_archive=args.gui_archive, gui_source_commit=args.gui_source_commit,
                 gui_archive_sha256=args.gui_archive_sha256, policy_registry=args.policy_registry,
-                lock_cache=args.lock_cache,
+                lock_cache=args.lock_cache, place_only=args.place_only,
             )
         except LifecycleError as exc:
             print(str(exc), file=sys.stderr)
             return exc.exit_code
-        _print_started(report, args)
+        if args.place_only and not args.json:
+            print("Module platziert und geprüft. Laufzeit noch nicht gestartet.")
+            if report["runtime"]["id"] == "mile201":
+                print("Richte bei Bedarf die Python-Umgebung mit 'ocean env' ein.")
+            print(f'Start mit ocean start --workspace "{args.workspace}"')
+        else:
+            _print_started(report, args)
         return 0
     if args.command == "update":
         from tools.mile201_update import OptionalModuleLoss, update_from_paths

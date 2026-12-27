@@ -45,7 +45,7 @@ from tools.fetch_place import (
     FetchError, FetchOutcome, checkout_failure_message, existing_checkout_reason, preserves_checkout,
     verify_bound_provider, verify_fetched_workspace_module,
 )
-from tools.runtime_supervisor import _child_environment
+from tools.runtime_supervisor import _child_environment, mile201_operator_settings
 from tools.gui_release import MANIFEST as GUI_DIST_MANIFEST, GuiReleaseError, verify_installed_gui
 from tools.bach_catalog_handoff import (
     STAGE_LEFT_WARNING,
@@ -1790,7 +1790,7 @@ def _saved_chat_settings(workspace: Path) -> dict[str, str] | None:
     return _chat_settings(saved.get("base_url"), saved.get("model"))
 
 
-def _module_installer_env() -> dict[str, str]:
+def _module_installer_env(workspace: Path | None = None) -> dict[str, str]:
     """Only an operator-selected, local configuration can enable module actions."""
     from tools.source_pins import MARKER_SOURCE_PINS, verify_source_pins
 
@@ -1804,6 +1804,10 @@ def _module_installer_env() -> dict[str, str]:
             raise ValueError
         path = path.resolve(strict=True)
         config = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(config, dict) and "workspace" in config and (
+            workspace is None or config["workspace"] != str(workspace)
+        ):
+            return {}
         installer = Path(config["installer"])
         bundles = Path(config["bundles_root"])
         registry = Path(config["skills_registry"])
@@ -1867,7 +1871,16 @@ def _mile201_runtime_spec(
         source_root, workspace_root, provider.id, host, port, gui_args,
         executable=_host_python(workspace_root), components=components,
     )
-    launch["env"].update(_module_installer_env())
+    launch["env"].update(_module_installer_env(workspace_root))
+    try:
+        groups, _ = mile201_operator_settings(workspace_root)
+    except ValueError as exc:
+        raise LifecycleError(
+            "MILE201_OPERATOR_FEATURES ist unvollständig oder ungültig. Prüfe die ausgewählten Einstellungen.",
+            exit_code=3,
+        ) from exc
+    if groups:
+        launch["operator_features"] = groups
     return launch
 
 
@@ -2502,6 +2515,7 @@ def up_from_paths(
     policy_registry: Path | None = None,
     lock_cache: Path | None = None,
     desktop_package_identity: dict[str, str] | None = None,
+    place_only: bool = False,
 ) -> dict[str, Any]:
     lock_cache = _validated_host_lock_cache(lock_cache)
     if lock_cache is not None and gui_archive is None:
@@ -2578,6 +2592,16 @@ def up_from_paths(
             except CatalogHandoffError as exc:
                 raise LifecycleError(f"Der ausgewählte Modulkatalog ist nicht sicher übergebbar: {exc}") from exc
             _publish_bach_module_catalog(workspace, public_catalog)
+        if place_only:
+            # At this point the same source, catalog and completeness checks as
+            # for a launch have run. The workspace is ready for 'ocean env'.
+            return {
+                "schema": "ellmos.open-ocean-lifecycle-placement.v1",
+                "composition": plan["composition"],
+                "readiness": plan["readiness"],
+                "runtime": {"id": provider.id, "status": "not-started"},
+                "workspace": str(workspace),
+            }
         runtime_state = _start_runtime_locked(
             provider,
             transaction["components"],
@@ -2616,6 +2640,18 @@ def finish_interrupted_update(workspace: Path) -> None:
         raise LifecycleError(f"Ein unterbrochenes Update ließ sich nicht bereinigen: {exc}") from exc
 
 
+def _refresh_documentation(workspace: Path) -> dict[str, Any]:
+    """Opt in on a regular start. Never abort a healthy runtime for a documentation error."""
+    if os.environ.get("MILE201_DOC_REFRESH") != "1":
+        return {}
+    try:
+        from tools.workspace_docs import refresh
+
+        return {"documentation": refresh(workspace, write=True)}
+    except (ImportError, OSError, ValueError, RuntimeError):
+        return {"documentation": {"state": "unavailable"}}
+
+
 def start_installed_runtime(
     workspace: Path,
     *,
@@ -2632,10 +2668,12 @@ def start_installed_runtime(
         raise LifecycleError(f"Die mile201-Sandbox fehlt: {workspace}", exit_code=3)
     finish_interrupted_update(workspace)
     with _checked_start_lock(workspace):
-        return _start_installed_runtime_locked(
+        result = _start_installed_runtime_locked(
             workspace, host=host, port=port, health_timeout=health_timeout,
             chat_model=chat_model, chat_base_url=chat_base_url, startup_log=startup_log,
         )
+        docs = _refresh_documentation(workspace)
+        return {**result, **docs} if docs else result
 
 
 def _start_installed_runtime_locked(

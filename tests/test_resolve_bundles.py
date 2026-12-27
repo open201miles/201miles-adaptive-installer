@@ -255,6 +255,42 @@ class VerifyBundleTests(unittest.TestCase):
         self.assertIsNone(manifest)
 
 
+class DesktopProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.bundle = _bundle("fixture", [
+            _component("module", "host", "required"),
+            _component("module", "notes", "optional"),
+            _component("module", "tray", "optional"),
+        ])
+        self.bundle["default_profile"] = "server"
+        self.bundle["profiles"] = {
+            "server": {"include": [], "exclude": ["module:tray"], "overrides": {}},
+            "desktop": {"include": [], "exclude": [], "overrides": {}},
+        }
+        self.bundle["content_hash"] = canonical_hash(self.bundle)
+
+    def test_implicit_profile_omits_only_the_declared_optional_component(self):
+        before = canonical_hash(self.bundle)
+        self.assertEqual([item.ref for item in expand_components(self.bundle, "fixture")], ["module:host", "module:notes"])
+        selected = expand_components(self.bundle, "fixture", profile="desktop")
+        self.assertEqual([item.ref for item in selected], ["module:host", "module:notes", "module:tray"])
+        self.assertEqual(selected[-1].requirement, "optional")
+        self.assertEqual(before, canonical_hash(self.bundle))
+
+    def test_invalid_profiles_cannot_drop_requirements_or_guess_a_selection(self):
+        for profile in ("unknown", "", ["desktop"], True):
+            with self.subTest(profile=profile), self.assertRaises(ResolveError):
+                expand_components(self.bundle, "fixture", profile=profile)
+        for settings in (
+            {"exclude": ["module:host"]}, {"exclude": ["module:unknown"]},
+            {"exclude": ["module:tray"] * 2}, {"exclude": ["module:tray", None]},
+            {"exclude": "module:tray"}, {"include": ["module:tray"]}, {"overrides": {"a": 2}},
+        ):
+            with self.subTest(settings=settings), self.assertRaises(ResolveError):
+                self.bundle["profiles"]["server"] = settings
+                expand_components(self.bundle, "fixture")
+
+
 class ExpandComponentsTests(unittest.TestCase):
     def test_unwraps_the_nested_ref_and_captures_requirement(self):
         manifest = _bundle("b1", [_component("module", "foo", requirement="required")])
@@ -527,6 +563,29 @@ class MainIntegrationTests(unittest.TestCase):
             "bundle_refs": bundle_refs,
         }), encoding="utf-8")
         return path
+
+    def test_system_profile_selects_only_the_declared_optional_module(self):
+        manifest = _bundle("b1", [_component("module", "present", "optional")])
+        manifest.update(default_profile="server", profiles={
+            "server": {"exclude": ["module:present"]}, "desktop": {"exclude": []},
+        })
+        manifest["content_hash"] = canonical_hash(manifest)
+        self._place_bundle("b1", manifest)
+        for profile, total in (("server", 0), ("desktop", 1), ("typo", None), (None, None), (" ", None)):
+            with self.subTest(profile=profile):
+                ref = {"ref": "b1", "content_hash": manifest["content_hash"], "profile": profile}
+                system = self._write_system_manifest([ref])
+                report = self.root / f"{profile}-out.json"
+                code = main([
+                    "--bundles-root", str(self.bundles_root), "--modules-catalog", str(self.catalog_path),
+                    "--system-manifest", str(system), "--report", str(report), "--json",
+                ])
+                if total is None:
+                    self.assertEqual(code, 3)
+                    self.assertFalse(report.exists())
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertEqual(json.loads(report.read_text(encoding="utf-8"))["components"]["total"], total)
 
     def test_system_manifest_defaults_to_all_refs_and_records_composition(self):
         manifest = _bundle("b1", [])

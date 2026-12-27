@@ -346,6 +346,34 @@ def _python_marker_environment(python: Path) -> dict[str, str]:
         raise PyenvError("Die Marker-Umgebung des Ziel-Python ist nicht lesbar.") from exc
 
 
+def _validate_tray_lock(lock: Lock, modules: list[ModuleSource], platform: str) -> None:
+    """Reject the server lock before a desktop install downloads wheels or replaces an environment."""
+    if not any(item.catalog_id == "ellmos-tray" for item in modules):
+        return
+    try:
+        from pip._vendor.packaging.requirements import Requirement
+    except ImportError as exc:
+        raise PyenvError("pip kann die Desktop-Anforderungen nicht lesen.") from exc
+    backends = {
+        "win32": ("pywin32-ctypes",),
+        "darwin": ("pyobjc-core", "pyobjc-framework-cocoa", "pyobjc-framework-quartz"),
+        "linux": ("jeepney", "secretstorage", "python-xlib"),
+    }
+    if platform not in backends:
+        raise PyenvError(f"Kein Desktop-Profil für {platform}.", exit_code=3)
+    missing = []
+    for spec in ("keyring>=25,<26", "pillow>=10", "pystray>=0.19.5", *backends[platform]):
+        requirement = Requirement(spec)
+        version = lock.requirements.get(_normalize(requirement.name))
+        if version is None or not requirement.specifier.contains(version):
+            missing.append(spec)
+    if missing:
+        raise PyenvError(
+            f"Der Desktop-Lock für {platform} fehlt oder ist unvollständig. Benötigt werden "
+            + ", ".join(missing) + ".", exit_code=3,
+        )
+
+
 def _missing_build_requirements(
     lock: Lock, modules: list[ModuleSource], python: Path,
 ) -> list[str]:
@@ -1141,6 +1169,7 @@ def ensure_env(
     restored = _restore_interrupted_rebuild(workspace, env_dir, apply)
     receipt = _read_receipt(env_dir)
     modules = module_sources(workspace)
+    _validate_tray_lock(lock, modules, sys.platform)
     rebuild_stale_modules = bool(
         receipt is not None and not verify and not _module_receipt_matches_sources(modules, receipt.get("modules"))
     )

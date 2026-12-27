@@ -360,6 +360,41 @@ class OceanDevIntegrationTests(unittest.TestCase):
             args.append("--apply")
         return args
 
+    def test_dry_run_uses_requested_profile_without_enabling_desktop_by_default(self):
+        path = self.bundles_root / "manifests" / "bundles" / "b1" / "bundle.v1.json"
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest["components"][0]["requirement"] = "optional"
+        manifest.update(default_profile="server", profiles={
+            "server": {"exclude": ["module:present-module"]}, "desktop": {"exclude": []},
+        })
+        manifest["content_hash"] = canonical_hash(manifest)
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        system_path = self.root / "system.v1.json"
+        for profile, expected in ((None, []), ("desktop", ["module:present-module"]), ("typo", None)):
+            with self.subTest(profile=profile):
+                ref = {"ref": "b1", "content_hash": manifest["content_hash"]}
+                if profile is not None:
+                    ref["profile"] = profile
+                system_path.write_text(json.dumps({
+                    "schema": "ellmos.system.v1", "id": "test-profile",
+                    "authority": {"runtime_authority": False}, "bundle_refs": [ref],
+                }), encoding="utf-8")
+                report_path = self.root / f"{profile}-out.json"
+                code = main([
+                    "--bundles-root", str(self.bundles_root), "--system-manifest", str(system_path),
+                    "--modules-catalog", str(self.catalog_path), "--skills-registry", str(self.registry_path),
+                    "--workspace", str(self.workspace), "--json", "--report", str(report_path),
+                ])
+                if expected is None:
+                    self.assertNotEqual(code, 0)
+                    self.assertFalse(report_path.exists())
+                else:
+                    self.assertEqual(code, 0)
+                    report = json.loads(report_path.read_text(encoding="utf-8"))
+                    self.assertEqual([o["ref"] for o in report["fetch"]], expected)
+                    self.assertEqual([o["ref"] for o in report["activate"]], ["skill:decide"])
+                self.assertFalse(self.workspace.exists())
+
     def test_system_manifest_drives_the_complete_dry_run(self):
         system_path = self.root / "system.v1.json"
         skeleton = json.loads(self.skeleton.read_text(encoding="utf-8"))
