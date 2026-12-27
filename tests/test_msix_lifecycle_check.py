@@ -382,3 +382,28 @@ def test_probe_admits_only_current_package_and_owned_database(tmp_path, monkeypa
     with expected:
         check._probe_fixture(package, package.path, root, owned, evidence, ("key", "value"), seed=True)
     assert bool(calls) is (change == "none")
+
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    (subprocess.TimeoutExpired("private", 30), "Zeitüberschreitung"),
+    (FileNotFoundError(2, "private"), "errno=2"),
+    (PermissionError(13, "private"), "errno=13"),
+    (subprocess.SubprocessError("private"), "SubprocessError"),
+    (subprocess.CompletedProcess([], 3, stdout=b"private"), "Exit 3"),
+    (subprocess.CompletedProcess([], 0, stdout=b"private"), "Rückmeldung"),
+])
+def test_record_failure_categories_do_not_print_fixture_data(monkeypatch, tmp_path, failure, reason):
+    db = tmp_path / "private.db"
+    db.touch()
+
+    def fail(*args, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(check.subprocess, "run", fail)
+    with pytest.raises(check.CycleError, match=reason) as exc:
+        check._check_record(Path(sys.executable), tmp_path / "private.zip", db,
+                            ("private-key", "private-value"), seed=True)
+    assert "private" not in check._message(exc.value)
+    assert str(tmp_path) not in check._message(exc.value)

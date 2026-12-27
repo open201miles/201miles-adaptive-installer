@@ -350,10 +350,17 @@ def _check_record(python: Path, archive: Path, database: Path, record: tuple[str
             stderr=subprocess.DEVNULL, timeout=30,
             env={key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ},
         )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise CycleError("Die Paketlaufzeit konnte den Prüfdatensatz nicht prüfen.") from error
-    _require(result.returncode == 0 and result.stdout.strip() == b"record-ok" and os.path.samestat(before, database.stat()),
-             "Der Prüfdatensatz konnte nicht bestätigt werden.")
+    except subprocess.TimeoutExpired as error:
+        raise CycleError("Prüfdatensatz nicht bestätigt. Zeitüberschreitung beim Paketprozess.") from error
+    except OSError as error:
+        code = getattr(error, "winerror", None)
+        reason = f"winerror={code}" if isinstance(code, int) else f"errno={error.errno}"
+        raise CycleError(f"Prüfdatensatz nicht bestätigt. Betriebssystemfehler beim Paketprozess ({reason}).") from error
+    except subprocess.SubprocessError as error:
+        raise CycleError("Prüfdatensatz nicht bestätigt. Paketprozess meldet SubprocessError.") from error
+    _require(result.returncode == 0, f"Prüfdatensatz nicht bestätigt. Paketprozess meldet Exit {result.returncode}.")
+    _require(result.stdout.strip() == b"record-ok", "Unbekannte Rückmeldung beim Prüfdatensatz.")
+    _require(os.path.samestat(before, database.stat()), "Datenbank während der Prüfung des Prüfdatensatzes ersetzt.")
 
 
 def _probe_fixture(package: FixturePackage, staged: Path, root: Path, owned: dict, evidence: dict,
