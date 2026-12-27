@@ -13,6 +13,7 @@ import shutil
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -317,14 +318,23 @@ def _close(shell, evidence: dict | None, timeout: int):
 
 # Run only after an owned fixture has stopped. Use the same public host API and
 # dependencies as the package, without pairing a device or running migrations.
+# The app has already started through Windows, served its own backend and closed.
+# This separate client reads only the installed host's storage API. Importing the
+# web application here would depend on its native packages and its architecture.
 _RECORD_CHECK = """
-import json, sys
+import hashlib, json, sys, types
 from pathlib import Path
-archive, database, action, inode = sys.argv[1:]
-sys.path.insert(0, str(Path(archive) / 'src'))
+archive, database, action, inode, expected = sys.argv[1:]
+source = Path(archive)
+if source.resolve(strict=True) != source or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+    sys.exit(6)
+package = types.ModuleType("mile201")
+package.__path__ = [str(source / "src/mile201")]
+sys.modules["mile201"] = package
 from mile201.db import Mile201DB
-if Path(sys.modules['mile201.db'].__file__) != Path(archive) / 'src/mile201/db.py':
-    sys.exit(4)
+for name, module in tuple(sys.modules.items()):
+    if name.startswith("mile201.") and Path(module.__file__) != source / "src" / (name.replace(".", "/") + ".py"):
+        sys.exit(4)
 target = Path(database)
 if target.resolve(strict=True) != target or target.stat().st_nlink != 1 or target.stat().st_ino != int(inode):
     sys.exit(5)
@@ -340,12 +350,14 @@ print('record-ok')
 """
 
 
-def _check_record(python: Path, archive: Path, database: Path, record: tuple[str, str], *, seed: bool) -> None:
+def _check_record(python: Path, archive: Path, database: Path, record: tuple[str, str], *, seed: bool,
+                  host_sha256: str | None = None) -> None:
     before = database.stat()
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest() if host_sha256 is None else host_sha256
     try:
         result = subprocess.run(
-            [str(python), "-I", "-B", "-c", _RECORD_CHECK, str(archive), str(database), "seed" if seed else "read",
-             str(before.st_ino)],
+            [str(python), "-I", "-S", "-B", "-c", _RECORD_CHECK, str(archive), str(database), "seed" if seed else "read",
+             str(before.st_ino), digest],
             cwd=python.parent, input=json.dumps(record).encode("ascii"), stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=30,
             env={key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP") if key in os.environ},
@@ -391,7 +403,8 @@ def _probe_fixture(package: FixturePackage, staged: Path, root: Path, owned: dic
         _require(python.read_bytes() == signed.read("ocean-runtime/python/python.exe"),
                  "Der Interpreter stimmt nicht mit dem geprüften Paket überein.")
     _require(database.stat().st_ino == evidence["database"], "Die Fixture-Datenbank ist nicht mehr dieselbe.")
-    _check_record(python, host, database, record, seed=seed)
+    _check_record(Path(sys.executable), host, database, record, seed=seed,
+                  host_sha256=json.loads(index)["host_archive_sha256"])
 
 
 def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: Path, timeout: int,
@@ -457,6 +470,7 @@ def apply_cycle(a: FixturePackage, b: FixturePackage, *, target: str, signtool: 
                     if label == "B":
                         data["kept_after_update"] = True
                     report["steps"].append({"generation": label, "version": package.version, "health": "ok",
+                                            "record_probe": "isolated-client-installed-host-api",
                                             "seconds_to_ready": evidence["seconds"],
                                             "database_schema": _schema_version(evidence["workspace"] / DATABASE),
                                             "native_shell_closed": True, "both_runtime_ports_closed": True})
