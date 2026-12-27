@@ -223,27 +223,39 @@ def prepare_pingpong(component: Any, repo: Path, pins: dict) -> tuple[dict, dict
 
 
 def publish_pingpong(component: Any, prepared: tuple[dict, dict[str, bytes]], workspace: Path) -> list[dict]:
+    import tempfile
+
+    if __package__:
+        from .fetch_place import _publish_exclusive
+    else:  # direct transaction CLI
+        from fetch_place import _publish_exclusive
+
     proof, blobs = prepared
     skills = workspace / "skills"
     skills.mkdir(exist_ok=True, parents=True)
     _plain(skills, directory=True)
     dest = skills / "pingpong"
-    dest.mkdir()  # No adoption, even if an existing copy happens to match.
-    for name, blob in blobs.items():
-        with (dest / name).open("xb") as file:
-            file.write(blob)
-    verify_pingpong_tree(dest, _role_hashes(proof, proof["commit"]))
+    # Publish both files together. Never adopt or overwrite a racing destination.
+    with tempfile.TemporaryDirectory(prefix=".pingpong-", dir=skills) as stage:
+        candidate = Path(stage) / "pingpong"
+        candidate.mkdir()
+        for name in FILES:
+            with (candidate / name).open("xb") as file:
+                file.write(blobs[name])
+        verify_pingpong_tree(candidate, _role_hashes(proof, proof["commit"]))
+        _publish_exclusive(candidate, dest)
     component.detail["role_binding"] = proof
     return [{"ref": PING, "skill_name": "pingpong", "action": "activated", "detail": {"dest": str(dest)}}]
 
 
 def pingpong_revision(tx: dict, workspace: Path | None = None) -> str | None:
     """Verify ownership before a managed swap. An unrelated directory is never a receipt."""
-    skills = [c for c in tx["components"] if c.get("kind") == "skill" or c.get("ref") == PING]
-    selected = (tx.get("composition") or {}).get("skill_profile") == PROFILE
-    if not skills and not selected:
-        return None
     try:
+        skills = [c for c in tx["components"] if c.get("kind") == "skill" or c.get("ref") == PING]
+        selected = (tx.get("composition") or {}).get("skill_profile") == PROFILE
+        actions = [a for a in tx.get("activate", []) if a.get("ref") == PING or a.get("skill_name") == "pingpong"]
+        if not skills and not selected and not actions:
+            return None
         item, = skills
         detail = item["detail"]
         _check(selected and item["kind"] == "skill" and item["ref"] == PING and item["requirement"] == "optional"
@@ -252,10 +264,14 @@ def pingpong_revision(tx: dict, workspace: Path | None = None) -> str | None:
                and detail["category"] == "infrastructure" and detail["path"] == ROOT + FILES[0]
                and "role_binding_status" not in detail and tx["verify"]["all_ok"] is True)
         revision = _registry_revision(tx["source_pins"])
-        if workspace is not None:
-            actions = [a["action"] for a in tx["activate"] if a.get("ref") == PING]
+        if workspace is not None or tx.get("apply") is True:
+            action, = actions
+            skills_dir = Path(tx["skills_dir"]) if workspace is None else workspace / "skills"
             _check(tx["schema"] == "ellmos.open-ocean-up-report.v1" and tx["apply"] is True
-                   and actions == ["activated"] and tx["skills_dir"] == str(workspace / "skills"))
+                   and tx["skills_dir"] == str(skills_dir) and action["ref"] == PING
+                   and action["action"] == "activated" and action["skill_name"] == "pingpong"
+                   and action["detail"] == {"dest": str(skills_dir / "pingpong")})
+        if workspace is not None:
             verify_pingpong_tree(workspace / "skills" / "pingpong", _role_hashes(detail["role_binding"], revision))
         return revision
     except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:

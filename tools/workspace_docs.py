@@ -90,11 +90,16 @@ def _docs(workspace: Path, placement: str, provider: str) -> tuple[str, str, str
 
 def _template(workspace: Path, summary: dict, tx: dict) -> list[str]:
     """Accept the old three-field summary only with a complete, verified role receipt."""
-    from tools.skill_role_receipt import PROFILE, pingpong_revision
+    from tools.skill_role_receipt import PING, PROFILE, pingpong_revision
 
     composition = _object(tx.get("composition"))
     if "skill_profile" not in composition and "skill_profile" not in summary:
-        if composition != summary:
+        # Other skills are outside this guide. A PingPong trace without its
+        # profile, however, cannot establish that the template was removed.
+        components = _entries(tx.get("components"))
+        actions = _entries(tx.get("activate", []))
+        if (composition != summary or any(_object(c).get("ref") == PING for c in components)
+                or any(_object(a).get("ref") == PING or a.get("skill_name") == "pingpong" for a in actions)):
             raise ValueError("Inconsistent installation plan")
         return []
     # Early installations recorded the profile in the transaction only.

@@ -224,7 +224,10 @@ def _skill_download(monkeypatch, revision="a", *, selected=True):
             }
             tx["composition"]["skill_profile"] = "roles-pingpong"
             tx.update(schema="ellmos.open-ocean-up-report.v1", apply=True, verify={"all_ok": True},
-                      skills_dir=str(ws / "skills"), activate=[{"ref": "skill:pingpong", "action": "activated"}],
+                      skills_dir=str(ws / "skills"), activate=[{
+                          "ref": "skill:pingpong", "action": "activated", "skill_name": "pingpong",
+                          "detail": {"dest": str(dest)},
+                      }],
                       source_pins={"status": "verified", "skills_registry": {
                           "uri": f"repo://open201miles/skills@{commit}/registry/components.json", "sha256": "0" * 64}})
             tx["components"].append({
