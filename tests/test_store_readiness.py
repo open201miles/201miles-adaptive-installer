@@ -60,6 +60,18 @@ def test_windows_store_readiness_complete_and_user_gated():
     assert res["auto_submit_allowed"] is False
 
 
+def test_store_draft_explains_manual_handoffs_and_actual_menu_labels():
+    _, listing = load_default_store_bundle()
+    notes = "\n".join(listing["certification_notes"])
+    german = " ".join(listing["listings"]["de-DE"]["description"])
+    for label in ("Gerät mit Einmalcode verbinden", "Lokales Chatmodell", "Modell übernehmen"):
+        assert label in notes
+    assert "All data stays" not in notes
+    assert "cloud" in notes.lower()
+    assert "Antwort melden" in german and "kopier" in german.lower()
+    assert "E-Mail" in german and "Cloud" in german
+
+
 def test_checked_in_store_files_name_exactly_what_is_still_missing():
     assert DEFAULT_APPX_MANIFEST_PATH.is_file()
     assert DEFAULT_STORE_LISTING_PATH.is_file()

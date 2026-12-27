@@ -26,9 +26,10 @@ def extract_manifest_docs(manifest: Dict[str, Any]) -> Dict[str, Any]:
             langs = list(dict.fromkeys(v.strip() for v in values if isinstance(v, str) and v.strip()))
             if langs:
                 break
+    version = manifest.get("version")
     return {
         "id": str(manifest.get("id") or manifest.get("name") or "unknown"),
-        "version": str(manifest.get("version") or "0.0.0"),
+        "version": version.strip() if isinstance(version, str) and version.strip() else "—",
         "entry": entry,
         "languages": langs,
         "surfaces": list(manifest.get("surfaces") or []),

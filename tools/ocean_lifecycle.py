@@ -418,6 +418,7 @@ def lifecycle_plan(
             "id": composition.get("id"),
             "mode": composition.get("mode"),
             "schema": composition.get("schema"),
+            **({"skill_profile": composition["skill_profile"]} if "skill_profile" in composition else {}),
         },
         "runtime": runtime,
         "readiness": {

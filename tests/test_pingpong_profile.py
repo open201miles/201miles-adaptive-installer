@@ -130,3 +130,53 @@ def test_registry_without_checkout_never_installs_a_role(tmp_path):
     with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
         lifecycle.run_transaction(**{**options, "skills_registry": registry}, apply=True)
     assert not options["workspace"].exists()
+
+
+def _installed_role_plan(tmp_path):
+    options = _recipe(tmp_path)
+    ws = options["workspace"]
+    tx = lifecycle.run_transaction(**options, apply=True, update_guard=tmp_path / ".checkout-pending")
+    tx["components"].append({
+        "kind": "module", "ref": "module:demo", "status": "resolved", "requirement": "required",
+        "detail": {"catalog_id": "demo", "local_path": str(ws / "modules" / "demo"),
+                   "package": "demo", "provides": ["runtime.host"], "entrypoints": {"service": "demo serve"}},
+    })
+    return ws, lifecycle.lifecycle_plan(tx)
+
+
+def test_lifecycle_identifies_the_selected_template_profile(tmp_path):
+    _, plan = _installed_role_plan(tmp_path)
+    assert plan["composition"] == plan["transaction"]["composition"]
+    assert plan["composition"]["skill_profile"] == PROFILE
+
+
+@pytest.mark.parametrize("old_summary", [True, False])
+def test_document_actual_role_install_and_preserve_managed_file_on_mismatch(tmp_path, old_summary):
+    from tools import workspace_docs as docs
+
+    ws, plan = _installed_role_plan(tmp_path)
+    if old_summary:
+        plan["composition"].pop("skill_profile", None)
+    receipt = {"schema": "ellmos.open-ocean-install-state.v1", "plan": plan}
+    path = ws / "ocean.install.json"
+    _write_json(path, receipt)
+    result = docs.refresh(ws, write=True)
+    assert (result["state"], result["modules"], result["skill_templates"]) == ("created", 1, 1)
+    target = ws / docs.DOCUMENT
+    guide = target.read_text(encoding="utf-8")
+    assert "skill:pingpong:pingpong" in guide and "Read the instructions" not in guide
+    assert str(tmp_path) not in guide and "tool.py" not in guide
+    assert all(f"(skills/pingpong/{name})" in guide for name in FILES)
+    assert docs.refresh(ws, write=True)["state"] == "current"
+    for field, value in (("id", "other"), ("skill_profile", "unknown"), ("extra", True)):
+        previous = plan["transaction"]["composition"].copy()
+        plan["transaction"]["composition"][field] = value
+        _write_json(path, receipt)
+        with pytest.raises(ValueError):
+            docs.refresh(ws, write=True)
+        plan["transaction"]["composition"] = previous
+    _write_json(path, receipt)
+    (ws / "skills/pingpong/SKILL.en.md").write_bytes(b"edited")
+    with pytest.raises(ValueError):
+        docs.refresh(ws, write=True)
+    assert target.read_text(encoding="utf-8") == guide

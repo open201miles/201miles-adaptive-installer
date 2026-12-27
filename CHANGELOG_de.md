@@ -1,6 +1,12 @@
 # Änderungsprotokoll
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-27
+
+- Die veröffentlichte Oberfläche 0.2.49 zeigt Agenten, Verlauf, Module und Kalender des aktualisierten mile201-Hosts. Kennungen unterscheiden Agenten mit demselben Namen. Bearbeitete Zeitpläne behalten ihren Pausenstatus. Die Profile Server, Desktop, Rollen und Vollständig lassen die zusätzliche PingPong-Vorlage aus.
+- Ein eigenes Profil installiert die beiden geprüften Rollendokumente. Prüfe die Vorschau und bestätige beim Update das Hinzufügen, Wechseln oder Entfernen der Vorlage. Das lokale Verzeichnis führt die geprüfte Vorlage getrennt von den Modulen auf.
+- Die Prüfung der Abhängigkeiten verwendet den Zielinterpreter. Die MSIX-Vorprüfung und der Paketbau wählen dieselben Servermodule aus.
+
+## Frühere Änderungen vom 19. Dezember 2026
 
 - Die Quellen-Pins und beide READMEs nennen jetzt den Rezept-Commit `8beb77a` und die gemeinsame Oberfläche 0.2.47. Das Rezept hebt den mile201-Host auf `3b27bd94` an und bringt die kombinierte Verlaufsseite, Texte in zehn Sprachen für Kalender und Verlauf, angeglichene Menübezeichnungen, das real konfigurierte Chat-Modell auf den Tray-Routen sowie lesende `/maintenance`-Statusrouten mit. `ocean update` bringt einen bestehenden Arbeitsbereich dorthin.
 

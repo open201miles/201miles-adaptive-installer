@@ -476,12 +476,12 @@ Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner d
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 8beb77a59e79201da4fba26c7a6d885d8b362428
+git -C ../bundles checkout 2de670d3e79f63b298ee70b1dfadef2e287f25d0
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Lade das [GUI-Archiv v0.2.47](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.47/ellmos-system-gui-0.2.47-796a1a06a106.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
+Lade das [GUI-Archiv v0.2.49](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.49/ellmos-system-gui-0.2.49-201e5b2d9a32.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -490,9 +490,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.47-796a1a06a106.zip \
-  --gui-source-commit 796a1a06a106ec4218c921bdaa25b775f95d5e31 \
-  --gui-archive-sha256 ac416434175c51e3b2b67b1e074e13379f037393346379d2751027a8f434cf46 \
+  --gui-archive ../ellmos-system-gui-0.2.49-201e5b2d9a32.zip \
+  --gui-source-commit 201e5b2d9a32abeee1ad7cee2b5bdc59ffe6bd05 \
+  --gui-archive-sha256 0693a4ee052e176907e9de9ceafeb118fc8195eb74ea209384674eef8fea22d5 \
   --workspace ../mile201-workspace
 ```
 
@@ -511,9 +511,22 @@ Das Herunterladen kann jeweils mehrere Minuten dauern.
 Die folgenden Befehle verwenden das Serverprofil. Für das optionale Tray lies vor der Wahl von Systemdatei und Paketliste
 die [Anleitung zum Desktop-Profil](docs/desktop-tray.md).
 
+**Rollen.** Wähle `marker/system.roles.v1.json` und `marker/python-roles.txt` für
+die lokale Auftragszuordnung und Modellauswahl. Aktiviere sie über die
+[Betriebseinstellungen](docs/host-options_de.md) für genau einen Arbeitsordner.
+Für das zusätzliche Tray verwende `marker/system.full.v1.json` und die vollständige
+Paketliste deines Systems. Nur das [PingPong-Profil](docs/pingpong-role_de.md)
+ergänzt die Rollenvorlage. Dafür gelten `marker/system.roles-pingpong.v1.json`
+und dieselbe Paketliste wie für Rollen. Die lokale Dokumentation prüft die beiden
+Markdown-Dateien gesondert. Sie übernimmt keine Anweisungen aus den Vorlagen.
+Lies den SHA-256-Wert der gewählten Paketliste aus `marker/source-provenance.json`
+im geprüften Rezept. Das folgende Beispiel verwendet die Paketliste für Server.
+
 ```bash
 python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
   --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --apply
+python ocean.py env --workspace ../mile201-workspace --lock ../bundles/marker/python-lock.txt \
+  --lock-sha256 5c5dfaf0799678f1c58bf44229c1219fdf5ee0daa38f358e7e3343ff9ffaf167 --verify
 python ocean.py start --workspace ../mile201-workspace
 ```
 
