@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-27
 
+- Installer und MSIX-Bau verwenden jetzt die Oberfläche 0.2.50. Startseite und Agentenansicht zeigen dieselbe Lauf-ID, Aufgabe und Modellwahl. Ein langsamer Aufgabenabruf blockiert die Laufkontrolle nicht. Eine veraltete oder abgelehnte Antwort gibt keinen Stopp frei.
+- Die Store-Prüfung verlangt vollständige Paketangaben, gültige Verweise auf Bildschirmaufnahmen und eine vierteilige Desktopversion. Die Checkliste unterscheidet Testnachweise und Einreichung.
 - Die veröffentlichte Oberfläche 0.2.49 zeigt Agenten, Verlauf, Module und Kalender des aktualisierten mile201-Hosts. Kennungen unterscheiden Agenten mit demselben Namen. Bearbeitete Zeitpläne behalten ihren Pausenstatus. Die Profile Server, Desktop, Rollen und Vollständig lassen die zusätzliche PingPong-Vorlage aus.
 - Ein eigenes Profil installiert die beiden geprüften Rollendokumente. Prüfe die Vorschau und bestätige beim Update das Hinzufügen, Wechseln oder Entfernen der Vorlage. Das lokale Verzeichnis führt die geprüfte Vorlage getrennt von den Modulen auf.
 - Die Prüfung der Abhängigkeiten verwendet den Zielinterpreter. Die MSIX-Vorprüfung und der Paketbau wählen dieselben Servermodule aus.

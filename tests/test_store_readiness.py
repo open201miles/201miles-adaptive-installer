@@ -22,6 +22,8 @@ def _valid_msix(**overrides):
         "version": "1.0.0.0",
         "processor_architecture": "x64",
         "executable": "open-ocean-desktop.exe",
+        "target_device_family": "Windows.Desktop",
+        "run_full_trust": True,
     }
     base.update(overrides)
     return base
@@ -30,6 +32,8 @@ def _valid_msix(**overrides):
 def _valid_listing(**overrides):
     base = {
         "display_name": "mile201",
+        "windows_subsystem": "GUI",
+        "embeds_legacy_astro_copy": False,
         "short_description": "Persönlicher KI-Assistent",
         "privacy_policy_url": "https://example.org/privacy",
         "support_contact_url": "https://example.org/support",
@@ -58,6 +62,39 @@ def test_windows_store_readiness_complete_and_user_gated():
     assert res["package_ready_for_review"] is True
     assert res["submission_requires_user_approval"] is True
     assert res["auto_submit_allowed"] is False
+
+
+@pytest.mark.parametrize("screenshots", [
+    None, [], "one.png", [None], [""], ["  "], [123], [".png"], ["\u00a0.png"], [r"assets\.png"],
+    ["one.jpg"], ["ok.png", "bad.txt"], ["bad\x00name.png"], [f"{i}.png" for i in range(11)],
+])
+def test_invalid_screenshot_metadata_blocks_review(screenshots):
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(screenshots=screenshots), wack_passed=True)
+    assert report["checks"]["screenshots_present"] is False
+    assert report["missing_listing_fields"] == ["screenshots"]
+    assert report["passed_check_count"] == 14
+    assert not report["listing_ready"] and not report["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("screenshots", [
+    (r"assets\First view.PNG",), [f"assets/view-{i}.png" for i in range(10)],
+])
+def test_desktop_screenshot_metadata_limits_without_opening_images(screenshots):
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(screenshots=screenshots), wack_passed=True)
+    assert report["checks"]["screenshots_present"] is True
+    assert report["missing_listing_fields"] == []
+    assert report["check_count"] == report["passed_check_count"] == 15
+    assert report["listing_ready"] and report["package_ready_for_review"]
+    assert report["submission_requires_user_approval"] and not report["auto_submit_allowed"]
+
+
+@pytest.mark.parametrize("field", ["display_name", "short_description"])
+@pytest.mark.parametrize("value", [None, "", " \t", 42, True, ["title"], {"value": "title"}])
+def test_listing_text_must_be_a_nonblank_string(field, value):
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(**{field: value}), wack_passed=True)
+    assert report["checks"][field + "_present"] is False
+    assert report["missing_listing_fields"] == [field]
+    assert not report["listing_ready"] and not report["package_ready_for_review"]
 
 
 def test_store_draft_explains_manual_handoffs_and_actual_menu_labels():
@@ -156,3 +193,94 @@ def test_template_cannot_pass_by_confirming_the_listing_and_wack():
         listing = _valid_listing(partner_center_identity_confirmed=flag)
         assert not evaluate_windows_store_readiness(_valid_msix(), listing, wack_passed=True)["package_ready_for_review"]
     assert not evaluate_windows_store_readiness(_valid_msix(), _valid_listing(), wack_passed="false")["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("version", [
+    "0.1.0.0", "1.0.0.1", "90000.0.0.0", "1.65536.0.0", "1.0.65536.0", "2.00.4.0", "１.0.0.0",
+    "1.0.0.0 ", "2." + "9" * 5000 + ".0.0",
+])
+def test_preflight_rejects_versions_the_msix_builder_cannot_use(version):
+    report = evaluate_windows_store_readiness(_valid_msix(version=version), _valid_listing(), wack_passed=True)
+    assert report["checks"]["version_four_part_numeric"] is False
+    assert not report["msix_ready"] and not report["package_ready_for_review"]
+
+
+@pytest.mark.parametrize(("changes", "check"), [
+    ({"run_full_trust": "false"}, "run_full_trust_capability"),
+    ({"run_full_trust": "true"}, "run_full_trust_capability"),
+    ({"run_full_trust": 1}, "run_full_trust_capability"),
+    ({"target_device_family": ""}, "windows_desktop_target_family"),
+    ({"target_device_family": None}, "windows_desktop_target_family"),
+    ({"processor_architecture": "neutral"}, "architecture_valid"),
+    ({"executable": ".exe"}, "executable_exe_present"),
+    ({"executable": r"Bin\.exe"}, "executable_exe_present"),
+    ({"executable": "Bin/.exe"}, "executable_exe_present"),
+    ({"executable": r"C:\temp\app.exe"}, "executable_exe_present"),
+    ({"executable": "../app.exe"}, "executable_exe_present"),
+    ({"executable": " app.exe "}, "executable_exe_present"),
+])
+def test_preflight_requires_usable_desktop_manifest_values(changes, check):
+    report = evaluate_windows_store_readiness(_valid_msix(**changes), _valid_listing(), wack_passed=True)
+    assert report["checks"][check] is False
+    assert not report["msix_ready"] and not report["package_ready_for_review"]
+
+
+@pytest.mark.parametrize(("changes", "check"), [
+    ({"windows_subsystem": ""}, "windows_subsystem_gui"),
+    ({"windows_subsystem": None}, "windows_subsystem_gui"),
+    ({"embeds_legacy_astro_copy": None}, "no_embedded_legacy_astro"),
+    ({"embeds_legacy_astro_copy": 0}, "no_embedded_legacy_astro"),
+])
+def test_explicit_invalid_desktop_settings_are_not_defaults(changes, check):
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(**changes), wack_passed=True)
+    assert report["checks"][check] is False
+    assert not report["listing_ready"] and not report["package_ready_for_review"]
+
+
+@pytest.mark.parametrize("arch", ["x64", "arm64", "x86"])
+def test_accept_upper_bound_and_desktop_package_architectures(arch):
+    report = evaluate_windows_store_readiness(
+        _valid_msix(version="65535.65535.65535.0", processor_architecture=arch,
+                    executable=r"Bin\Mile201.EXE", target_device_family="Windows.Desktop", run_full_trust=True),
+        _valid_listing(windows_subsystem="GUI", embeds_legacy_astro_copy=False),
+        wack_passed=True,
+    )
+    assert report["passed_check_count"] == 15
+    assert report["package_ready_for_review"] and not report["auto_submit_allowed"]
+
+
+@pytest.mark.parametrize(("field", "check"), [
+    ("target_device_family", "windows_desktop_target_family"),
+    ("run_full_trust", "run_full_trust_capability"),
+    ("windows_subsystem", "windows_subsystem_gui"),
+    ("embeds_legacy_astro_copy", "no_embedded_legacy_astro"),
+])
+def test_preflight_requires_explicit_desktop_evidence(field, check):
+    msix, listing = _valid_msix(), _valid_listing()
+    del (msix if field in msix else listing)[field]
+    report = evaluate_windows_store_readiness(msix, listing, wack_passed=True)
+    assert report["checks"][check] is False
+    assert report["review_blockers"] == [check]
+    assert not report["package_ready_for_review"]
+
+
+def test_review_blockers_include_gates_outside_the_15_checks():
+    report = evaluate_windows_store_readiness(
+        _valid_msix(publisher_display_name="PartnerCenterPlaceholder"),
+        _valid_listing(support_contact_url="not a URL", partner_center_identity_confirmed=False),
+        wack_passed="yes",
+        authenticode_signed="false",
+    )
+    assert report["passed_check_count"] == 15
+    assert report["review_blockers"] == [
+        "publisher_display_name", "support_contact_https", "partner_center_identity_confirmed", "wack_passed",
+    ]
+    assert report["authenticode_signed"] is False
+    assert not report["package_ready_for_review"]
+
+
+def test_review_blockers_are_empty_for_a_complete_review_candidate():
+    report = evaluate_windows_store_readiness(_valid_msix(), _valid_listing(), wack_passed=True)
+    assert report["review_blockers"] == []
+    assert report["package_ready_for_review"] and report["submission_requires_user_approval"]
+    assert report["auto_submit_allowed"] is False
