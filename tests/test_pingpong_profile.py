@@ -12,7 +12,12 @@ from tools.skill_role_receipt import FILES, PING, PROFILE, REPO, ROOT, pingpong_
 from test_source_pins import _fixture, _git, _rewrite_contract, _sha256, _write_json
 
 
-def _recipe(root: Path, checkout: Path | None = None, *, profile=PROFILE, default="server") -> dict:
+def _json_pin(path: Path) -> str:
+    # Source pins refer to LF-normalized JSON even when the checkout uses CRLF.
+    return _sha256(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def _recipe(root: Path, checkout: Path | None = None, *, profile=PROFILE, default="server", crlf=False) -> dict:
     fixture = _fixture(root)
     recipe = fixture["recipe"]
     registry = fixture["registry"]
@@ -49,7 +54,7 @@ Example
         _git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Skill")
     revision = _git(checkout, "rev-parse", "HEAD")
     pin = dict(uri=f"repo://open201miles/skills@{revision}/registry/components.json",
-               sha256=_sha256(registry.read_bytes()))
+               sha256=_json_pin(registry))
     contract = fixture["contract"]
     contract["skills_registry"] = pin
     binding = contract["recipe"]["component_bindings"]
@@ -70,7 +75,9 @@ Example
                          "bundle_refs": [ref]})
     catalog = recipe / "catalog.json"
     _write_json(catalog, {"modules": []})
-    contract["recipe"]["modules_catalog"] = {"path": "catalog.json", "sha256": _sha256(catalog.read_bytes())}
+    if crlf:
+        catalog.write_bytes(catalog.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    contract["recipe"]["modules_catalog"] = {"path": "catalog.json", "sha256": _json_pin(catalog)}
     _git(recipe, "add", ".")
     _git(recipe, "commit", "-m", "Role fixture")
     contract["recipe"]["commit"] = _git(recipe, "rev-parse", "HEAD")
@@ -79,8 +86,9 @@ Example
                 source_pins=fixture["contract_path"], component_bindings=None, workspace=root / "target")
 
 
-def test_role_profile_installs_only_instructions(tmp_path):
-    options = _recipe(tmp_path)
+@pytest.mark.parametrize("crlf", [False, True])
+def test_role_profile_installs_only_instructions(tmp_path, crlf):
+    options = _recipe(tmp_path, crlf=crlf)
     ws = options["workspace"]
     preview = lifecycle.run_transaction(**options, apply=False)
     assert pingpong_revision(preview) and not ws.exists()
@@ -180,3 +188,97 @@ def test_document_actual_role_install_and_preserve_managed_file_on_mismatch(tmp_
     with pytest.raises(ValueError):
         docs.refresh(ws, write=True)
     assert target.read_text(encoding="utf-8") == guide
+
+
+@pytest.mark.parametrize("damage", ["profile", "name", "destination", "activation_only", "duplicate", "missing_detail"])
+def test_damaged_activation_preserves_previous_guide(tmp_path, damage):
+    from tools import workspace_docs as docs
+
+    ws, plan = _installed_role_plan(tmp_path)
+    receipt = {"schema": "ellmos.open-ocean-install-state.v1", "plan": plan}
+    path = ws / "ocean.install.json"
+    _write_json(path, receipt)
+    assert docs.refresh(ws, write=True)["skill_templates"] == 1
+    target = ws / docs.DOCUMENT
+    guide = target.read_bytes()
+    tx = plan["transaction"]
+    action, = tx["activate"]
+    if damage in {"profile", "activation_only"}:
+        del plan["composition"]["skill_profile"]
+        del tx["composition"]["skill_profile"]
+        if damage == "activation_only":
+            tx["components"] = [c for c in tx["components"] if c["ref"] != PING]
+    elif damage == "name":
+        action["skill_name"] = "other"
+    elif damage == "missing_detail":
+        del action["detail"]
+    elif damage == "destination":
+        action["detail"]["dest"] = str(ws / "skills/elsewhere")
+    else:
+        tx["activate"].append(action.copy())
+    _write_json(path, receipt)
+    with pytest.raises(ValueError):
+        docs.refresh(ws, write=True)
+    assert target.read_bytes() == guide
+    with pytest.raises(ValueError):
+        pingpong_revision(tx, ws)
+    with pytest.raises(ValueError):
+        pingpong_revision(tx)
+
+
+def test_docs_keep_ignoring_unrelated_skills(tmp_path):
+    from tools import workspace_docs as docs
+
+    ws, plan = _installed_role_plan(tmp_path)
+    tx = plan["transaction"]
+    del plan["composition"]["skill_profile"]
+    del tx["composition"]["skill_profile"]
+    tx["components"] = [c for c in tx["components"] if c["ref"] != PING]
+    tx["components"].append({"kind": "skill", "ref": "skill:other"})
+    tx["activate"] = [{"ref": "skill:other", "skill_name": "other"}]
+    _write_json(ws / "ocean.install.json", {"schema": "ellmos.open-ocean-install-state.v1", "plan": plan})
+    result = docs.refresh(ws, write=True)
+    assert result["state"] == "created" and "skill_templates" not in result
+    assert "skill:pingpong" not in (ws / docs.DOCUMENT).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("interference", ["interrupted", "empty", "manual"])
+def test_failed_role_publication_preserves_neighbors_and_allows_clean_retry(tmp_path, monkeypatch, interference):
+    from types import SimpleNamespace
+    from tools.skill_role_receipt import prepare_pingpong, publish_pingpong
+
+    options = _recipe(tmp_path)
+    tx = lifecycle.run_transaction(**options, apply=False)
+    component = SimpleNamespace(**tx["components"][0])
+    prepared = prepare_pingpong(component, options["skills_registry"].parent.parent, tx["source_pins"])
+    ws = options["workspace"]
+    dest = ws / "skills/pingpong"
+    original = Path.open
+    observed = []
+
+    def interrupt(path, *args, **kwargs):
+        if path.name == FILES[1] and args == ("xb",):
+            observed.append(dest.exists())
+            if interference == "interrupted":
+                raise OSError("test interrupted role publication")
+            dest.mkdir()
+            if interference == "manual":
+                (dest / FILES[0]).write_bytes(b"edited")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", interrupt)
+        with pytest.raises(OSError):
+            publish_pingpong(component, prepared, ws)
+    assert observed == [False]
+    assert "role_binding" not in component.detail
+    if interference == "interrupted":
+        assert not list(dest.parent.iterdir())
+        tx = lifecycle.run_transaction(**options, apply=True)
+        assert pingpong_revision(tx, ws)
+    else:
+        entries = {item.name: item.read_bytes() for item in dest.iterdir()}
+        assert entries == ({"SKILL.md": b"edited"} if interference == "manual" else {})
+        with pytest.raises(lifecycle.LifecycleError, match="pingpong"):
+            lifecycle.run_transaction(**options, apply=True)
+        assert entries == {item.name: item.read_bytes() for item in dest.iterdir()}
