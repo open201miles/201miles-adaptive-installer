@@ -29,7 +29,33 @@ Datenschutz und Support benötigen jeweils eine vollständige HTTPS-Adresse
 ohne eingebettete Anmeldedaten. Die Prüfung ruft keine Website auf und kann
 die Zuweisung im Partner Center nicht selbst nachweisen. Maßgeblich ist
 `package_ready_for_review`. Die Anzahl der 15 Einzelprüfungen allein genügt
-nicht. Die Einreichung benötigt weiterhin eine eigene Freigabe.
+nicht. `review_blockers` benennt fehlgeschlagene Prüfungen und die zusätzlichen
+Voraussetzungen für den Anzeigenamen des Herausgebers, den Supportlink, die
+Identitätsbestätigung und den WACK-Gesamtbefund. Die Einreichung benötigt
+weiterhin eine eigene Freigabe.
+
+Für den Desktop müssen `target_device_family` und `run_full_trust` aus dem
+Manifest sowie `windows_subsystem` und `embeds_legacy_astro_copy` aus den
+Paketangaben ausdrücklich vorliegen. Die Versionsprüfung verwendet dieselbe
+Funktion wie der Paketbau. Der Programmpfad muss relativ sein und mit einem
+Dateinamen auf `.exe` enden. Erst der Paketbau bestätigt, dass die Datei im
+Paket existiert und zur Zielarchitektur passt.
+
+Die Metadatenprüfung zählt ein bis zehn PNG-Dateinamen. Die
+[Desktop-Vorgaben für Screenshots](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images)
+sind vor der Einreichung an den echten Bildern zu prüfen. Die Prüfung der
+Namen liest keine Dateien. Aufnahmen der gesamten Testmaschine gehören zum
+Prüfprotokoll und sind keine fertigen Produktbilder.
+
+### Ergebnis des Windows App Certification Kit einordnen
+
+Gesamtergebnis und Einzelbefunde des vollständigen Durchlaufs zusammen
+aufbewahren. Ein Gesamt-PASS kann einen optionalen Einzelbefund enthalten.
+Beim Test „Blocked executables“ die genannten Komponenten und die betroffenen
+Windows-Varianten anhand der
+[Desktop-Bridge-Prüfungen von Microsoft](https://learn.microsoft.com/en-us/windows/uwp/debug-test-perf/windows-desktop-bridge-app-tests)
+prüfen. Ein PASS belegt keine Unterstützung von Windows 10 S. Ein ausgelassener
+WACK-Durchlauf zählt auch bei einem erfolgreichen Start des Pakets als ungeprüft.
 
 ## Den ganzen Ablauf prüfen
 

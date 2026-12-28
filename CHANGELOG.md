@@ -2,6 +2,8 @@
 
 ## Unreleased — 2026-12-27
 
+- The installer and the MSIX sources now use GUI 0.2.50. The dashboard and agent view identify the same run, task and active model. The latest device check can still stop a run when the task list is slow. An outdated or rejected reply cannot authorize a stop.
+- Store checks now require explicit package metadata, valid screenshot references and a four-part desktop version. The local checklist distinguishes test evidence from the production submission.
 - Use the published GUI 0.2.49 and serve agent, history, module and calendar views from the updated mile201 host. Agent IDs distinguish repeated names. Paused schedules stay paused when edited. The server, desktop, roles and full profiles keep the optional PingPong template disabled.
 - A separate profile installs the two pinned role documents. Preview changes and confirm the selection when adding, changing or removing the template. The workspace guide reports the verified template separately from modules.
 - Verify dependencies with the target Python interpreter. Stage and review the same server-only inputs for MSIX.

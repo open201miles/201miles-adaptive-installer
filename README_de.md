@@ -476,12 +476,12 @@ Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner d
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 2de670d3e79f63b298ee70b1dfadef2e287f25d0
+git -C ../bundles checkout 552989cec25178a6cd076b94ff28d21743081915
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Lade das [GUI-Archiv v0.2.49](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.49/ellmos-system-gui-0.2.49-201e5b2d9a32.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
+Lade das [GUI-Archiv v0.2.50](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.50/ellmos-system-gui-0.2.50-1d583a75e875.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -490,9 +490,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.49-201e5b2d9a32.zip \
-  --gui-source-commit 201e5b2d9a32abeee1ad7cee2b5bdc59ffe6bd05 \
-  --gui-archive-sha256 0693a4ee052e176907e9de9ceafeb118fc8195eb74ea209384674eef8fea22d5 \
+  --gui-archive ../ellmos-system-gui-0.2.50-1d583a75e875.zip \
+  --gui-source-commit 1d583a75e875b1802bc7418380a367ee3056a533 \
+  --gui-archive-sha256 a666e0ed81edc142cb1c385a413fbff1ae17dbd190341fee0aded34037d82046 \
   --workspace ../mile201-workspace
 ```
 
