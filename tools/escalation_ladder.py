@@ -77,7 +77,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "projekt-pipeline-umbrella",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='dev')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='software development tooling', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("entwickler-agent", "system-architekt", "devops-experte"),
     },
@@ -87,7 +87,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "office-administration-umbrella",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='office')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='office administration documents', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("steuer-agent", "foerderplaner", "bewerbungsexperte", "rechtsberater"),
     },
@@ -97,7 +97,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "finance-insurance-umbrella",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='finance')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='finance budget insurance', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("finanz-experte", "versicherungs-experte", "immobilien-experte"),
     },
@@ -107,7 +107,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "therapie-umbrella",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='health_therapy')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='health therapy prevention', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("gesundheitsverwalter", "psychologischer-berater"),
     },
@@ -117,7 +117,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "personal-life-umbrella",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='personal')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='personal calendar contacts', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("reise-experte", "haushalts-experte", "kommunikations-experte"),
     },
@@ -127,7 +127,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "coordinator",
         "legacy_bach_kind": "boss",
         "semantic_route": "selbstmanagement",
-        "deterministic_route": "controlcenter_resolve_semantic_route(domain='productivity')",
+        "deterministic_route": "controlcenter_resolve_semantic_route(intent='productivity goals', deployedOnly=True)",
         "socket_id": "reasoning_coordinator",
         "experts": ("projekt-experte", "qualitaets-experte", "dokumentations-experte", "forschungs-experte"),
     },
@@ -138,7 +138,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "office-administration-umbrella -> steuer-agent",
-        "deterministic_route": "controlcenter_switch_profile(profile='office-tax')",
+        "deterministic_route": "controlcenter_switch_profile(profileName='office-tax', write=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -147,7 +147,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "therapie-umbrella -> foerderplaner",
-        "deterministic_route": "controlcenter_switch_profile(profile='therapy-icf')",
+        "deterministic_route": "controlcenter_switch_profile(profileName='therapy-icf', write=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -156,7 +156,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "office-administration-umbrella -> bewerbungsexperte",
-        "deterministic_route": "controlcenter_find_skill(query='bewerbungsexperte')",
+        "deterministic_route": "controlcenter_find_skill(intent='bewerbungsexperte', deployedOnly=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -165,7 +165,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "therapie-umbrella -> gesundheitsverwalter",
-        "deterministic_route": "controlcenter_switch_profile(profile='health-records')",
+        "deterministic_route": "controlcenter_switch_profile(profileName='health-records', write=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -174,7 +174,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "therapie-umbrella -> counseling-basics",
-        "deterministic_route": "controlcenter_find_skill(query='therapie-umbrella')",
+        "deterministic_route": "controlcenter_find_skill(intent='therapie-umbrella', deployedOnly=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -183,7 +183,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "research-umbrella -> claim-mode",
-        "deterministic_route": "controlcenter_find_skill(query='claim-mode')",
+        "deterministic_route": "controlcenter_find_skill(intent='claim-mode', deployedOnly=False)",
         "socket_id": "domain_specialist",
     },
     {
@@ -192,7 +192,7 @@ OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG: tuple[dict[str, Any], ...] = (
         "tier": "expert",
         "legacy_bach_kind": "expert",
         "semantic_route": "docs-analysis -> doc-keeper",
-        "deterministic_route": "controlcenter_find_skill(query='docs-analysis')",
+        "deterministic_route": "controlcenter_find_skill(intent='docs-analysis', deployedOnly=False)",
         "socket_id": "domain_specialist",
     },
 )
@@ -395,7 +395,14 @@ def validate_persona_routing_manifest(manifest: dict[str, Any]) -> dict[str, Any
 
 
 def get_ocean_role_routing_catalog() -> dict[str, Any]:
-    """Return the canonical BACH-to-Ocean Coordinator & Expert role catalog with flexible provider sockets."""
+    """Return the BACH-to-Ocean coordinator and expert catalog with provider sockets.
+
+    ControlCenter examples are for display only. Profile names are illustrative.
+    Profile previews keep writing disabled and require a matching local profile.
+    The finder uses intent keywords and includes source-only candidates (deployedOnly=False).
+    The resolver searches deployed skills only. Without caller-selected map IDs it reports
+    semantic-selection-required. Neither a search hit nor a route grants execution rights.
+    """
     coordinators = [r for r in OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG if r["tier"] == "coordinator"]
     experts = [r for r in OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG if r["tier"] == "expert"]
     return {
