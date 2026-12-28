@@ -6,6 +6,7 @@ Rollenquelle robust (Modulwurzeln, installierte Pakete, Herkunft je Rolle), Soll
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ from importlib import metadata
 from pathlib import Path
 import pytest
 
+from tools import escalation_ladder, persona_routing
 from tools.agent_library import (
     CONFIRMED_EXCEPTION,
     MODULE_ROOTS_ENV,
@@ -190,6 +192,33 @@ def test_same_module_in_two_roots_is_listed_once_first_root_wins(tmp_path: Path,
     assert [t["id"] for t in found] == ["dup:r1"]
 
 
+@pytest.mark.parametrize("routing", [persona_routing, escalation_ladder])
+@pytest.mark.parametrize("tool,count", [
+    ("controlcenter_resolve_semantic_route", 6),
+    ("controlcenter_find_skill", 4),
+])
+def test_controlcenter_read_examples(routing, tool, count, tmp_path, monkeypatch):
+    """Check literal tool arguments without executing a suggestion or loading a real skill inventory."""
+    monkeypatch.delenv(MODULE_ROOTS_ENV, raising=False)
+    if routing is persona_routing:
+        library = build_full_agent_library_catalog(tmp_path, include_installed=False)
+    else:
+        library = routing.build_full_agent_library_catalog(tmp_path)
+    examples = {t["role_id"]: t["deterministic_route"] for t in library["templates"] if t["id"].startswith("ocean-role:")}
+    catalog = routing.get_ocean_role_routing_catalog()
+    rows = [r for r in catalog["coordinators"] + catalog["experts"] if r["deterministic_route"].startswith(tool)]
+    assert len(rows) == count
+    for row in rows:
+        assert examples[row["id"]] == row["deterministic_route"]
+        call = ast.parse(examples[row["id"]], mode="eval").body
+        assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == tool
+        assert not call.args
+        assert sorted(k.arg for k in call.keywords) == ["deployedOnly", "intent"]
+        args = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+        assert isinstance(args["intent"], str) and len(args["intent"].strip()) >= 3
+        assert args["deployedOnly"] is (tool == "controlcenter_resolve_semantic_route")
+
+
 def test_builtin_templates_carry_origin(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv(MODULE_ROOTS_ENV, raising=False)
     lib = build_full_agent_library_catalog(tmp_path)
@@ -322,3 +351,23 @@ def test_api_payload_has_no_absolute_local_paths(tmp_path: Path, monkeypatch) ->
     paths = {m["module_id"]: m["path"] for m in lib["module_manifests"]}
     assert paths["m1"] == "m1/ellmos-module.v2.json"
     assert paths["modx"] == "modx/ellmos-module.v2.json"
+
+
+@pytest.mark.parametrize("routing", [persona_routing, escalation_ladder])
+def test_controlcenter_profile_examples_are_preview_only(routing, tmp_path, monkeypatch):
+    monkeypatch.delenv(MODULE_ROOTS_ENV, raising=False)
+    if routing is persona_routing:
+        library = build_full_agent_library_catalog(tmp_path, include_installed=False)
+    else:
+        library = routing.build_full_agent_library_catalog(tmp_path)
+    examples = [row["deterministic_route"] for row in library["templates"] if row["id"].startswith("ocean-role:")
+                and row["deterministic_route"].startswith("controlcenter_switch_profile")]
+    assert len(examples) == 3
+    for example in examples:
+        call = ast.parse(example, mode="eval").body
+        assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+        assert call.func.id == "controlcenter_switch_profile" and not call.args
+        assert sorted(k.arg for k in call.keywords) == ["profileName", "write"]
+        values = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+        assert isinstance(values["profileName"], str) and values["profileName"].strip()
+        assert values["write"] is False
