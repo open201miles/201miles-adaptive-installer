@@ -84,7 +84,8 @@ CARRIERS = {
 GAPS = {
     "abo cookbook data extensions lang mcp mediplaner plugins profiler reflection shutdown smarthome "
     "timer tokens trash": "No declared module or Skills Registry carrier for the BACH contract.",
-    "clock beat": "Countdowns show remaining time; no module adds the current time to each answer.",
+    "clock": "No declared carrier that shows the current time at an interval; countdowns show remaining time only.",
+    "beat": "No declared carrier that reports the current time, timers and countdowns together.",
     "between": "No declared carrier for instructions between two tasks.",
 }
 

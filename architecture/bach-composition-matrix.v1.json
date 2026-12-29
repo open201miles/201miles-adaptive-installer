@@ -337,7 +337,7 @@
       "name": "beat",
       "class": "gap",
       "source_locator": "bach://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#BeatHandler",
-      "finding": "Countdowns show remaining time; no module adds the current time to each answer.",
+      "finding": "No declared carrier that reports the current time, timers and countdowns together.",
       "use_case_state": "not-evidenced"
     },
     {
@@ -387,7 +387,7 @@
       "name": "clock",
       "class": "gap",
       "source_locator": "bach://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#ClockHandler",
-      "finding": "Countdowns show remaining time; no module adds the current time to each answer.",
+      "finding": "No declared carrier that shows the current time at an interval; countdowns show remaining time only.",
       "use_case_state": "not-evidenced"
     },
     {
