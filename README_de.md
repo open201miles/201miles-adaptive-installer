@@ -411,48 +411,33 @@ flowchart TD
 ```
 
 
-### 3. Boss- & Experten-Rollen in mile201: Dual-Routing, Flexible Anbieter-Sockel & die 3-Tab-Agenten-Bibliothek (`ellmos.role-socket-catalog.v1`)
+### 3. Einen Agenten aus Rollen zusammenstellen
 
-In mile201 bleiben die bewährten mile200-**Boss-Agenten (Koordinatoren)** und **Domänen-Experten** als **anbieterunabhängige Rollen (`roles[]`)** mit **dualem Routing** und **flexiblem Anbieter-Sockel (`model_sockets` über `clutch` + `agents-heart`)** erhalten:
+Öffne in mile201 **Deine Agenten → Rollen** (`/agenten/blueprints?tab=roles`). Wähle eine Quelle. Unter **Modulrollen** findest du die Vorlagen der angeschlossenen Module. **Installierte Skillrollen** führt die Rollen aus zusätzlich installierten Skills auf. Die Auswahl hängt vom Rezept und den bestätigten Quellen ab. Sie kann sich nach einem Update ändern.
 
-- **Duales Routing (`semantic_umbrella_and_persona` + `deterministic_controlcenter_mcp`):**
-  - **Semantisches Routing:** Umbrella-Skills (`projekt-pipeline-umbrella`, `therapie-umbrella`, `selbstmanagement` usw.) und `semantic-persona-routing` (`persona_router.py`) wählen kontextsensitiv die passende Koordinatoren-/Experten-Rolle samt Skill-Set.
-  - **Deterministisches Routing:** `ellmos-controlcenter-mcp` (`controlcenter_resolve_semantic_route`, `controlcenter_switch_profile`) übernimmt das regelgebundene, deterministische Routing und Profil-Umschalten.
-- **Flexibler Anbieter-Sockel (`reasoning_coordinator`, `domain_specialist`, `fast_worker`):** Rollen sind von festen Modell-Anbietern entkoppelt und lassen sich zur Laufzeit flexibel mit **Claude (`claude`)**, **OpenAI/Codex (`codex`)**, **Gemini/Antigravity (`agy`)**, **Kimi (`kimi`)**, **lokalem Ollama (`ollama`)** oder **OpenRouter (`openrouter`)** bestücken.
-- **3-Tab-Agenten-Bibliothek (`/agenten/bibliothek`, `build_full_agent_library_catalog`):** Vereint die 6 Koordinatoren-Rollen (`ati`, `bueroassistent`, `finanz-assistent`, `gesundheitsassistent`, `persoenlicher-assistent`, `produktivitaet`), 22+ Domänen-Experten und **17 explizite Modul-Rollen (`roles[]`)** aus 9 mile201-Modul-Repositories (`task-master`, `ticket-master`, `MarbleRun`, `system-auditor`, `compare-race`, `ellmos-installer`, `foerderplaner`, `ai-media-editor`, `clip-storyboard-director`) in Tab 1 (`templates`), Tab 2 (`prompt_agents`) und Tab 3 (`chains`).
+1. Prüfe die Herkunft, besonders bei gleichen Namen. Die Modulrolle `task-master:pingpong` und die optionale Skillrolle `skill:pingpong:pingpong` haben unterschiedliche Kennungen. Du kannst deinem Agenten einen eigenen Namen geben.
+2. Öffne eine verfügbare Rolle als Entwurf. Prüfe die Auswahl und das Modell vor dem Start. Eine Rollenbezeichnung bestimmt weder den Anbieter noch die Rechte.
+3. Nutze die Vorschau, um die Zuordnung zu prüfen. Bei mehreren passenden Rollen kannst du selbst entscheiden. Den gestarteten Lauf mit der verwendeten Quelle findest du im Verlauf.
+
+Falls der Host den **öffentlichen Skill-Katalog** bereitstellt, kannst du dort weitere Rollen suchen. Der Katalog selbst löst keine Installation aus. Für eine Vorlage brauchst du ein Installationsrezept, das die Rolle mitliefert. Eine [PingPong-Statusprüfung](docs/pingpong-role_de.md) ist standardmäßig ausgeschaltet und erfordert für jeden Abruf eine eigene Bestätigung.
+
+#### Wie die Auswahl entsteht
+
+Module beschreiben Rollen in `roles[]`. Die Rollenvorschau berücksichtigt die ausgewählten Quellen und kann Hinweise aus dem Modul zur Anfrage anzeigen. Die optionale ControlCenter-Anbindung vergleicht dazu Skill-Suche und semantische Zuordnung. Sie wechselt dabei kein Profil und gewährt keine Werkzeugrechte.
+
+Der Installer kann mit `build_full_agent_library_catalog` Vorlagen, Prompt-Agenten und Ketten als `templates`, `prompt_agents` und `chains` bereitstellen. Diese drei Datenbereiche beschreiben den Katalog. Welche Bedienelemente du siehst und welche Modelle du einsetzen kannst, hängt vom verbundenen Host ab.
 
 ```mermaid
 flowchart TD
-    classDef routeLayer fill:#e0f2fe,stroke:#0284c7,stroke-width:2px,color:#0369a1
-    classDef roleLayer fill:#ecfdf5,stroke:#059669,stroke-width:2px,color:#065f46
-    classDef socketLayer fill:#fef3c7,stroke:#d97706,stroke-width:2px,color:#92400e
-
-    subgraph R1["1. Duales Routing (Semantisch vs. Deterministisch)"]
-        SEM["Semantisches Routing
-Umbrella-Skills (*-umbrella) + semantic-persona-routing"]:::routeLayer
-        DET["Deterministisches Routing
-ellmos-controlcenter-mcp (resolve_semantic_route / switch_profile)"]:::routeLayer
-    end
-
-    subgraph R2["2. mile201-Rollen & 3-Tab-Agenten-Bibliothek (ellmos.agent-library.v1)"]
-        COORD["6 Koordinatoren-Rollen (ehem. BACH-Bosse)
-ati, bueroassistent, finanz-assistent, gesundheitsassistent, persoenlicher-assistent, produktivitaet"]:::roleLayer
-        EXP["22+ Domänen-Experten & 17 Modul-Rollen (roles[])
-tasksolver, ticket-master, ticket-writer, marble-controller, doc-keeper, race-starter, foerderplaner-expert, media-creator, storyboard-director"]:::roleLayer
-        SEM --> COORD
-        DET --> COORD
-        COORD --> EXP
-    end
-
-    subgraph R3["3. Flexibler Anbieter-Sockel (model_sockets + clutch + agents-heart)"]
-        SOCK["Standardisierte Modell-Sockel
-reasoning_coordinator | domain_specialist | fast_worker"]:::socketLayer
-        PROV["Austauschbare LLM-Anbieter
-Claude | Codex/GPT | Gemini/AGY | Kimi | Lokales Ollama | OpenRouter"]:::socketLayer
-        COORD --> SOCK
-        EXP --> SOCK
-        SOCK --> PROV
-    end
+    M["Installiertes Modul"] --> R["Verfügbare Rollen"]
+    S["Installierter Skill"] --> R
+    K["Öffentlicher Katalog"] --> P["Vorschlag prüfen"]
+    P --> I["Über das passende Rezept installieren"]
+    I --> S
+    R --> V["Quelle auswählen und Entwurf prüfen"]
+    V --> A["Agent benennen und Modell prüfen"]
+    A --> L["Lauf starten"]
+    L --> H["Verlauf mit Quelle und Laufkennung"]
 ```
 
 ---
@@ -476,12 +461,12 @@ Für diesen Weg brauchst du Python 3.12 und Git. Führe alle Befehle im Ordner d
 
 ```bash
 git clone https://github.com/open201miles/201miles-bundles.git ../bundles
-git -C ../bundles checkout 552989cec25178a6cd076b94ff28d21743081915
+git -C ../bundles checkout 9d8fd91ccdafa92ca18b7b3dfadb51cb37846fc0
 git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Lade das [GUI-Archiv v0.2.50](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.50/ellmos-system-gui-0.2.50-1d583a75e875.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
+Lade das [GUI-Archiv v0.2.51](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.51/ellmos-system-gui-0.2.51-25f2cfe45e81.zip) in denselben übergeordneten Ordner. Prüfe dann den Plan, er schreibt nichts. Ersetze in PowerShell jedes `\` am Zeilenende durch einen Backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -490,9 +475,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.50-1d583a75e875.zip \
-  --gui-source-commit 1d583a75e875b1802bc7418380a367ee3056a533 \
-  --gui-archive-sha256 a666e0ed81edc142cb1c385a413fbff1ae17dbd190341fee0aded34037d82046 \
+  --gui-archive ../ellmos-system-gui-0.2.51-25f2cfe45e81.zip \
+  --gui-source-commit 25f2cfe45e817ad17b5ec111d56b92132453a514 \
+  --gui-archive-sha256 2907c99f475383beeb086ac203d5c690e59a5ca363f1a85affc18a6300cd6909 \
   --workspace ../mile201-workspace
 ```
 
