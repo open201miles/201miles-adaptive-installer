@@ -36,7 +36,7 @@ CARRIERS = {
     "bericht": "report-forge",
     "calendar": "assist:assist:kalender",
     "chain routine recurring": "marblerun",
-    "scheduler": "ellmos-scheduler",
+    "countdown scheduler": "ellmos-scheduler",
     "schwarm": "swarm_ai",
     "claude-bridge": "claude-bridge",
     "cloud": "open-compute",
@@ -84,7 +84,8 @@ CARRIERS = {
 GAPS = {
     "abo cookbook data extensions lang mcp mediplaner plugins profiler reflection shutdown smarthome "
     "timer tokens trash": "No declared module or Skills Registry carrier for the BACH contract.",
-    "clock beat between countdown": "The scheduler has scheduling capabilities, but no timer/countdown contract.",
+    "clock beat": "Countdowns show remaining time; no module adds the current time to each answer.",
+    "between": "No declared carrier for instructions between two tasks.",
 }
 
 ALIASES = {
