@@ -1,19 +1,20 @@
 # Gemeinsame GUI: mile201-Verbrauchervertrag
 
-Stand vom 27. Dezember 2026. Dieser Vertrag beschreibt die Herkunft und Prüfung des Pakets.
+Stand vom 29. Dezember 2026. Dieser Vertrag beschreibt die Herkunft und Prüfung des Pakets.
 Die Abnahme einer konkreten Installation erfolgt separat. Der adaptive Installer bleibt Version 0.1.2.
 
 ## Release und Herkunft
 
 `architecture/gui-consumer.v1.json` bindet den gepinnten Stand
-[GUI 0.2.51](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.51)
-an den gemeinsamen Quellencommit `25f2cfe45e817ad17b5ec111d56b92132453a514` und den Archiv-SHA-256
-`2907c99f475383beeb086ac203d5c690e59a5ca363f1a85affc18a6300cd6909`.
-Das Archiv enthält 52 HTML-Seiten und 576 im Distmanifest deklarierte
-Dateien. Der Pin behält `status=pinned_artifact_only` und `activation_ready=false`:
-Archivprüfung, Platzierung, Backendadapter und Geräteabnahme benötigen jeweils
-ihren eigenen Beleg. Die vorhandenen Consumer prüfen das veröffentlichte Artefakt;
-hier wird keine zweite GUI-Quelle angelegt.
+[GUI 0.2.52](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.52)
+an den gemeinsamen Quellencommit `9e12e32e08e25291be9df1e610394cc0989b536e` und den Archiv-SHA-256
+`f89fdbe13ebd138e65a96e957f15a660f1ec8caa5caaeb605bcd7a5e34fbb9a8`.
+Das ZIP dieser Ausgabe enthält 580 Einträge. Das Manifest `dist/dist-manifest.json`
+führt 577 Nutzdateien mit ihren SHA-256-Prüfsummen auf, darunter 52 HTML-Seiten.
+Hinzu kommen das Manifest selbst sowie `LICENSE` und `THIRD_PARTY_LICENSES.md`.
+Der Vertrag behält `status=pinned_artifact_only` und `activation_ready=false`.
+Die Archivprüfung belegt die Herkunft und den Inhalt. Für die Platzierung, die
+Backendanbindung und den Betrieb auf einem Gerät gibt es eigene Prüfungen.
 
 Die gemeinsame Astro-GUI wird aus einem veröffentlichten, sauberen Quellencommit
 als ZIP konsumiert. Der Verbraucher benötigt den vollständigen 40-stelligen

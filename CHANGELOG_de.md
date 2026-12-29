@@ -2,6 +2,9 @@
 
 ## Unreleased — 2026-12-29
 
+- Installer und Windows-Paket verwenden die Oberfläche 0.2.52. Auf demselben lokalen Dienst zeigt die Aufgabenliste Reservierungen und deren Ablaufzeit. Du kannst Aufgaben reservieren, die Frist verlängern und Reservierungen freigeben. Der Ticket-Master benötigt eine eigene lokale Verbindung. Das Update meldet keine Geräte an und aktiviert keine PingPong-Statusabfragen.
+- Wenn du einen Termin erledigst oder wieder öffnest, übernehmen seine verknüpften Kopien den Status. Der iCalendar-Export erhält ihn. Unabhängige Kopien behalten ihren eigenen Stand.
+- Die Suche in der Komponentenliste behält beim Nachladen den Fokus. Bei widersprüchlichen Kennungen entfällt der Paketvorschlag.
 - Installer und MSIX-Bau verwenden die Oberfläche 0.2.51. Der Katalog hilft bei der Suche nach Skills. Agenten verwenden installierte Rollen. Die PingPong-Statusprüfung bleibt standardmäßig aus. Jeder Lesezugriff erfordert eine eigene Bestätigung.
 - Persönliche Aufgaben behalten beim Schließen des Editors ihren Filter. Lokale Übersichten, Agenda-Exporte, einmalige Kontoprüfungen und Terminhinweise hängen von den installierten Modulen und den Geräteeinstellungen ab.
 - Die Agentenbibliothek zeigt korrigierte ControlCenter-Beispiele. Eine Profilvorschau wechselt das Profil nicht.
