@@ -337,7 +337,7 @@
       "name": "beat",
       "class": "gap",
       "source_locator": "open_ocean://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#BeatHandler",
-      "finding": "The scheduler has scheduling capabilities, but no timer/countdown contract.",
+      "finding": "No declared carrier that reports the current time, timers and countdowns together.",
       "use_case_state": "not-evidenced"
     },
     {
@@ -353,7 +353,7 @@
       "name": "between",
       "class": "gap",
       "source_locator": "open_ocean://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#BetweenHandler",
-      "finding": "The scheduler has scheduling capabilities, but no timer/countdown contract.",
+      "finding": "No declared carrier for instructions between two tasks.",
       "use_case_state": "not-evidenced"
     },
     {
@@ -387,7 +387,7 @@
       "name": "clock",
       "class": "gap",
       "source_locator": "open_ocean://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#ClockHandler",
-      "finding": "The scheduler has scheduling capabilities, but no timer/countdown contract.",
+      "finding": "No declared carrier that shows the current time at an interval; countdowns show remaining time only.",
       "use_case_state": "not-evidenced"
     },
     {
@@ -471,9 +471,11 @@
     },
     {
       "name": "countdown",
-      "class": "gap",
+      "class": "carrier",
       "source_locator": "open_ocean://39d2457adeb0bcbcd9f1205dfb2c08f3086b30ed/system/hub/time.py#CountdownHandler",
-      "finding": "The scheduler has scheduling capabilities, but no timer/countdown contract.",
+      "carrier": "ellmos-scheduler",
+      "carrier_locator": "module:ellmos-scheduler",
+      "binding": "Contract, adapter/reintegration, bundle membership and functional use-case evidence remain open.",
       "use_case_state": "not-evidenced"
     },
     {
