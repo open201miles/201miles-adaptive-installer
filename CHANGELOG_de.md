@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-29
+
+- Installer und MSIX-Bau verwenden die Oberfläche 0.2.51. Der Katalog hilft bei der Suche nach Skills. Agenten verwenden installierte Rollen. Die PingPong-Statusprüfung bleibt standardmäßig aus. Jeder Lesezugriff erfordert eine eigene Bestätigung.
+- Persönliche Aufgaben behalten beim Schließen des Editors ihren Filter. Lokale Übersichten, Agenda-Exporte, einmalige Kontoprüfungen und Terminhinweise hängen von den installierten Modulen und den Geräteeinstellungen ab.
+- Die Agentenbibliothek zeigt korrigierte ControlCenter-Beispiele. Eine Profilvorschau wechselt das Profil nicht.
+
 ## Unreleased — 2026-12-27
 
 - Installer und MSIX-Bau verwenden jetzt die Oberfläche 0.2.50. Startseite und Agentenansicht zeigen dieselbe Lauf-ID, Aufgabe und Modellwahl. Ein langsamer Aufgabenabruf blockiert die Laufkontrolle nicht. Eine veraltete oder abgelehnte Antwort gibt keinen Stopp frei.

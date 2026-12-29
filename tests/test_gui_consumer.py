@@ -20,9 +20,9 @@ COMMIT = "a" * 40
 
 def test_shipped_pin_is_the_published_gui_release():
     pin = json.loads((Path(__file__).parents[1] / "architecture/gui-consumer.v1.json").read_text(encoding="utf-8"))
-    assert pin["version"] == "0.2.50"
-    assert pin["source"]["commit"] == "1d583a75e875b1802bc7418380a367ee3056a533"
-    assert pin["source"]["archive_sha256"] == "a666e0ed81edc142cb1c385a413fbff1ae17dbd190341fee0aded34037d82046"
+    assert pin["version"] == "0.2.51"
+    assert pin["source"]["commit"] == "25f2cfe45e817ad17b5ec111d56b92132453a514"
+    assert pin["source"]["archive_sha256"] == "2907c99f475383beeb086ac203d5c690e59a5ca363f1a85affc18a6300cd6909"
     assert pin["activation_ready"] is False
 
 

@@ -6,9 +6,9 @@ Die Abnahme einer konkreten Installation erfolgt separat. Der adaptive Installer
 ## Release und Herkunft
 
 `architecture/gui-consumer.v1.json` bindet den gepinnten Stand
-[GUI 0.2.50](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.50)
-an den gemeinsamen Quellencommit `1d583a75e875b1802bc7418380a367ee3056a533` und den Archiv-SHA-256
-`a666e0ed81edc142cb1c385a413fbff1ae17dbd190341fee0aded34037d82046`.
+[GUI 0.2.51](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.51)
+an den gemeinsamen Quellencommit `25f2cfe45e817ad17b5ec111d56b92132453a514` und den Archiv-SHA-256
+`2907c99f475383beeb086ac203d5c690e59a5ca363f1a85affc18a6300cd6909`.
 Das Archiv enthält 52 HTML-Seiten und 576 im Distmanifest deklarierte
 Dateien. Der Pin behält `status=pinned_artifact_only` und `activation_ready=false`:
 Archivprüfung, Platzierung, Backendadapter und Geräteabnahme benötigen jeweils

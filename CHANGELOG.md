@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 2026-12-29
+
+- The installer and the MSIX sources use GUI 0.2.51. Find skills in the catalog and build agents from installed roles. The PingPong status check stays off by default. Each read needs separate confirmation.
+- Personal tasks keep their filter when the editor closes. Local summaries, agenda exports, one-time account checks and appointment notices depend on the installed modules and device settings.
+- Corrected the ControlCenter examples in the agent library. Profile previews do not switch profiles.
+
 ## Unreleased — 2026-12-27
 
 - The installer and the MSIX sources now use GUI 0.2.50. The dashboard and agent view identify the same run, task and active model. The latest device check can still stop a run when the task list is slow. An outdated or rejected reply cannot authorize a stop.

@@ -356,3 +356,18 @@ def test_zero_egress_and_offline_invariants():
         content = py_file.read_text(encoding="utf-8")
         for token in forbidden_tokens:
             assert token not in content, f"Forbidden tracking/telemetry token '{token}' in {py_file}"
+
+def test_agent_library_instructions_distinguish_installed_roles_and_opt_in_checks():
+    """Both editions should lead to the native picker and a separate, optional check."""
+    problems = []
+    for suffix in ("", "_de"):
+        guide = f"docs/pingpong-role{suffix}.md"
+        overview = (ROOT / f"README{suffix}.md").read_text(encoding="utf-8")
+        detail = (ROOT / guide).read_text(encoding="utf-8")
+        for token in ("/agenten/blueprints?tab=roles", "skill:pingpong:pingpong", f"]({guide})"):
+            if token not in overview:
+                problems.append((suffix, "overview", token))
+        for token in ("MILE201_PINGPONG_READER_CONFIG", "skill:pingpong:pingpong", "roles-pingpong"):
+            if token not in detail:
+                problems.append((suffix, "guide", token))
+    assert not problems, problems
