@@ -20,10 +20,45 @@ COMMIT = "a" * 40
 
 def test_shipped_pin_is_the_published_gui_release():
     pin = json.loads((Path(__file__).parents[1] / "architecture/gui-consumer.v1.json").read_text(encoding="utf-8"))
-    assert pin["version"] == "0.2.51"
-    assert pin["source"]["commit"] == "25f2cfe45e817ad17b5ec111d56b92132453a514"
-    assert pin["source"]["archive_sha256"] == "2907c99f475383beeb086ac203d5c690e59a5ca363f1a85affc18a6300cd6909"
+    assert pin["version"] == "0.2.52"
+    assert pin["source"]["commit"] == "9e12e32e08e25291be9df1e610394cc0989b536e"
+    assert pin["source"]["archive_sha256"] == "f89fdbe13ebd138e65a96e957f15a660f1ec8caa5caaeb605bcd7a5e34fbb9a8"
     assert pin["activation_ready"] is False
+
+
+def test_install_guides_and_windows_inputs_track_the_same_release():
+    root = Path(__file__).parents[1]
+
+    def read(rel):
+        return (root / rel).read_text(encoding="utf-8")
+
+    pin = json.loads(read("architecture/gui-consumer.v1.json"))
+    recipe = json.loads(read("architecture/marker.source-pins.v1.json"))["recipe"]
+    windows = json.loads(read("packaging/windows-store/desktop-msix-pins.v1.json"))
+    version = pin["version"]
+    commit = pin["source"]["commit"]
+    digest_ = pin["source"]["archive_sha256"]
+    repo = pin["source"]["repository"]
+    assert windows["recipe"]["commit"] == recipe["commit"]
+    assert windows["shell"]["repository"] == repo
+    assert windows["shell"]["commit"] == commit
+    archive = f"ellmos-system-gui-{version}-{commit[:12]}.zip"
+    release = f"https://github.com/{repo}/releases"
+    for guide in ("README.md", "README_de.md"):
+        text = read(guide)
+        for value in (
+            "git -C ../bundles checkout " + recipe["commit"],
+            f"{release}/download/v{version}/{archive}",
+            f"--gui-archive ../{archive}",
+            f"--gui-source-commit {commit}",
+            f"--gui-archive-sha256 {digest_}",
+        ):
+            assert value in text, (guide, value)
+    design = read("architecture/GUI-CONSUMER.md")
+    assert f"{release}/tag/v{version}" in design
+    assert commit in design and digest_ in design
+    manual = read("docs/GUI-CONSUMER.md")
+    assert version in manual and commit in manual
 
 
 def digest(data: bytes) -> str:

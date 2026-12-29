@@ -2,6 +2,9 @@
 
 ## Unreleased — 2026-12-29
 
+- The installer and the Windows package use GUI 0.2.52. On a shared local host, the task list shows reservations and their expiry. You can reserve a task, renew it or release it. Ticket-Master needs a separate local connection. The update does not enroll devices or enable PingPong status checks.
+- Completing or reopening a calendar entry updates its linked copies. The iCalendar export preserves the completion state. Independent copies keep their own state.
+- The component list keeps the search field active as results arrive. Ambiguous names no longer produce a package suggestion.
 - The installer and the MSIX sources use GUI 0.2.51. Find skills in the catalog and build agents from installed roles. The PingPong status check stays off by default. Each read needs separate confirmation.
 - Personal tasks keep their filter when the editor closes. Local summaries, agenda exports, one-time account checks and appointment notices depend on the installed modules and device settings.
 - Corrected the ControlCenter examples in the agent library. Profile previews do not switch profiles.
