@@ -26,8 +26,8 @@ from zoneinfo import ZoneInfo
 from tools.persona_routing import (
     CANONICAL_INTERFACE_SYSTEM_SLOTS,
     OCEAN_ROLE_ROUTING_AND_SOCKET_CATALOG,
-    PRIMARY_INTERFACE_INTEGRATED_ROLES,
     PROVIDER_SOCKET_PROFILES,
+    interface_contracts,
 )
 from tools.catalog_projection import _is_link as _catalog_is_link
 from tools.catalog_projection import _read_bytes as _catalog_read_bytes
@@ -278,28 +278,19 @@ def discover_module_interface_slots(repos_root: str | Path | None = None) -> lis
         if not isinstance(manifest, dict):
             continue
         module_id = str(manifest.get("id") or child.name)
-        interface_slots = manifest.get("interface_slots")
-        if not isinstance(interface_slots, list):
+        try:
+            interface_slots = interface_contracts(manifest)
+        except ValueError:
             continue
         for slot in interface_slots:
-            if not isinstance(slot, dict) or not slot.get("id"):
-                continue
-            sid = str(slot["id"]).strip()
+            sid = slot["id"]
             if sid in seen_ids:
                 continue
             seen_ids.add(sid)
             discovered.append(
                 {
-                    "id": sid,
+                    **slot,
                     "module_id": module_id,
-                    "label": str(slot.get("label") or sid),
-                    "surface": str(slot.get("surface") or "hardware"),
-                    "default_integrated_roles": list(
-                        slot.get("default_integrated_roles") or PRIMARY_INTERFACE_INTEGRATED_ROLES
-                    ),
-                    "allow_unassigned": bool(slot.get("allow_unassigned", True)),
-                    "supports_fallbacks": bool(slot.get("supports_fallbacks", True)),
-                    "preoccupied_on_install": bool(slot.get("preoccupied_on_install", False)),
                     "source": "module_manifest_interface_slot",
                 }
             )
