@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-12-30
+
+- The installer catalog keeps an unchanged interface assignment. A different module version or interface definition pauses it until a new choice is made. Removed interfaces leave the active list. Explicitly empty role lists and disabled model fallbacks are respected.
+
 ## Unreleased — 2026-12-29
 
 - The installer and the Windows package use GUI 0.2.52. On a shared local host, the task list shows reservations and their expiry. You can reserve a task, renew it or release it. Ticket-Master needs a separate local connection. The update does not enroll devices or enable PingPong status checks.

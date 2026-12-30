@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-30
+
+- Der Installationskatalog behält eine unveränderte Zuordnung bei. Ändert sich die Modulversion oder die Definition der Schnittstelle, ruht die Zuordnung bis zur erneuten Auswahl. Entfernte Schnittstellen verschwinden aus der aktiven Liste. Der Katalog berücksichtigt ausdrücklich leere Rollenlisten und das Verbot, auf andere Modelle auszuweichen.
+
 ## Unreleased — 2026-12-29
 
 - Installer und Windows-Paket verwenden die Oberfläche 0.2.52. Auf demselben lokalen Dienst zeigt die Aufgabenliste Reservierungen und deren Ablaufzeit. Du kannst Aufgaben reservieren, die Frist verlängern und Reservierungen freigeben. Der Ticket-Master benötigt eine eigene lokale Verbindung. Das Update meldet keine Geräte an und aktiviert keine PingPong-Statusabfragen.
