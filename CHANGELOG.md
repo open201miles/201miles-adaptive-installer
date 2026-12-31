@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-12-31
+
+- The installer and the Windows package use GUI 0.2.53. The calendar lists characters missing from a PDF when the host supplies a warning. Open **Sheet** to read the HTML view. Report prompts show skipped files and files to review separately on hosts that provide reports. Checking a Telegram connection sends no message.
+
 ## Unreleased — 2026-12-29
 
 - The installer and the Windows package use GUI 0.2.52. On a shared local host, the task list shows reservations and their expiry. You can reserve a task, renew it or release it. Ticket-Master needs a separate local connection. The update does not enroll devices or enable PingPong status checks.

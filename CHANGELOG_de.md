@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## Unreleased — 2026-12-31
+
+- Installer und Windows-Paket verwenden die Oberfläche 0.2.53. Der Kalender nennt im PDF fehlende Zeichen, wenn der Host sie meldet. Über **Blatt** öffnest du die HTML-Ansicht. Bei Förderberichten zeigt die Oberfläche ausgelassene und zu prüfende Dateien getrennt an, sofern der Host Berichte anbietet. Die Prüfung der Telegram-Verbindung versendet keine Nachricht.
+
 ## Unreleased — 2026-12-29
 
 - Installer und Windows-Paket verwenden die Oberfläche 0.2.52. Auf demselben lokalen Dienst zeigt die Aufgabenliste Reservierungen und deren Ablaufzeit. Du kannst Aufgaben reservieren, die Frist verlängern und Reservierungen freigeben. Der Ticket-Master benötigt eine eigene lokale Verbindung. Das Update meldet keine Geräte an und aktiviert keine PingPong-Statusabfragen.
