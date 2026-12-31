@@ -6,11 +6,11 @@
   },
   "recipe": {
     "repository": "open201miles/201miles-bundles",
-    "commit": "229ed4cdcb53027ffe169ee53a7ca57d9aa0fc32"
+    "commit": "587a0baf58be7d35236c4e24bbb0039b1691bf73"
   },
   "shell": {
     "repository": "open201miles/201miles-universal-gui",
-    "commit": "9e12e32e08e25291be9df1e610394cc0989b536e",
+    "commit": "242a71e38eea435c66b77d8fc1415e7142e897d9",
     "feature": "windows-integrated-runtime"
   }
 }

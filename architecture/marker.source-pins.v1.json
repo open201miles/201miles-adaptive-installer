@@ -8,7 +8,7 @@
   },
   "recipe": {
     "repository": "https://github.com/open201miles/201miles-bundles",
-    "commit": "229ed4cdcb53027ffe169ee53a7ca57d9aa0fc32",
+    "commit": "587a0baf58be7d35236c4e24bbb0039b1691bf73",
     "component_bindings": {
       "path": "marker/registry-bindings.json",
       "content_hash": "752049d2f806e3aad63fd0ac9ae611b7312ec9534386c299bfeb6302724b0baf"
@@ -19,12 +19,12 @@
     },
     "modules_catalog": {
       "path": "marker/modules.catalog.json",
-      "sha256": "4fbd7ae60b562a8c3b23742f7233faad627b02b5c5c07aadddb41e5fc8b4bbed"
+      "sha256": "8899160c8248d04bd7c0d9cb507cd7991dd6e9b4f6ab780b54c674e134d6bf7f"
     }
   },
   "skills_registry": {
     "uri": "repo://open201miles/skills@dccfdd8a8f82979ee730ac968438f4f2b1bd1209/registry/components.json",
     "sha256": "6500daebb9b546f102509c1e7188d0e3b23334ee8a8af5fbef4bc56457431910"
   },
-  "content_hash": "cb58c084378bb02bf193954c08e35943ebafbf870fa6d4bb832ac83e04cca5d9"
+  "content_hash": "9961e5e2d77c564b426b2a72bc5e0fa62b9b6c3caeaee88b8cfa42ae68241783"
 }

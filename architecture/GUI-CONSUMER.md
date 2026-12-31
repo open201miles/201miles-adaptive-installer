@@ -1,16 +1,16 @@
 # Gemeinsame GUI: mile201-Verbrauchervertrag
 
-Stand vom 29. Dezember 2026. Dieser Vertrag beschreibt die Herkunft und Prüfung des Pakets.
+Stand vom 31. Dezember 2026. Dieser Vertrag beschreibt die Herkunft und Prüfung des Pakets.
 Die Abnahme einer konkreten Installation erfolgt separat. Der adaptive Installer bleibt Version 0.1.2.
 
 ## Release und Herkunft
 
 `architecture/gui-consumer.v1.json` bindet den gepinnten Stand
-[GUI 0.2.52](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.52)
-an den gemeinsamen Quellencommit `9e12e32e08e25291be9df1e610394cc0989b536e` und den Archiv-SHA-256
-`f89fdbe13ebd138e65a96e957f15a660f1ec8caa5caaeb605bcd7a5e34fbb9a8`.
-Das ZIP dieser Ausgabe enthält 580 Einträge. Das Manifest `dist/dist-manifest.json`
-führt 577 Nutzdateien mit ihren SHA-256-Prüfsummen auf, darunter 52 HTML-Seiten.
+[GUI 0.2.53](https://github.com/open201miles/201miles-universal-gui/releases/tag/v0.2.53)
+an den gemeinsamen Quellencommit `242a71e38eea435c66b77d8fc1415e7142e897d9` und den Archiv-SHA-256
+`ec8ada0bc9d886a13e4bf6ec1ac1e0ef1c1ced95c15bd9c0f665e14c8177364e`.
+Das ZIP dieser Ausgabe enthält 581 Einträge. Das Manifest `dist/dist-manifest.json`
+führt 578 Nutzdateien mit ihren SHA-256-Prüfsummen auf, darunter 52 HTML-Seiten.
 Hinzu kommen das Manifest selbst sowie `LICENSE` und `THIRD_PARTY_LICENSES.md`.
 Der Vertrag behält `status=pinned_artifact_only` und `activation_ready=false`.
 Die Archivprüfung belegt die Herkunft und den Inhalt. Für die Platzierung, die
