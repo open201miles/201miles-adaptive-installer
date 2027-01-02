@@ -112,11 +112,11 @@
       "title": "Open-Ocean Changelog",
       "source_path": "CHANGELOG_de.md",
       "source_language": "de",
-      "source_sha256": "14a504177f3ee459423b2ef2365b24118f3c4b4f679563cfe776b9af2348ee2b",
+      "source_sha256": "3abeb75fe068488475e0b4b18e354223e731cff27ecc84a9639290291afd6e7c",
       "translations": {
         "en": {
           "target_path": "CHANGELOG.md",
-          "target_sha256": "28c239fce3a1027bc629d5ea7407a4223528e9e300cd2e0370fc818542061489",
+          "target_sha256": "e36dc763b38e4b9dd5c30662c08d3cc8c2b4100f23b5b96dc27eda091204e422",
           "verified_not_older_than_source": true
         }
       },
