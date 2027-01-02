@@ -155,7 +155,7 @@ Mal öffnet (`tools/store_package_check.py`):
 1. App installieren und starten. Die Startseite muss ohne Anmeldung erscheinen.
 2. Eine Notiz anlegen, solange noch kein Modell gewählt ist.
 3. Im Chat ein Modell wählen, eine Frage stellen und die Antwort abwarten. Das
-   Modell `llama3.2:1b` läuft dafür in Ollama auf demselben Rechner.
+   Modell `llama3.2:3b` läuft dafür in Ollama auf demselben Rechner.
 4. App schließen und wieder starten. Notiz, Gespräch und Modellwahl müssen noch da sein.
    Drei Agenten und fünf Aufgaben eines erfundenen Büchertauschs füllen die Seiten für die Fotos.
 5. App entfernen. Danach folgt das Windows App Certification Kit.
