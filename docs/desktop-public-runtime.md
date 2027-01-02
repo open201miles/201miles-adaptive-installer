@@ -126,19 +126,22 @@ Schritte.
 ## Anmeldung des App-Fensters
 
 Setzt die Shell `MILE201_DESKTOP_SIGN_IN=1`, meldet die Laufzeit das App-Fenster
-selbst als Gerät an. Beim ersten Start erzeugt sie dafür einen Einmalcode in der
-eigenen Datenbank und löst ihn sofort über die normale Anmeldung ein. Der
-Gerätezugang steht danach als `device_token` in der Bereitschaftsmeldung, also
-nur auf der privaten Pipe zur App, und in `state/desktop-device.json` neben der
-Datenbank. Die Datei ist auf den Windows-Nutzer beschränkt. Spätere Starts
-verwenden denselben Zugang, damit private Chats erreichbar bleiben. Erst wenn das
+selbst als Gerät an. Beim ersten Start trägt sie es direkt in die eigene Datenbank
+ein. Der Gerätezugang steht danach als `device_token` nur in der
+Bereitschaftsmeldung, also auf der privaten Pipe zur App. Auf der Festplatte
+merkt sich `state/desktop-device.json` nur die Kennung des Geräts. Jeder weitere
+Start gibt demselben Gerät einen neuen Zugang, bevor der Host läuft. Ein früherer
+Zugang ist damit wertlos, und private Chats bleiben erreichbar. Erst wenn das
 Gerät abgemeldet oder widerrufen wurde, meldet der nächste Start ein neues an.
 Scheitert die Anmeldung, startet die App trotzdem, und der Einmalcode unten
 bleibt der Weg hinein. Ohne die Variable bleibt die Bereitschaftsmeldung
 unverändert.
 
 Die Laufzeit nimmt möglichst wieder den Port des letzten Starts. Sprache und
-Darstellung merkt sich das Fenster je Adresse.
+Darstellung merkt sich das Fenster je Adresse. Vor der Bereitschaftsmeldung prüft
+die Laufzeit, dass an diesem Port der selbst gestartete Host lauscht. Antwortet
+dort ein anderes Programm, bricht der Start ab, und das Fenster öffnet die Adresse
+nicht. Der nächste Start nimmt dann einen freien Port.
 
 ## Einmalcode für ein Gerät
 

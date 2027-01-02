@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import ctypes
 import os
+import socket
+import struct
 from typing import Any
 
 if os.name == "nt":
@@ -28,6 +30,8 @@ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 STILL_ACTIVE = 259
+TCP_TABLE_OWNER_PID_LISTENER = 3
+ERROR_INSUFFICIENT_BUFFER = 122
 EXTENDED_LIMITS_SIZE_64 = 144  # sizeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION) on 64-bit Windows
 
 
@@ -160,6 +164,28 @@ def process_is_alive(pid: int) -> bool:
         return code.value == STILL_ACTIVE
     finally:
         api.CloseHandle(handle)
+
+
+def loopback_listener_pids(port: int) -> set[int]:
+    """The processes that listen on exactly 127.0.0.1:port. A listener on all addresses does not get its requests."""
+    if os.name != "nt":
+        raise WindowsJobError("Der Besitzer eines Ports wird nur unter Windows ermittelt")
+    query = ctypes.WinDLL("iphlpapi").GetExtendedTcpTable
+    query.restype = wintypes.DWORD
+    query.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+                      wintypes.ULONG, ctypes.c_int, wintypes.ULONG]
+    table, size = None, wintypes.DWORD(0)
+    for _attempt in range(10):  # the table can grow between two calls
+        error = query(table, ctypes.byref(size), False, socket.AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0)
+        if error != ERROR_INSUFFICIENT_BUFFER:
+            break
+        table = ctypes.create_string_buffer(size.value)
+    if error or table is None:
+        raise WindowsJobError(f"Der Besitzer von Port {port} konnte nicht ermittelt werden (Win32-Fehler {error})")
+    # MIB_TCPTABLE_OWNER_PID: a count, then state, address, port, remote address, remote port and PID per row
+    rows = struct.iter_unpack("<I4sHHIII", table.raw[4:4 + 24 * struct.unpack_from("<I", table)[0]])
+    return {pid for _state, address, number, _unused, _peer, _peer_port, pid in rows
+            if address == socket.inet_aton("127.0.0.1") and socket.ntohs(number) == port}
 
 
 def active_process_count(job: int) -> int:

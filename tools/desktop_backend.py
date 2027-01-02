@@ -15,6 +15,7 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,7 @@ import threading
 import time
 import stat
 import types
-import urllib.error
-import urllib.request
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -33,7 +33,7 @@ SCHEMA = "ellmos.ocean-desktop-runtime.v1"
 DEVICE_CODE_REQUEST = b"P"
 SIGN_IN_VARIABLE = "MILE201_DESKTOP_SIGN_IN"  # set by an app that understands "device_token" in the readiness message
 DEVICE_FILE = "state/desktop-device.json"
-DEVICE_TOKEN = re.compile(r"m201d_[A-Za-z0-9_-]{43}")
+DATABASE = "state/mile201.db"
 PUBLIC_MARKER = "mile201.desktop-artifacts.json"
 PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
 UPDATE_BACKUP = "mile201.desktop-update-backup.json"
@@ -574,42 +574,49 @@ def _reserve_port(previous_url: str) -> int:
         return reservation.getsockname()[1]
 
 
-def _sign_in(source: Path, workspace: Path, origin: str) -> str:
-    """Return the token of the app's own window, which is a paired device like any other.
+def _new_device_token() -> tuple[str, str]:
+    token = "m201d_" + secrets.token_urlsafe(32)
+    return token, hashlib.sha256(token.encode("ascii")).hexdigest()
 
-    Someone who has just installed the app has no other device that could show a code. The token is kept beside
-    the database: whoever can read it there can already create a code for that database.
+
+def _renew_device(workspace: Path) -> str | None:
+    """Give the device of the app's own window a new token while no host runs; None if there is no such device.
+
+    Whoever got hold of the previous token, say from a window that outlived its host, can never use it on a host.
+    The device keeps its ID, and with it its private chats.
+    """
+    if not all(os.path.lexists(workspace / name) for name in (DEVICE_FILE, DATABASE)):
+        return None
+    try:
+        device_id = json.loads(_package_child(workspace, DEVICE_FILE).read_text(encoding="utf-8")).get("id")
+    except (ValueError, AttributeError):  # a damaged file counts as missing
+        return None
+    token, digest = _new_device_token()
+    with contextlib.closing(sqlite3.connect(_package_child(workspace, DATABASE), timeout=10)) as db, db:
+        renewed = db.execute("UPDATE device_credentials SET digest = ? WHERE id = ? AND revoked_at IS NULL",
+                             (digest, str(device_id))).rowcount
+    return token if renewed else None
+
+
+def _add_device(source: Path, workspace: Path) -> str:
+    """Register the app's own window in the host's database, as the enrollment page would with a code.
+
+    Someone who has just installed the app has no other device that could show a code. Nothing is sent to the
+    port of the host, and the token is never written to disk.
     """
     from tools import ocean_lifecycle as lifecycle
 
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the token is not for a system proxy
-
-    def call(path: str, headers: dict[str, str], body: bytes | None = None) -> dict[str, Any]:
-        with opener.open(urllib.request.Request(origin + path, data=body, headers=headers), timeout=10) as response:
-            return json.loads(response.read(4096))
-
-    file = workspace / DEVICE_FILE
-    if os.path.lexists(file):
-        token = None
-        with contextlib.suppress(ValueError, AttributeError):  # a damaged file counts as missing
-            token = json.loads(_package_child(workspace, DEVICE_FILE).read_text(encoding="utf-8")).get("token")
-        if isinstance(token, str) and DEVICE_TOKEN.fullmatch(token):
-            try:
-                call("/api/device-auth/me", {"Authorization": f"Bearer {token}"})
-                return token
-            except urllib.error.HTTPError as error:
-                if error.code != 401:  # only a revoked device gets a successor: its private chats stay with its ID
-                    raise
     sys.path.insert(0, str(source))
     from mile201.db import Mile201DB
     from mile201.device_auth import create_pairing_code
 
-    code = create_pairing_code(Mile201DB(db_path=str(_package_child(workspace, "state/mile201.db"))))
-    token = call("/api/device-auth/enroll", {"Origin": origin, "Content-Type": "application/json"},
-                 json.dumps({"code": code, "label": "mile201 Windows-App"}).encode("ascii"))["token"]
-    if not DEVICE_TOKEN.fullmatch(token):
-        raise DesktopRuntimeError("mile201 hat keinen gültigen Gerätezugang ausgestellt.")
-    lifecycle._write_json_private(file, {"token": token})
+    db = Mile201DB(db_path=str(_package_child(workspace, DATABASE)))
+    code = create_pairing_code(db)
+    device_id, (token, digest) = uuid.uuid4().hex, _new_device_token()
+    if not db.enroll_device(hashlib.sha256(code.encode("ascii")).hexdigest(), now=int(time.time()),
+                            device_id=device_id, label="mile201 Windows-App", digest=digest):
+        raise DesktopRuntimeError("mile201 hat das App-Fenster nicht als Gerät angenommen.")
+    lifecycle._write_json_private(workspace / DEVICE_FILE, {"id": device_id})
     return token
 
 
@@ -794,19 +801,30 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                      "--role-library-sha256", artifacts.role_library_sha256],
                     executable=Path(sys.executable).absolute(), components=[],
                 )
+                device_token = None
+                if sign_in:
+                    try:
+                        device_token = _renew_device(workspace)
+                    except Exception as error:  # a second device would not see the private chats of the first
+                        sign_in = False
+                        print(f"Die App konnte sich nicht selbst anmelden ({type(error).__name__}).", file=sys.stderr)
                 runtime = lifecycle._start_runtime_launch_locked(
                     launch, workspace, host="127.0.0.1", port=port, startup_timeout=HEALTH_TIMEOUT,
                 )
                 instance_id = runtime["instance_id"]
+                # Every user of this computer can take a free port. An answer alone does not show who gave it.
+                if windows_job.loopback_listener_pids(port) != {runtime["child_pid"]}:
+                    raise DesktopRuntimeError(
+                        "Ein anderes Programm verwendet die lokale Adresse von mile201. Öffne mile201 bitte noch einmal."
+                    )
                 origin = _ready_origin(runtime["runtime_url"], status=runtime["status"], health="ok")
                 if updating:
                     # From here on the data belongs to this version. Nobody could use the app before.
                     desktop_update._write_json_atomic(marker, identity)
                     _discard_backups(workspace)
-                device_token = None
-                if sign_in:
+                if sign_in and device_token is None:
                     try:
-                        device_token = _sign_in(source, workspace, origin)
+                        device_token = _add_device(source, workspace)
                     except Exception as error:  # the app still opens and offers the code from the menu
                         print(f"Die App konnte sich nicht selbst anmelden ({type(error).__name__}).", file=sys.stderr)
             _reply_and_wait(reply_stream, origin, parent_closed,
