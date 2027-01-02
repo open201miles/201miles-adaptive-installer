@@ -160,7 +160,7 @@ def test_the_logos_exist_in_the_size_their_name_promises():
                      r"Assets\Square44x44Logo.png": (44, 44)}
 
 
-def test_the_job_is_manual_and_publishes_only_its_protocol():
+def test_the_job_is_manual_and_publishes_only_its_protocol_and_an_ordered_store_package():
     source = (ROOT / ".github" / "workflows" / "desktop-msix.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(source)
     assert list(workflow[True]) == ["workflow_dispatch"]  # YAML 1.1 reads the key "on" as true
@@ -173,8 +173,11 @@ def test_the_job_is_manual_and_publishes_only_its_protocol():
     assert job["runs-on"] == "${{ inputs.runner }}"
     assert inputs.FIXTURE.fullmatch(job["env"]["FIXTURE_NAME"])
     assert _identity((inputs.STORE / msix.MANIFEST).read_text(encoding="utf-8"))["Name"] not in source
-    uploads = [step["with"]["path"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")]
-    assert uploads == [".msix/protocol"]
+    uploads = {step["with"]["path"]: step["if"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")}
+    # Without !cancelled() the package stays behind when a check has failed.
+    assert uploads == {".msix/protocol": "${{ !cancelled() }}", ".msix/store": "${{ inputs.store && inputs.runner == 'windows-latest' }}"}
+    assert workflow[True]["workflow_dispatch"]["inputs"]["store"]["default"] is False
+    assert source.index("WORK\\store\\mile201_") < source.index("signtool sign")  # the Store expects the unsigned file
     assert "NonExportable" in source
     # Never a package or a key.
     written = re.findall(r"PROTOCOL\\([\w${}:().-]+)", source)

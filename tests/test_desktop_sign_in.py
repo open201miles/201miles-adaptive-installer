@@ -171,6 +171,25 @@ def test_only_an_app_that_asks_gets_the_token_and_a_failure_does_not_stop_the_st
     assert "m201d_" not in "".join(capsys.readouterr())
 
 
+@pytest.mark.parametrize("error,lines", [
+    (backend.DesktopRuntimeError(chr(0x1F6A2) * 5000), 1),  # written by the runtime for the person at the screen
+    (OSError("C:/Users/name/private"), 0),  # written by a library, the app asks to try again
+])
+def test_the_app_learns_in_one_short_line_why_it_cannot_start(error, lines, tmp_path, monkeypatch, capsys):
+    def fail(*_args, **_options):
+        raise error
+
+    monkeypatch.setattr(backend, "_serve", fail)
+    monkeypatch.setattr(sys, "argv", ["desktop_backend", "--workspace", str(tmp_path.resolve() / "mile201"),
+                                      "--resources", str(tmp_path), "--public-runtime-sha256", "a" * 64])
+    assert backend.main() == 1
+    answer = capsys.readouterr().out.splitlines()
+    assert len(answer) == lines
+    for line in answer:
+        assert len(line.encode("utf-8")) < 4096  # the app reads no more than that
+        assert json.loads(line) == {"schema": backend.SCHEMA, "status": "failed", "reason": str(error)[:300]}
+
+
 def test_the_readiness_message_names_the_token_only_when_there_is_one(monkeypatch):
     monkeypatch.setattr(backend, "_waiting_bytes", lambda: None)
     messages = []

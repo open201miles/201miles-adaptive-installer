@@ -1,12 +1,12 @@
 {
   "schema": "ellmos.open-ocean.gui-consumer.v1",
   "id": "ellmos-system-gui",
-  "version": "0.2.53",
+  "version": "0.2.54",
   "status": "pinned_artifact_only",
   "source": {
     "repository": "open201miles/201miles-universal-gui",
-    "commit": "242a71e38eea435c66b77d8fc1415e7142e897d9",
-    "archive_sha256": "ec8ada0bc9d886a13e4bf6ec1ac1e0ef1c1ced95c15bd9c0f665e14c8177364e",
+    "commit": "1299a25eb99fe9d591c4c863bc6bbeb19079ab32",
+    "archive_sha256": "901d2036beb17ce2c7ff784d2718582be0fb011ea373eeb087a153d96b2f0ede",
     "dist_manifest_schema": "ellmos-system-gui.dist.v1"
   },
   "required_backend_routes": [

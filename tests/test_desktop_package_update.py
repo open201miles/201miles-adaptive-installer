@@ -192,6 +192,7 @@ def test_without_room_for_a_backup_the_new_version_does_not_touch_the_data(app, 
 
     with monkeypatch.context() as patch:
         patch.setattr(backend, "_copy_to_disk", full)
-        with pytest.raises(backend.DesktopRuntimeError, match="keine Sicherung anlegen.*disk full"):
+        with pytest.raises(backend.DesktopRuntimeError, match="keine Sicherung anlegen") as refused:
             app.start("2.0.0.0")
+    assert "disk full" not in str(refused.value) and "disk full" in str(refused.value.__cause__)
     assert app.data == "|1.0.0.0" and app.rest() == [] and len(app.answered) == 1

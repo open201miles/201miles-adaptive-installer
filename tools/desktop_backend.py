@@ -705,9 +705,7 @@ def _back_up_state(workspace: Path, known: dict[str, Any]) -> None:
         desktop_update._write_json_atomic(workspace / UPDATE_BACKUP, {"marker": known, "folder": copy.name})
     except (OSError, desktop_update.DesktopUpdateError) as exc:
         desktop_update.discard(copy)
-        raise DesktopRuntimeError(
-            f"Vor dem Update ließ sich keine Sicherung anlegen. Die Daten sind unverändert. ({exc})"
-        ) from exc
+        raise DesktopRuntimeError("Vor dem Update ließ sich keine Sicherung anlegen. Die Daten sind unverändert.") from exc
 
 
 def _undo_unfinished_update(workspace: Path, known: dict[str, Any]) -> None:
@@ -936,7 +934,7 @@ def _serve(workspace: Path, resources: Path, parent_closed: Callable[[], bool],
                         # A package-preflight error has not modified the active generation.
                         # Promotion errors fail closed because their journal may require recovery.
                         if (state / desktop_update.JOURNAL_NAME).exists():
-                            raise DesktopRuntimeError(f"mile201-Update benötigt Recovery: {update_error}") from update_error
+                            raise DesktopRuntimeError("mile201-Update benötigt Recovery.") from update_error
                         desktop_update.validate_existing_owner(workspace, old_receipt_sha)
                         print(f"mile201-Desktop: Paketupdate nicht möglich; nutze den vorhandenen Stand: {update_error}",
                               file=sys.stderr, flush=True)
@@ -992,7 +990,12 @@ def main() -> int:
             raise DesktopRuntimeError("Das mile201-Paket enthält keinen Desktop-Ressourcenindex.")
         _serve(workspace, resources, _parent_has_exited, public_runtime_sha256=args.public_runtime_sha256)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f"mile201-Desktop-Laufzeit: {error}", file=sys.stderr)
+        # The cause can name folders of the user. It stays out of the reason below, which the app shows.
+        print(f"mile201-Desktop-Laufzeit: {error}" + (f" ({error.__cause__})" if error.__cause__ else ""), file=sys.stderr)
+        if isinstance(error, DesktopRuntimeError):
+            # The app shows this line. It reads at most 4096 bytes, and JSON can turn one character into twelve.
+            with contextlib.suppress(OSError):
+                print(json.dumps({"schema": SCHEMA, "status": "failed", "reason": str(error)[:300]}), flush=True)
         return 1
     return 0
 

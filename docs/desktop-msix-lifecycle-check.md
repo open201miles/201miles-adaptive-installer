@@ -122,8 +122,8 @@ prüft der Ablauf zugleich den Update-Weg aus
 Der Workflow `Desktop MSIX check` (`.github/workflows/desktop-msix.yml`) startet
 nur von Hand. Er baut zwei Testpakete aus den festgelegten öffentlichen Ständen,
 signiert sie mit einem Zertifikat, das nur in diesem Lauf existiert, prüft den
-ganzen Ablauf und führt das Windows App Certification Kit aus. Er benutzt nie die
-Store-Identität.
+ganzen Ablauf und führt das Windows App Certification Kit aus. Die Store-Identität
+benutzt er nur, wenn du `store` einschaltest (siehe unten).
 
 Im Artefakt `desktop-msix-protocol` liegen nur Protokolle mit Prüfsummen und
 Bildschirmfotos, keine Pakete. Die Fotos entstehen während des Ablaufs alle fünf
@@ -144,3 +144,23 @@ Ohne weitere Angabe enthalten beide Pakete dieselbe mile201-Version. Mit
 entsteht dann aus dessen Quellbindung, das zweite aus der aktuellen. So prüfst du
 ein echtes Update samt Umstellung der Datenbank. Die Windows-Hülle ist in beiden
 Paketen dieselbe.
+
+### Store-Paket
+
+Mit `store` baut der Ablauf statt der beiden Testpakete ein Paket 1.0.0.0 mit der
+Identität aus `packaging/windows-store/AppxManifest.xml`. Auf dem Rechner von
+GitHub signiert er eine Kopie und benutzt sie wie jemand, der die App zum ersten
+Mal öffnet (`tools/store_package_check.py`):
+
+1. App installieren und starten. Die Startseite muss ohne Anmeldung erscheinen.
+2. Eine Notiz anlegen, solange noch kein Modell gewählt ist.
+3. Im Chat ein Modell wählen, eine Frage stellen und die Antwort abwarten. Das
+   Modell `llama3.2:3b` läuft dafür in Ollama auf demselben Rechner.
+4. App schließen und wieder starten. Notiz, Gespräch und Modellwahl müssen noch da sein.
+   Drei Agenten und fünf Aufgaben eines erfundenen Büchertauschs füllen die Seiten für die Fotos.
+5. App entfernen. Danach folgt das Windows App Certification Kit.
+
+`store.json` im Protokoll enthält die Antwort des Modells, dazu kommen
+Bildschirmfotos der wichtigsten Seiten. Besteht das Paket auf `windows-latest` alle Schritte, liegt die
+unsignierte Datei 14 Tage im Artefakt `mile201-store-package`. Der Store nimmt sie
+unsigniert an und signiert sie selbst. Der Ablauf reicht nichts ein.
