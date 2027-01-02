@@ -157,6 +157,7 @@ Mal öffnet (`tools/store_package_check.py`):
 3. Im Chat ein Modell wählen, eine Frage stellen und die Antwort abwarten. Das
    Modell `llama3.2:1b` läuft dafür in Ollama auf demselben Rechner.
 4. App schließen und wieder starten. Notiz, Gespräch und Modellwahl müssen noch da sein.
+   Drei Agenten und fünf Aufgaben eines erfundenen Büchertauschs füllen die Seiten für die Fotos.
 5. App entfernen. Danach folgt das Windows App Certification Kit.
 
 `store.json` im Protokoll enthält die Antwort des Modells, dazu kommen
