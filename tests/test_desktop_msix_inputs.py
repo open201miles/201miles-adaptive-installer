@@ -175,7 +175,7 @@ def test_the_job_is_manual_and_publishes_only_its_protocol_and_an_ordered_store_
     assert _identity((inputs.STORE / msix.MANIFEST).read_text(encoding="utf-8"))["Name"] not in source
     uploads = {step["with"]["path"]: step["if"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")}
     # Without !cancelled() the package stays behind when a check has failed.
-    assert uploads == {".msix/protocol": "${{ !cancelled() }}", ".msix/store": "${{ inputs.store }}"}
+    assert uploads == {".msix/protocol": "${{ !cancelled() }}", ".msix/store": "${{ inputs.store && inputs.runner == 'windows-latest' }}"}
     assert workflow[True]["workflow_dispatch"]["inputs"]["store"]["default"] is False
     assert source.index("WORK\\store\\mile201_") < source.index("signtool sign")  # the Store expects the unsigned file
     assert "NonExportable" in source

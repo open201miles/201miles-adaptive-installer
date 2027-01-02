@@ -101,7 +101,7 @@ def test_store_draft_explains_manual_handoffs_and_actual_menu_labels():
     _, listing = load_default_store_bundle()
     notes = "\n".join(listing["certification_notes"])
     german = " ".join(listing["listings"]["de-DE"]["description"])
-    for label in ("Modell auswählen", "Modell übernehmen", "Antwort melden"):
+    for label in ("Choose model", "Modell auswählen", "Use model", "Modell übernehmen", "Report response", "Antwort melden"):
         assert label in notes
     assert "There is no password, code or console." in notes
     assert "All data stays" not in notes
