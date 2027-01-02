@@ -120,12 +120,15 @@ def _book_swap(page, model: str) -> list[dict]:
     numbers = [0]
     for name in AGENTS:
         role = page.evaluate(CALL, ["POST", "/api/agent-studio/blueprints", {
-            "name": name.lower(), "title": name, "kind": "role", "persona_prompt": "Antworte kurz.", "expected_version": 0}])
+            "name": name.lower(), "title": name, "kind": "role", "persona_role": "expert_role",
+            "persona_prompt": "Antworte kurz.", "expected_version": 0}])
         version = page.evaluate(CALL, ["GET", "/api/system/core-agents", None])["configuration_version"]
         page.evaluate(CALL, ["POST", f"/api/agent-studio/blueprints/{role['id']}/materialize", {
             "expected_version": role["version"], "configuration_version": version,
             "execution": {"backend": "ollama", "model": model, "mode": "safe"}}])
         numbers.append(role["id"])
+    agents = page.evaluate(CALL, ["GET", "/api/system/core-agents", None])["agents"]
+    cycle._require([agent["status"] for agent in agents] == ["ready"] * len(AGENTS), "Die Agenten sind nicht startbereit.")
     return [page.evaluate(CALL, ["POST", "/api/tasks", {
         "title": title, **({"assignee": f"system-blueprint-{numbers[agent]}", "assignee_kind": "agent"} if agent else {}),
         **({"status": "in_progress", "priority": "high"} if agent == 1 else {})}])["task"] for title, _, agent in TASKS]
