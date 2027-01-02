@@ -4,15 +4,15 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
-  <!-- Name, Publisher and PublisherDisplayName come from Partner Center. Until then they are placeholders. -->
+  <!-- Name, Publisher and PublisherDisplayName come from Partner Center and must match it exactly. -->
   <Identity
-    Name="PartnerCenter.Placeholder"
-    Publisher="CN=PartnerCenterPlaceholder"
+    Name="Geiger.mile201"
+    Publisher="CN=52596601-BAB4-4F3F-B182-E8F3F273B202"
     Version="1.0.0.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>mile201</DisplayName>
-    <PublisherDisplayName>PartnerCenterPlaceholder</PublisherDisplayName>
+    <PublisherDisplayName>Geiger</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>

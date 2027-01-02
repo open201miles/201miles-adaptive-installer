@@ -39,7 +39,7 @@
   "support_contact_url": "https://lukas-geiger-ai.de/apps/mile201/hilfe.html",
   "live_generative_ai": true,
   "age_rating_questionnaire_completed": false,
-  "partner_center_identity_confirmed": false,
+  "partner_center_identity_confirmed": true,
   "windows_subsystem": "GUI",
   "embeds_legacy_astro_copy": false,
   "submission_requires_user_approval": true,
@@ -49,9 +49,9 @@
   "certification_notes": [
     "No mile201 online account is required. The app stores its workspace under LocalState. Prompts go to the selected model application. A cloud model can send them to its provider. Use a downloaded model for this test.",
     "The chat needs a local model application from another vendor. Install Ollama from https://ollama.com and download a small model, for example: ollama pull llama3.2:1b",
-    "1. Open mile201 and wait for the start page. The app window signs itself in. There is no password, code or console. On an English Windows the pages are in English. The window menu is in German.",
-    "2. Open 'Chat' and choose 'Choose model' ('Modell auswählen' in German). Pick the model and click 'Use model' ('Modell übernehmen').",
-    "3. Open 'Chat' again and send a message. 'Report response' ('Antwort melden') prepares a text for manual copying. It sends no email.",
+    "1. Open mile201 and wait for the start page. The app window signs itself in. There is no password, code or console. The app window menu is in German. The pages open in English on an English system. You can switch between DE and EN at the top right. Button names are given as English / German.",
+    "2. Open 'Chat' and choose 'Choose model' / 'Modell auswählen'. Pick the model under 'Model' / 'Modell' and click 'Use model' / 'Modell übernehmen'.",
+    "3. Open 'Chat' again and send a message. 'Report response' / 'Antwort melden' prepares a text for manual copying. It sends no email.",
     "Without a model application the app still opens and explains what is missing. Notes and tasks can be used."
   ]
 }

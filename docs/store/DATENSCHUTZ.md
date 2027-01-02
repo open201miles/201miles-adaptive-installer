@@ -11,7 +11,7 @@ Für mile201 brauchst du kein Onlinekonto bei uns. Die App enthält keine Werbun
 ## Was mile201 speichert
 
 mile201 speichert Gespräche, Notizen, Aufgaben, Zeitpläne, Rollen, Agenten, Einstellungen und die Namen der angemeldeten Geräte in diesem Ordner der Store-App.
-`%LOCALAPPDATA%\Packages\<Paketfamilienname>\LocalState\mile201`
+`%LOCALAPPDATA%\Packages\Geiger.mile201_9jp3kxz2tnb3w\LocalState\mile201`
 
 Das App-Fenster meldet sich selbst bei mile201 auf deinem Rechner an. Den Zugang dafür erneuert die App bei jedem Start. Er wird nicht an uns übertragen.
 
