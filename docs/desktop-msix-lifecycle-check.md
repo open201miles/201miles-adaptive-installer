@@ -161,6 +161,6 @@ Mal öffnet (`tools/store_package_check.py`):
 5. App entfernen. Danach folgt das Windows App Certification Kit.
 
 `store.json` im Protokoll enthält die Antwort des Modells, dazu kommen
-Bildschirmfotos der wichtigsten Seiten. Besteht das Paket alle Schritte, liegt die
+Bildschirmfotos der wichtigsten Seiten. Besteht das Paket auf `windows-latest` alle Schritte, liegt die
 unsignierte Datei 14 Tage im Artefakt `mile201-store-package`. Der Store nimmt sie
 unsigniert an und signiert sie selbst. Der Ablauf reicht nichts ein.

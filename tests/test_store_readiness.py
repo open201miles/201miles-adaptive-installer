@@ -101,7 +101,7 @@ def test_store_draft_explains_manual_handoffs_and_actual_menu_labels():
     _, listing = load_default_store_bundle()
     notes = "\n".join(listing["certification_notes"])
     german = " ".join(listing["listings"]["de-DE"]["description"])
-    for label in ("Modell auswählen", "Modell übernehmen", "Antwort melden"):
+    for label in ("Choose model", "Modell auswählen", "Use model", "Modell übernehmen", "Report response", "Antwort melden"):
         assert label in notes
     assert "There is no password, code or console." in notes
     assert "All data stays" not in notes
@@ -119,10 +119,9 @@ def test_checked_in_store_files_name_exactly_what_is_still_missing():
         listing,
         wack_passed=True,
     )
-    assert res["msix_ready"] is False
-    assert res["identity_valid"] is False
-    assert res["missing_listing_fields"] == [
-        "age_rating_questionnaire_completed", "partner_center_identity_confirmed", "screenshots"]
+    assert res["msix_ready"] is True
+    assert res["identity_valid"] is True
+    assert res["missing_listing_fields"] == ["age_rating_questionnaire_completed", "screenshots"]
     assert res["package_ready_for_review"] is False
 
 
@@ -181,8 +180,8 @@ def test_both_links_require_well_formed_https(field, invalid):
 
 
 def test_template_cannot_pass_by_confirming_the_listing_and_wack():
-    manifest, _ = load_default_store_bundle()
-    assert manifest["publisher_display_name"] == "PartnerCenterPlaceholder"
+    manifest = _valid_msix(identity_name="PartnerCenter.Placeholder", publisher="CN=PartnerCenterPlaceholder",
+                           publisher_display_name="PartnerCenterPlaceholder")
     assert not evaluate_windows_store_readiness(manifest, _valid_listing(), wack_passed=True)["package_ready_for_review"]
     for field in ("identity_name", "publisher", "publisher_display_name"):
         actual = _valid_msix()

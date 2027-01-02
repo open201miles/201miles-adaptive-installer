@@ -254,9 +254,9 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-      # Runs only after every check has passed.
+      # Runs only after every check has passed. Windows on Arm skips the Certification Kit.
       - name: Keep the unsigned Store package
-        if: ${{ inputs.store }}
+        if: ${{ inputs.store && inputs.runner == 'windows-latest' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: mile201-store-package
