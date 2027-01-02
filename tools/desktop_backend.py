@@ -993,6 +993,10 @@ def main() -> int:
         _serve(workspace, resources, _parent_has_exited, public_runtime_sha256=args.public_runtime_sha256)
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"mile201-Desktop-Laufzeit: {error}", file=sys.stderr)
+        if isinstance(error, DesktopRuntimeError):
+            # The app shows this line. It reads at most 4096 bytes, and JSON can turn one character into twelve.
+            with contextlib.suppress(OSError):
+                print(json.dumps({"schema": SCHEMA, "status": "failed", "reason": str(error)[:300]}), flush=True)
         return 1
     return 0
 

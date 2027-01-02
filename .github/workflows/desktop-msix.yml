@@ -2,9 +2,10 @@ name: Desktop MSIX check
 
 # Manual only. Builds two test packages from pinned public sources on a throwaway runner, signs them with a
 # certificate that exists only in this job, then installs, starts, updates, starts and removes the app and
-# runs the Windows App Certification Kit. It never uses the Store identity and needs no repository secret.
-# Only the protocol is uploaded, not the packages. windows-latest is Windows Server. windows-11-arm is Windows 11 on
-# Arm64, where the x64 package runs in emulation.
+# runs the Windows App Certification Kit. It needs no repository secret and uploads the protocol, not the packages.
+# windows-latest is Windows Server. windows-11-arm is Windows 11 on Arm64, where the x64 package runs in emulation.
+# With "store" it builds one package with the checked-in Store identity instead, uses it with a local model and keeps
+# the unsigned file. Microsoft signs it after the submission. Nothing here submits it.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +18,10 @@ on:
         description: Commit of this repository whose pins build the first package (empty = the same version twice)
         type: string
         default: ""
+      store:
+        description: Build and check the Store package instead, and keep it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,6 +41,8 @@ jobs:
       FIXTURE_PUBLISHER: CN=OPEN201 Update Fixture
       VERSION_A: 1.0.0.0
       VERSION_B: 1.0.1.0
+      VERSION_STORE: 1.0.0.0
+      STORE: ${{ inputs.store }}
       WORK: ${{ github.workspace }}\.msix
       PROTOCOL: ${{ github.workspace }}\.msix\protocol
     defaults:
@@ -97,8 +104,12 @@ jobs:
           New-Item -ItemType Directory $env:PROTOCOL | Out-Null
           Invoke-WebRequest $env:PYTHON_URL -OutFile $env:WORK\python.zip
           $makeappx = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe")[-1].FullName
+          $identity = @('--fixture-name', $env:FIXTURE_NAME, '--fixture-publisher', $env:FIXTURE_PUBLISHER)
           # Both packages contain the same shell. A previous version brings its own host, modules and GUI.
-          $builds = if ($env:PREVIOUS) {
+          $builds = if ($env:STORE -eq 'true') {
+            $identity = @()  # the identity in packaging/windows-store/AppxManifest.xml
+            @{ root = $PWD.Path; output = 'in'; versions = @($env:VERSION_STORE) }
+          } elseif ($env:PREVIOUS) {
             @{ root = "$env:WORK\previous"; output = 'old'; versions = @($env:VERSION_A) }
             @{ root = $PWD.Path; output = 'in'; versions = @($env:VERSION_B) }
           } else {
@@ -113,8 +124,8 @@ jobs:
             $versions = $build.versions | ForEach-Object { '--version'; $_ }
             $staged = python -m tools.desktop_msix_inputs --output "$env:WORK\$($build.output)" `
               --shell-exe $env:WORK\shell\src-tauri\target\x86_64-pc-windows-msvc\release\ellmos-system-gui-desktop.exe `
-              --python-archive $env:WORK\python.zip --gui-archive "$env:WORK\$archive" @versions `
-              --fixture-name $env:FIXTURE_NAME --fixture-publisher $env:FIXTURE_PUBLISHER | ConvertFrom-Json
+              --python-archive $env:WORK\python.zip --gui-archive "$env:WORK\$archive" @versions @identity |
+              ConvertFrom-Json
             foreach ($package in $staged.packages) {
               python -m tools.package_desktop_runtime --resources $staged.resources `
                 --public-runtime-sha256 $staged.public_runtime_sha256 --msix-shell-root $package.shell_root `
@@ -124,6 +135,10 @@ jobs:
             }
             Pop-Location
           }
+          if ($env:STORE -eq 'true') {
+            New-Item -ItemType Directory $env:WORK\store | Out-Null
+            Copy-Item "$env:WORK\$env:VERSION_STORE.msix" "$env:WORK\store\mile201_$($env:VERSION_STORE)_x64.msix"
+          }
 
       # The key cannot be exported. The public part goes into the machine stores of this runner only:
       # TrustedPeople for the installation, Root for SignTool. GitHub discards the machine after the job.
@@ -131,7 +146,10 @@ jobs:
         id: sign
         shell: powershell
         run: |
-          $certificate = New-SelfSignedCertificate -Type Custom -Subject $env:FIXTURE_PUBLISHER `
+          $publisher = if ($env:STORE -eq 'true') {
+            ([xml](Get-Content packaging\windows-store\AppxManifest.xml -Raw -Encoding UTF8)).Package.Identity.Publisher
+          } else { $env:FIXTURE_PUBLISHER }
+          $certificate = New-SelfSignedCertificate -Type Custom -Subject $publisher `
             -KeyUsage DigitalSignature -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1) `
             -CertStoreLocation Cert:\CurrentUser\My `
             -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
@@ -143,12 +161,13 @@ jobs:
             $store.Close()
           }
           $signtool = (Get-Item "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe")[-1].FullName
-          foreach ($version in $env:VERSION_A, $env:VERSION_B) {
-            & $signtool sign /fd SHA256 /sha1 $certificate.Thumbprint "$env:WORK\$version.msix"
-            if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $version." }
+          foreach ($package in Get-Item $env:WORK\*.msix) {
+            & $signtool sign /fd SHA256 /sha1 $certificate.Thumbprint $package.FullName
+            if ($LASTEXITCODE -ne 0) { throw "SignTool failed for $($package.Name)." }
           }
 
       - name: Install, start, update, start, remove
+        if: ${{ !inputs.store }}
         run: |
           $a = "$env:WORK\$env:VERSION_A.msix"
           $b = "$env:WORK\$env:VERSION_B.msix"
@@ -176,6 +195,27 @@ jobs:
           if ($problem) { "Pictures: $problem" }
           exit $code
 
+      # The model is the one that the notes for the Store testers name.
+      - name: Install the Store package, chat with a local model, start again, remove
+        if: ${{ inputs.store }}
+        env:
+          OLLAMA_URL: https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip
+          OLLAMA_SHA256: 29af00634c3e9122d0c48bc4973b96b5a1fd62ce359b0a25043c36c522bfc891
+          MODEL: llama3.2:1b
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Invoke-WebRequest $env:OLLAMA_URL -OutFile $env:WORK\ollama.zip
+          if ((Get-FileHash $env:WORK\ollama.zip).Hash -ne $env:OLLAMA_SHA256) { throw 'Ollama does not match its SHA-256.' }
+          New-Item -ItemType Directory $env:WORK\ollama | Out-Null
+          & $env:SystemRoot\System32\tar.exe -xf $env:WORK\ollama.zip -C $env:WORK\ollama
+          Start-Process $env:WORK\ollama\ollama.exe serve -WindowStyle Hidden
+          Invoke-RestMethod http://127.0.0.1:11434/api/version -MaximumRetryCount 30 -RetryIntervalSec 2
+          & $env:WORK\ollama\ollama.exe pull $env:MODEL
+          python -m pip install --quiet --require-hashes --only-binary :all: `
+            -r packaging\windows-store\store-check-requirements.txt
+          python -m tools.store_package_check --package "$env:WORK\$env:VERSION_STORE.msix" --model $env:MODEL `
+            --output $env:PROTOCOL | Tee-Object "$env:PROTOCOL\store.json"
+
       # GitHub's Windows 11 machine does not have the kit.
       - name: Windows App Certification Kit
         if: ${{ !cancelled() && steps.sign.outcome == 'success' && inputs.runner == 'windows-latest' }}
@@ -183,8 +223,9 @@ jobs:
           $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
           if (-not (Test-Path $appcert)) { throw 'The Windows App Certification Kit is not installed on this runner.' }
           $report = "$env:PROTOCOL\wack.xml"
+          $version = if ($env:STORE -eq 'true') { $env:VERSION_STORE } else { $env:VERSION_B }
           & $appcert reset
-          & $appcert test -appxpackagepath "$env:WORK\$env:VERSION_B.msix" -reportoutputpath $report
+          & $appcert test -appxpackagepath "$env:WORK\$version.msix" -reportoutputpath $report
           if (-not (Test-Path $report)) { throw "The kit wrote no report (exit $LASTEXITCODE)." }
           $result = ([xml](Get-Content $report -Raw)).REPORT.OVERALL_RESULT
           "WACK: $result" | Tee-Object "$env:PROTOCOL\wack.txt"
@@ -197,7 +238,8 @@ jobs:
           $note = if ($os -match 'Server') { 'This is no proof for Windows 11.' }
             elseif ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'The x64 package ran in emulation on Arm64.' }
           "Tested on $os. $note" >> $env:GITHUB_STEP_SUMMARY
-          foreach ($name in 'lifecycle.json', 'wack.txt') {
+          $check = if ($env:STORE -eq 'true') { 'store.json' } else { 'lifecycle.json' }
+          foreach ($name in $check, 'wack.txt') {
             $path = Join-Path $env:PROTOCOL $name
             $text = if (Test-Path $path) { Get-Content $path -Raw } else { "$name is missing." }
             "``````text`n$text`n``````" >> $env:GITHUB_STEP_SUMMARY
@@ -211,3 +253,14 @@ jobs:
           path: .msix/protocol
           include-hidden-files: true
           if-no-files-found: error
+
+      # Runs only after every check has passed.
+      - name: Keep the unsigned Store package
+        if: ${{ inputs.store }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: mile201-store-package
+          path: .msix/store
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
