@@ -2,7 +2,9 @@
 
 ## Unreleased — 2027-01-02
 
-- Die Laufzeit des Windows-Pakets kann das eigene App-Fenster anmelden. Beim ersten Start brauchst du dafür weder Konsole noch Code. Nach einem Neustart bleibt es dasselbe Gerät. Ist der Port frei, behält das Paket außerdem seine lokale Adresse, damit Sprache und Darstellung erhalten bleiben. Das wirkt mit der nächsten Desktop-Hülle.
+- Die Laufzeit des Windows-Pakets kann das eigene App-Fenster anmelden. Beim ersten Start brauchst du dafür weder Konsole noch Code. Nach einem Neustart bleibt es dasselbe Gerät. Ist der Port frei, behält das Paket außerdem seine lokale Adresse, damit Sprache und Darstellung erhalten bleiben.
+- Installer und Windows-Paket verwenden die Oberfläche 0.2.54. Das App-Fenster öffnet die Startseite und nennt den Grund, wenn die mitgelieferte Laufzeit nicht starten kann. Die Einstellungen zum Chatmodell nennen Ollama und LM Studio als Programme, die antworten können.
+- Der manuelle MSIX-Ablauf kann das Store-Paket mit der hinterlegten Identität bauen, mit einem lokalen Modell benutzen und die unsignierte Datei aufheben. Er reicht nichts ein.
 
 ## Unreleased — 2026-12-31
 

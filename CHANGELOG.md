@@ -2,7 +2,9 @@
 
 ## Unreleased — 2027-01-02
 
-- The runtime of the Windows package can sign in the app's own window, so a new user needs no console and no code. It stays the same device after a restart. The package also keeps its local address when the port is free, so language and appearance are kept. This takes effect with the next Desktop shell.
+- The runtime of the Windows package can sign in the app's own window, so a new user needs no console and no code. It stays the same device after a restart. The package also keeps its local address when the port is free, so language and appearance are kept.
+- The installer and the Windows package use GUI 0.2.54. The app window opens on the start page and shows the reason when the bundled runtime cannot start. The chat settings name Ollama and LM Studio as the programs that can answer.
+- The manual MSIX job can build the Store package with the checked-in identity, use it with a local model and keep the unsigned file. It submits nothing.
 
 ## Unreleased — 2026-12-31
 

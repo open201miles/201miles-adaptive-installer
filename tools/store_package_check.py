@@ -23,6 +23,18 @@ PAGES = {"1-agents": "/agenten/running", "2-roles": "/agenten/blueprints", "3-st
          "5-notes": "/notizen"}
 NOTE = "Büchertausch im Hof"
 QUESTION = "Nenne drei Dinge, die man für einen Büchertausch im Hof braucht. Antworte kurz."
+# The invented book swap from the Store entry: role names, and tasks with the number of their agent (0 = nobody).
+AGENTS = ("Jona", "Mira", "Toni")
+TASKS = (("Den Raum für Regen reservieren", "Reserve an indoor space in case of rain", 0),
+         ("Leseecke für Kinder vorbereiten", "Set up the reading corner for children", 2),
+         ("Schilder für die Büchertische gestalten", "Design signs for the book tables", 0),
+         ("Aufbauplan auf Vollständigkeit prüfen", "Check the setup plan", 3),
+         ("Einladung zum Büchertausch entwerfen", "Draft the book swap invitation", 1))
+CALL = """async ([method, path, body]) => {
+  const response = await fetch(path, {method, headers: {'Content-Type': 'application/json'}, body: body && JSON.stringify(body)});
+  if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
+  return response.json();
+}"""
 
 
 @contextlib.contextmanager
@@ -103,16 +115,42 @@ def _first_use(page, origin: str, model: str, output: Path) -> dict:
     return seen
 
 
-def _second_use(page, origin: str, output: Path) -> dict:
-    page.set_viewport_size({"width": 1920, "height": 1080})
-    for name, path in PAGES.items():
+def _book_swap(page, model: str) -> list[dict]:
+    """Three agents and five tasks. No agent runs: the tasks only show who is meant to do them."""
+    numbers = [0]
+    for name in AGENTS:
+        role = page.evaluate(CALL, ["POST", "/api/agent-studio/blueprints", {
+            "name": name.lower(), "title": name, "kind": "role", "persona_prompt": "Antworte kurz.", "expected_version": 0}])
+        version = page.evaluate(CALL, ["GET", "/api/system/core-agents", None])["configuration_version"]
+        page.evaluate(CALL, ["POST", f"/api/agent-studio/blueprints/{role['id']}/materialize", {
+            "expected_version": role["version"], "configuration_version": version,
+            "execution": {"backend": "ollama", "model": model, "mode": "safe"}}])
+        numbers.append(role["id"])
+    return [page.evaluate(CALL, ["POST", "/api/tasks", {
+        "title": title, **({"assignee": f"system-blueprint-{numbers[agent]}", "assignee_kind": "agent"} if agent else {}),
+        **({"status": "in_progress", "priority": "high"} if agent == 1 else {})}])["task"] for title, _, agent in TASKS]
+
+
+def _pictures(page, origin: str, output: Path, pages: dict, suffix: str = "") -> None:
+    for name, path in pages.items():
         page.goto(origin + path)
         page.wait_for_timeout(4000)  # the pages load their content after they open
-        page.screenshot(path=output / f"page-{name}.png")
+        page.screenshot(path=output / f"page-{name}{suffix}.png")
+
+
+def _second_use(page, origin: str, model: str, output: Path) -> dict:
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    page.wait_for_load_state()
+    tasks = _book_swap(page, model)
+    _pictures(page, origin, output, PAGES)
     cycle._require(NOTE in page.locator("#notes-list-container").inner_text(), "Die Notiz fehlt nach dem Neustart.")
     page.goto(origin + "/chat")
     page.locator("[data-mile201-chat] [data-ready-state]").wait_for()  # the chosen model is still set
     page.locator("[data-sessions] button").first.wait_for(state="attached")
+    for task, (_, title, _) in zip(tasks, TASKS):
+        page.evaluate(CALL, ["PATCH", f"/api/tasks/{task['id']}", {"title": title, "expected_version": task["version"]}])
+    page.evaluate("localStorage.setItem('bach-lang', 'en')")
+    _pictures(page, origin, output, {"4-tasks": PAGES["4-tasks"]}, "-en")
     return {"note_kept": True, "model_kept": True, "conversation_kept": True}
 
 
@@ -131,7 +169,7 @@ def check(path: Path, *, model: str, output: Path, timeout: int, report: dict) -
     owned = cycle._registration(package)
     with sync_playwright() as playwright:
         for name, use in (("first_start", lambda *window: _first_use(*window, model, output)),
-                          ("second_start", lambda *window: _second_use(*window, output))):
+                          ("second_start", lambda *window: _second_use(*window, model, output))):
             with _running(package, owned, timeout) as evidence, _window(playwright, evidence, output) as window:
                 report[name] = {"seconds_to_ready": evidence["seconds"], **use(*window)}
     win.remove(owned["full_name"])
