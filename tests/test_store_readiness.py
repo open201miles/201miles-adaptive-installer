@@ -101,8 +101,9 @@ def test_store_draft_explains_manual_handoffs_and_actual_menu_labels():
     _, listing = load_default_store_bundle()
     notes = "\n".join(listing["certification_notes"])
     german = " ".join(listing["listings"]["de-DE"]["description"])
-    for label in ("Gerät mit Einmalcode verbinden", "Lokales Chatmodell", "Modell übernehmen"):
+    for label in ("Modell auswählen", "Modell übernehmen", "Antwort melden"):
         assert label in notes
+    assert "There is no password, code or console." in notes
     assert "All data stays" not in notes
     assert "cloud" in notes.lower()
     assert "Antwort melden" in german and "kopier" in german.lower()
@@ -121,8 +122,7 @@ def test_checked_in_store_files_name_exactly_what_is_still_missing():
     assert res["msix_ready"] is False
     assert res["identity_valid"] is False
     assert res["missing_listing_fields"] == [
-        "privacy_policy_url", "support_contact_url", "age_rating_questionnaire_completed",
-        "partner_center_identity_confirmed", "screenshots"]
+        "age_rating_questionnaire_completed", "partner_center_identity_confirmed", "screenshots"]
     assert res["package_ready_for_review"] is False
 
 
