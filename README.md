@@ -464,7 +464,7 @@ git clone https://github.com/open201miles/skills.git ../skills
 git -C ../skills checkout dccfdd8a8f82979ee730ac968438f4f2b1bd1209
 ```
 
-Download the [GUI archive v0.2.53](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.53/ellmos-system-gui-0.2.53-242a71e38eea.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
+Download the [GUI archive v0.2.54](https://github.com/open201miles/201miles-universal-gui/releases/download/v0.2.54/ellmos-system-gui-0.2.54-1299a25eb99f.zip) into the same parent directory. Then check the plan; it writes nothing. In PowerShell, replace each `\` at the end of a line with a backtick:
 
 ```bash
 python ocean.py plan --bundles-root ../bundles \
@@ -473,9 +473,9 @@ python ocean.py plan --bundles-root ../bundles \
   --component-bindings ../bundles/marker/component-bindings.json \
   --skills-registry ../skills/registry/components.json \
   --source-pins architecture/marker.source-pins.v1.json \
-  --gui-archive ../ellmos-system-gui-0.2.53-242a71e38eea.zip \
-  --gui-source-commit 242a71e38eea435c66b77d8fc1415e7142e897d9 \
-  --gui-archive-sha256 ec8ada0bc9d886a13e4bf6ec1ac1e0ef1c1ced95c15bd9c0f665e14c8177364e \
+  --gui-archive ../ellmos-system-gui-0.2.54-1299a25eb99f.zip \
+  --gui-source-commit 1299a25eb99fe9d591c4c863bc6bbeb19079ab32 \
+  --gui-archive-sha256 901d2036beb17ce2c7ff784d2718582be0fb011ea373eeb087a153d96b2f0ede \
   --workspace ../mile201-workspace
 ```
 
