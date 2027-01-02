@@ -123,6 +123,23 @@ dieser Schritt nicht. Das Paket ist unsigniert und lässt sich so nicht
 installieren. Signierung, Installation und Store-Einreichung sind eigene
 Schritte.
 
+## Anmeldung des App-Fensters
+
+Setzt die Shell `MILE201_DESKTOP_SIGN_IN=1`, meldet die Laufzeit das App-Fenster
+selbst als Gerät an. Beim ersten Start erzeugt sie dafür einen Einmalcode in der
+eigenen Datenbank und löst ihn sofort über die normale Anmeldung ein. Der
+Gerätezugang steht danach als `device_token` in der Bereitschaftsmeldung, also
+nur auf der privaten Pipe zur App, und in `state/desktop-device.json` neben der
+Datenbank. Die Datei ist auf den Windows-Nutzer beschränkt. Spätere Starts
+verwenden denselben Zugang, damit private Chats erreichbar bleiben. Erst wenn das
+Gerät abgemeldet oder widerrufen wurde, meldet der nächste Start ein neues an.
+Scheitert die Anmeldung, startet die App trotzdem, und der Einmalcode unten
+bleibt der Weg hinein. Ohne die Variable bleibt die Bereitschaftsmeldung
+unverändert.
+
+Die Laufzeit nimmt möglichst wieder den Port des letzten Starts. Sprache und
+Darstellung merkt sich das Fenster je Adresse.
+
 ## Einmalcode für ein Gerät
 
 Solange die App läuft, kann sie über ihren privaten Steuerkanal das Zeichen `P`

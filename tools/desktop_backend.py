@@ -22,6 +22,8 @@ import threading
 import time
 import stat
 import types
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,9 @@ from urllib.parse import urlsplit
 
 SCHEMA = "ellmos.ocean-desktop-runtime.v1"
 DEVICE_CODE_REQUEST = b"P"
+SIGN_IN_VARIABLE = "MILE201_DESKTOP_SIGN_IN"  # set by an app that understands "device_token" in the readiness message
+DEVICE_FILE = "state/desktop-device.json"
+DEVICE_TOKEN = re.compile(r"m201d_[A-Za-z0-9_-]{43}")
 PUBLIC_MARKER = "mile201.desktop-artifacts.json"
 PUBLIC_WORKSPACE = "mile201.desktop-artifact-workspace.v1"
 UPDATE_BACKUP = "mile201.desktop-update-backup.json"
@@ -559,12 +564,64 @@ def _open_device_code_console(source: Path, workspace: Path, instance_id: str) -
     )
 
 
+def _reserve_port(previous_url: str) -> int:
+    """Prefer the port of the last start: the window keeps the user's settings per address."""
+    with contextlib.suppress(OSError, TypeError, ValueError), socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", urlsplit(previous_url).port))
+        return reservation.getsockname()[1]
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        return reservation.getsockname()[1]
+
+
+def _sign_in(source: Path, workspace: Path, origin: str) -> str:
+    """Return the token of the app's own window, which is a paired device like any other.
+
+    Someone who has just installed the app has no other device that could show a code. The token is kept beside
+    the database: whoever can read it there can already create a code for that database.
+    """
+    from tools import ocean_lifecycle as lifecycle
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the token is not for a system proxy
+
+    def call(path: str, headers: dict[str, str], body: bytes | None = None) -> dict[str, Any]:
+        with opener.open(urllib.request.Request(origin + path, data=body, headers=headers), timeout=10) as response:
+            return json.loads(response.read(4096))
+
+    file = workspace / DEVICE_FILE
+    if os.path.lexists(file):
+        token = None
+        with contextlib.suppress(ValueError, AttributeError):  # a damaged file counts as missing
+            token = json.loads(_package_child(workspace, DEVICE_FILE).read_text(encoding="utf-8")).get("token")
+        if isinstance(token, str) and DEVICE_TOKEN.fullmatch(token):
+            try:
+                call("/api/device-auth/me", {"Authorization": f"Bearer {token}"})
+                return token
+            except urllib.error.HTTPError as error:
+                if error.code != 401:  # only a revoked device gets a successor: its private chats stay with its ID
+                    raise
+    sys.path.insert(0, str(source))
+    from mile201.db import Mile201DB
+    from mile201.device_auth import create_pairing_code
+
+    code = create_pairing_code(Mile201DB(db_path=str(_package_child(workspace, "state/mile201.db"))))
+    token = call("/api/device-auth/enroll", {"Origin": origin, "Content-Type": "application/json"},
+                 json.dumps({"code": code, "label": "mile201 Windows-App"}).encode("ascii"))["token"]
+    if not DEVICE_TOKEN.fullmatch(token):
+        raise DesktopRuntimeError("mile201 hat keinen gültigen Gerätezugang ausgestellt.")
+    lifecycle._write_json_private(file, {"token": token})
+    return token
+
+
 def _reply_and_wait(reply_stream, origin: str, parent_closed: Callable[[], bool],
                     open_console: Callable[[], subprocess.Popen] | None = None,
-                    runtime_alive: Callable[[], bool] = lambda: True) -> None:
+                    runtime_alive: Callable[[], bool] = lambda: True, device_token: str | None = None) -> None:
     if parent_closed():
         return
-    print(json.dumps({"schema": SCHEMA, "status": "ready", "origin": origin}), file=reply_stream, flush=True)
+    ready = {"schema": SCHEMA, "status": "ready", "origin": origin}
+    if device_token is not None:
+        ready["device_token"] = device_token  # this pipe belongs to the app; the token goes nowhere else
+    print(json.dumps(ready), file=reply_stream, flush=True)
     console = None
     try:
         # Wait after startup, so the parent pipe cannot overlap
@@ -684,6 +741,7 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                 "index_sha256": artifacts.index_sha256, "host_commit": artifacts.host_commit}
     if state.exists() and not state.is_dir():
         raise DesktopRuntimeError("Der öffentliche Desktop-Zustand benötigt ein reguläres Verzeichnis.")
+    sign_in = os.environ.get(SIGN_IN_VARIABLE) == "1"  # the next line clears the environment
     _configure_environment(resources, state, public_artifacts=True)
     from tools import desktop_artifacts, desktop_update, ocean_lifecycle as lifecycle, windows_job
 
@@ -716,9 +774,8 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
         try:
             with lifecycle._start_lock(workspace), contextlib.redirect_stdout(sys.stderr):
                 lifecycle.assert_mile201_update_clear(workspace)
-                with socket.socket() as reservation:
-                    reservation.bind(("127.0.0.1", 0))
-                    port = reservation.getsockname()[1]
+                previous = lifecycle._read_json(workspace / lifecycle.RUNTIME_STATE, missing={})
+                port = _reserve_port(str(previous.get("runtime_url") or ""))
                 lifecycle._assert_runtime_start_available(workspace, host="127.0.0.1", port=port)
                 for leftover in state.glob("verified-runtime-*"):  # nothing runs here, so a crash left it behind
                     if leftover != staging:
@@ -746,9 +803,15 @@ def _serve_public(workspace: Path, resources: Path, state: Path, parent_closed: 
                     # From here on the data belongs to this version. Nobody could use the app before.
                     desktop_update._write_json_atomic(marker, identity)
                     _discard_backups(workspace)
+                device_token = None
+                if sign_in:
+                    try:
+                        device_token = _sign_in(source, workspace, origin)
+                    except Exception as error:  # the app still opens and offers the code from the menu
+                        print(f"Die App konnte sich nicht selbst anmelden ({type(error).__name__}).", file=sys.stderr)
             _reply_and_wait(reply_stream, origin, parent_closed,
                             lambda: _open_device_code_console(source, workspace, instance_id),
-                            lambda: windows_job.process_is_alive(runtime["supervisor_pid"]))
+                            lambda: windows_job.process_is_alive(runtime["supervisor_pid"]), device_token)
         finally:
             if instance_id is not None:
                 # A stop that hangs must not keep the app from starting again.
