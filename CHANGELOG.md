@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2027-01-02
+
+- The runtime of the Windows package can sign in the app's own window, so a new user needs no console and no code. It stays the same device after a restart. The package also keeps its local address when the port is free, so language and appearance are kept. This takes effect with the next Desktop shell.
+
 ## Unreleased — 2026-12-31
 
 - The installer and the Windows package use GUI 0.2.53. The calendar lists characters missing from a PDF when the host supplies a warning. Open **Sheet** to read the HTML view. Report prompts show skipped files and files to review separately on hosts that provide reports. Checking a Telegram connection sends no message.

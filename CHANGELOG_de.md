@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## Unreleased — 2027-01-02
+
+- Die Laufzeit des Windows-Pakets kann das eigene App-Fenster anmelden. Beim ersten Start brauchst du dafür weder Konsole noch Code. Nach einem Neustart bleibt es dasselbe Gerät. Ist der Port frei, behält das Paket außerdem seine lokale Adresse, damit Sprache und Darstellung erhalten bleiben. Das wirkt mit der nächsten Desktop-Hülle.
+
 ## Unreleased — 2026-12-31
 
 - Installer und Windows-Paket verwenden die Oberfläche 0.2.53. Der Kalender nennt im PDF fehlende Zeichen, wenn der Host sie meldet. Über **Blatt** öffnest du die HTML-Ansicht. Bei Förderberichten zeigt die Oberfläche ausgelassene und zu prüfende Dateien getrennt an, sofern der Host Berichte anbietet. Die Prüfung der Telegram-Verbindung versendet keine Nachricht.

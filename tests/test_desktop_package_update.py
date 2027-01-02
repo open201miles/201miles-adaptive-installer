@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_desktop_artifacts import _packaged_module, _resources, _sha
-from tools import desktop_artifacts, desktop_backend as backend, desktop_update, ocean_lifecycle
+from tools import desktop_artifacts, desktop_backend as backend, desktop_update, ocean_lifecycle, windows_job
 
 MARKER, RECORD = backend.PUBLIC_MARKER, backend.UPDATE_BACKUP
 
@@ -23,7 +23,8 @@ class App:
     def __init__(self, root: Path, monkeypatch):
         self.root, self.patch, self.workspace = root, monkeypatch, root / "LocalState" / "mile201"
         self.database = self.workspace / "state" / "mile201.db"
-        self.answered, self.host = [], lambda: None
+        self.answered, self.host, self.url = [], lambda: None, "http://127.0.0.1:8765"
+        monkeypatch.setattr(windows_job, "loopback_listener_pids", lambda _port: {2})
         monkeypatch.setattr(backend, "_configure_environment",
                             lambda _resources, state, **_options: state.mkdir(parents=True, exist_ok=True))
         for name in ("_end_descendants_with_this_process", "_stop_owned_runtime"):
@@ -55,7 +56,7 @@ class App:
             with self.database.open("a", encoding="utf-8") as stream:
                 stream.write(f"|{version}")
             self.host()
-            return {"instance_id": "x", "runtime_url": "http://127.0.0.1:8765", "status": "running", "supervisor_pid": 1}
+            return {"instance_id": "x", "runtime_url": self.url, "status": "running", "supervisor_pid": 1, "child_pid": 2}
 
         self.patch.setattr(ocean_lifecycle, "_start_runtime_launch_locked", launch)
         backend._serve(self.workspace, package, lambda: False)
