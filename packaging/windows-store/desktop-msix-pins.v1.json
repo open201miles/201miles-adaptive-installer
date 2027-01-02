@@ -10,7 +10,7 @@
   },
   "shell": {
     "repository": "open201miles/201miles-universal-gui",
-    "commit": "242a71e38eea435c66b77d8fc1415e7142e897d9",
+    "commit": "1c37bc5a75274f4204ec5dbadf734db7fce47226",
     "feature": "windows-integrated-runtime"
   }
 }
